@@ -1,23 +1,29 @@
 #!/bin/sh
+# ensure unset vars are errors & that errors exit
 set -eu
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# replace the default inside env.example
 DEFAULT_JWT_SECRET="dev-jwt-secret-key-minimum-32-characters-long"
 DEFAULT_JWT_REFRESH_SECRET="dev-jwt-refresh-secret-key-min-32-chars"
-DEFAULT_POSTGIS_AMD64="postgis/postgis:16-3.4-alpine"
-DEFAULT_POSTGIS_ARM64="imresamu/postgis:16-3.4-alpine"
+
+DEFAULT_POSTGIS_AMD64="postgis/postgis:16-3.4-alpine" # x86_64 
+DEFAULT_POSTGIS_ARM64="imresamu/postgis:16-3.4-alpine" # ARM64
+
 BUILDS_METADATA_URL="https://build-metadata.protomaps.dev/builds.json"
 
+# bools
 AUTO_MODE=0
 CONFIGURE_MODE=0
 SKIP_UPDATE_CHECK=0
 DRY_RUN=0
-COMPOSE_ARGS=""
+
+COMPOSE_ARGS="" # this is for the main docker build command
 
 print_usage() {
-  cat <<'EOF'
+  cat << 'EOF'
 Usage: ./bin/start [options] [docker compose up options...]
 
 Options:
@@ -35,6 +41,7 @@ Any additional flags (for example: --wait, --no-build) are passed to
 EOF
 }
 
+# loop through all arguments & set booleans, shift increment
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --auto|-y|--yes|--non-interactive)
@@ -58,38 +65,46 @@ while [ "$#" -gt 0 ]; do
       exit 0
       ;;
     *)
-      # Escape single quotes for safe eval reconstruction of passthrough compose args
-      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
-      COMPOSE_ARGS="${COMPOSE_ARGS} '${escaped_arg}'"
+      # escape single quotes for safe eval reconstruction of passthrough compose args
+      # sed takes $1, finds ', replaces it with /' (so that literal is passed), and wraps each arg in single quotes
+      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" 
+      COMPOSE_ARGS="${COMPOSE_ARGS} '${escaped_arg}'" # build on each arg
       shift
       ;;
   esac
 done
 
 IS_TTY=0
-if [ -t 0 ] && [ -t 1 ]; then
+if [ -t 0 ] && [ -t 1 ]; then # if file descriptors connect, real terminal
   IS_TTY=1
 fi
 
-INTERACTIVE=0
+INTERACTIVE=0 # for the entry and stuff, check --auto and is_tty
 if [ "$AUTO_MODE" -eq 0 ] && [ "$IS_TTY" -eq 1 ]; then
   INTERACTIVE=1
 fi
 
+# generate random 32 byte hex
 generate_secret() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -hex 32
   elif command -v node >/dev/null 2>&1; then
     node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))"
   else
+    # Fallback:
+    # read bytes from OS, force bytes to be ASCII/C, truncate others non 0-9, a-f
+    # get first 64 chars, stopping read from OS
     LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c 64
   fi
 }
 
+# get env variables from .env
 get_env_var() {
   key="$1"
   file="${2:-.env}"
-  [ -f "$file" ] || return 0
+  [ -f "$file" ] || return 0 # exit if no file
+
+  # first assign k and default val to ""
   LO_KEY="$key" awk '
     BEGIN { k = ENVIRON["LO_KEY"]; val = "" }
     $0 ~ /^[[:space:]]*#/ { next }
