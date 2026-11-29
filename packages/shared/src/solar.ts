@@ -240,7 +240,7 @@ export function buildSolarTerminatorGeoJson(
   options: TerminatorOverlayOptions = {},
 ): SolarTerminatorFeatureCollection {
   const steps = Math.max(36, Math.min(360, Math.round(options.steps ?? 180)));
-  const polarCapLat = Math.max(80, Math.min(89.5, options.polarCapLat ?? 89.0));
+  const polarCapLat = Math.max(80, Math.min(90, options.polarCapLat ?? 89.999));
   const subsolar = computeSubsolarPoint(date);
   const darkSouth = subsolar.declinationDeg >= 0;
 
