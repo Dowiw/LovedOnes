@@ -822,4 +822,66 @@ describe('RoadTrailMatcher', () => {
       expect(seg.vertexTimesMs![0]).toBeLessThanOrEqual(seg.vertexTimesMs![seg.vertexTimesMs!.length - 1]);
     }
   });
+
+  it('keeps S-Bahn/rail rides snapped to rail and classified as transit even with automotive motion hint and parallel streets (#60)', async () => {
+    const sbahnMatcher = new RoadTrailMatcher({
+      tileProvider: createMemoryRoadProvider([
+        // Multi-track rail corridor running east-west at lat 52.5050..52.50516 (~18m station crossover)
+        { kind: 'rail', coords: [[13.450, 52.5050], [13.462, 52.5050]] },
+        { kind: 'rail', coords: [[13.462, 52.50516], [13.474, 52.50516]] },
+        // Parallel surface arterial streets running closely alongside the rail corridor
+        { kind: 'major_road', coords: [[13.450, 52.5054], [13.462, 52.5054], [13.474, 52.5054]] },
+        { kind: 'medium_road', coords: [[13.450, 52.50565], [13.474, 52.50565]] },
+      ]),
+    });
+
+    const [sbahnMatch] = await sbahnMatcher.matchTrails([
+      {
+        userId: 'sbahn-user',
+        username: 'Ringbahn',
+        latitude: 52.50502,
+        longitude: 13.451,
+        recordedAt: '2026-11-29T10:00:00.000Z',
+        activity: 'automotive',
+        speed: 15,
+        accuracy: 15,
+      },
+      {
+        userId: 'sbahn-user',
+        username: 'Ringbahn',
+        // Slightly noisy mid-viaduct ping drifting closer to parallel major_road (52.5054)
+        latitude: 52.50525,
+        longitude: 13.457,
+        recordedAt: '2026-11-29T10:00:30.000Z',
+        activity: 'automotive',
+        speed: 16,
+        accuracy: 25,
+      },
+      {
+        userId: 'sbahn-user',
+        username: 'Ringbahn',
+        latitude: 52.50514,
+        longitude: 13.464,
+        recordedAt: '2026-11-29T10:01:05.000Z',
+        activity: 'automotive',
+        speed: 14,
+        accuracy: 15,
+      },
+      {
+        userId: 'sbahn-user',
+        username: 'Ringbahn',
+        latitude: 52.50517,
+        longitude: 13.473,
+        recordedAt: '2026-11-29T10:01:50.000Z',
+        activity: 'automotive',
+        speed: 15,
+        accuracy: 15,
+      },
+    ]);
+
+    expect(sbahnMatch.hasRoadMatches).toBe(true);
+    expect(sbahnMatch.segments).toHaveLength(1);
+    expect(sbahnMatch.segments[0].roadKind).toBe('rail');
+    expect(sbahnMatch.segments[0].activityMode).toBe('transit');
+  });
 });

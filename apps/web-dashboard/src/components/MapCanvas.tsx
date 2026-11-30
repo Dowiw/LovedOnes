@@ -664,7 +664,7 @@ function syncTerminatorLayers(
   }
 
   const data = buildSolarTerminatorGeoJson(new Date(), {
-    polarCapLat: projection === 'globe' ? 89.2 : 85.0,
+    polarCapLat: projection === 'globe' ? 89.999 : 85.0,
   });
   const existing = map.getSource(TERMINATOR_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
   if (existing) {
@@ -682,7 +682,12 @@ function syncTerminatorLayers(
           type: 'fill',
           source: TERMINATOR_SOURCE_ID,
           filter: ['==', ['get', 'band'], band],
-          paint: { 'fill-color': '#0a162c', 'fill-opacity': 0.2 },
+          paint: {
+            'fill-color': '#0a162c',
+            'fill-opacity': 0.2,
+            'fill-antialias': false,
+            'fill-outline-color': 'rgba(0, 0, 0, 0)',
+          },
         },
         beforeId,
       );
@@ -1953,34 +1958,46 @@ export function MapCanvas({
         id: TRAIL_CHEVRON_LAYER_ID,
         type: 'symbol',
         source: TRAIL_SOURCE_ID,
-        filter: ['all', ['==', ['geometry-type'], 'Point'], ['==', ['get', 'kind'], 'chevron']],
+        minzoom: 10.5,
+        filter: [
+          'all',
+          ['==', ['geometry-type'], 'LineString'],
+          ['in', ['get', 'kind'], ['literal', ['road', 'direct']]],
+        ],
         layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 110,
           'icon-image': TRAIL_CHEVRON_IMAGE_ID,
           'icon-size': [
             'interpolate',
             ['linear'],
             ['zoom'],
-            10,
-            ['case', ['boolean', ['get', 'isReturnPass'], false], 0.38, 0.32],
+            10.5,
+            0.34,
             14,
-            ['case', ['boolean', ['get', 'isReturnPass'], false], 0.52, 0.44],
+            0.46,
             17,
-            ['case', ['boolean', ['get', 'isReturnPass'], false], 0.62, 0.52],
+            0.56,
           ],
-          'icon-rotate': ['coalesce', ['get', 'bearingDeg'], 0],
+          'icon-rotate': 90,
           'icon-rotation-alignment': 'map',
-          'icon-allow-overlap': true,
-          'icon-ignore-placement': true,
+          'icon-keep-upright': false,
+          'icon-allow-overlap': false,
+          'icon-ignore-placement': false,
+          'icon-padding': 8,
         },
         paint: {
           'icon-color': mapThemeRef.current === 'dark' ? '#09090b' : '#ffffff',
           'icon-halo-color': mapThemeRef.current === 'dark' ? '#f4f4f5' : '#18181b',
           'icon-halo-width': 0.65,
           'icon-opacity': [
-            'case',
-            ['boolean', ['get', 'isReturnPass'], false],
-            0.98,
-            ['interpolate', ['linear'], ['coalesce', ['get', 'progress'], 1], 0, 0.52, 1, 0.94],
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            10.5,
+            0.65,
+            12,
+            0.9,
           ],
         },
       });
@@ -1993,18 +2010,48 @@ export function MapCanvas({
           'circle-radius': [
             'case',
             ['boolean', ['get', 'isDwell'], true],
-            ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.5, 4.5],
-            3,
+            [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              10,
+              ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 3.8, 3.2],
+              13,
+              ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 4.8, 4.0],
+              16,
+              ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.8, 4.8],
+            ],
+            ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 2.5, 16, 3.2],
           ],
           'circle-color': mapThemeRef.current === 'dark' ? '#09090b' : '#ffffff',
           'circle-stroke-color': mapThemeRef.current === 'dark' ? '#f4f4f5' : '#18181b',
-          'circle-stroke-width': ['case', ['boolean', ['get', 'isDwell'], true], 1.75, 1.25],
-          'circle-opacity': ['case', ['boolean', ['get', 'isDwell'], true], 1, 0.72],
+          'circle-stroke-width': [
+            'case',
+            ['boolean', ['get', 'isDwell'], true],
+            1.75,
+            ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 1.15],
+          ],
+          'circle-stroke-opacity': [
+            'case',
+            ['boolean', ['get', 'isDwell'], true],
+            1,
+            ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 0.85],
+          ],
+          'circle-opacity': [
+            'case',
+            ['boolean', ['get', 'isDwell'], true],
+            1,
+            ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 0.78],
+          ],
         },
       });
 
-      map.on('mouseenter', TRAIL_POINT_LAYER_ID, () => {
+      map.on('mouseenter', TRAIL_POINT_LAYER_ID, (e) => {
         if (!pickingPlaceRef.current) {
+          const feat = e.features?.[0];
+          const isDwell =
+            feat?.properties?.isDwell === true || feat?.properties?.isDwell === 'true';
+          if (map.getZoom() < 14.5 && !isDwell) return;
           map.getCanvas().style.cursor = 'pointer';
         }
       });
@@ -2015,6 +2062,9 @@ export function MapCanvas({
         if (pickingPlaceRef.current) return;
         const feat = e.features?.[0];
         if (!feat || feat.geometry.type !== 'Point') return;
+        const isDwellClick =
+          feat.properties?.isDwell === true || feat.properties?.isDwell === 'true';
+        if (map.getZoom() < 14.5 && !isDwellClick) return;
         const [lon, lat] = feat.geometry.coordinates as [number, number];
         const props = (feat.properties ?? {}) as Record<string, unknown>;
         const details = resolveTrailPointDetails({

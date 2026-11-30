@@ -1504,9 +1504,7 @@ describe('@loved-ones/shared', () => {
     const equinox = computeSubsolarPoint(new Date('2026-03-20T12:00:00Z'));
     expect(Math.abs(equinox.latitude)).toBeLessThan(1.5);
 
-    const terminator = buildSolarTerminatorGeoJson(new Date('2026-06-21T18:00:00Z'), {
-      polarCapLat: 89.2,
-    });
+    const terminator = buildSolarTerminatorGeoJson(new Date('2026-06-21T18:00:00Z'));
     const bands = terminator.features.map((f) => f.properties.band);
     expect(bands).toEqual(['night', 'astronomical', 'nautical', 'civil', 'horizon']);
 
@@ -1519,9 +1517,10 @@ describe('@loved-ones/shared', () => {
       for (const [lon, lat] of ring) {
         expect(lon).toBeGreaterThanOrEqual(-180);
         expect(lon).toBeLessThanOrEqual(180);
-        expect(lat).toBeGreaterThanOrEqual(-89.2);
-        expect(lat).toBeLessThanOrEqual(89.2);
+        expect(lat).toBeGreaterThanOrEqual(-89.999);
+        expect(lat).toBeLessThanOrEqual(89.999);
       }
+      expect(ring.some(([, lat]) => Math.abs(lat) > 89.9)).toBe(true);
     }
 
     expect(WORLD_LAND_GEOJSON.type).toBe('FeatureCollection');

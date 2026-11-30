@@ -2781,6 +2781,8 @@ export function MobileMapScreen({
               filter={['==', ['get', 'band'], 'night']}
               paint={{
                 'fill-color': resolvedMapTheme === 'dark' ? '#020612' : '#0a162c',
+                'fill-antialias': false,
+                'fill-outline-color': 'rgba(0, 0, 0, 0)',
                 'fill-opacity': [
                   'interpolate',
                   ['linear'],
@@ -2803,6 +2805,8 @@ export function MobileMapScreen({
               filter={['==', ['get', 'band'], 'astronomical']}
               paint={{
                 'fill-color': resolvedMapTheme === 'dark' ? '#0d1736' : '#1e2b54',
+                'fill-antialias': false,
+                'fill-outline-color': 'rgba(0, 0, 0, 0)',
                 'fill-opacity': [
                   'interpolate',
                   ['linear'],
@@ -2825,6 +2829,8 @@ export function MobileMapScreen({
               filter={['==', ['get', 'band'], 'nautical']}
               paint={{
                 'fill-color': resolvedMapTheme === 'dark' ? '#43306b' : '#5e4082',
+                'fill-antialias': false,
+                'fill-outline-color': 'rgba(0, 0, 0, 0)',
                 'fill-opacity': [
                   'interpolate',
                   ['linear'],
@@ -2847,6 +2853,8 @@ export function MobileMapScreen({
               filter={['==', ['get', 'band'], 'civil']}
               paint={{
                 'fill-color': resolvedMapTheme === 'dark' ? '#d96b2b' : '#eb7634',
+                'fill-antialias': false,
+                'fill-outline-color': 'rgba(0, 0, 0, 0)',
                 'fill-opacity': [
                   'interpolate',
                   ['linear'],
@@ -3082,36 +3090,46 @@ export function MobileMapScreen({
           <Layer
             id="member-trail-chevrons"
             type="symbol"
-            filter={['all', ['==', ['geometry-type'], 'Point'], ['==', ['get', 'kind'], 'chevron']]}
+            minzoom={10.5}
+            filter={[
+              'all',
+              ['==', ['geometry-type'], 'LineString'],
+              ['in', ['get', 'kind'], ['literal', ['road', 'direct']]],
+            ]}
             layout={{
+              'symbol-placement': 'line',
+              'symbol-spacing': 110,
               'text-field': '›',
               'text-font': ['PlusJakartaSans-SemiBold'],
               'text-size': [
                 'interpolate',
                 ['linear'],
                 ['zoom'],
-                10,
-                ['case', ['boolean', ['get', 'isReturnPass'], false], 11.5, 10],
+                10.5,
+                11,
                 14,
-                ['case', ['boolean', ['get', 'isReturnPass'], false], 14, 12],
+                13,
                 17,
-                ['case', ['boolean', ['get', 'isReturnPass'], false], 16, 14],
+                15,
               ],
-              'text-rotate': ['-', ['coalesce', ['get', 'bearingDeg'], 0], 90],
               'text-rotation-alignment': 'map',
               'text-keep-upright': false,
-              'text-allow-overlap': true,
-              'text-ignore-placement': true,
+              'text-allow-overlap': false,
+              'text-ignore-placement': false,
+              'text-padding': 8,
             }}
             paint={{
               'text-color': resolvedMapTheme === 'dark' ? '#09090b' : '#ffffff',
               'text-halo-color': resolvedMapTheme === 'dark' ? '#f4f4f5' : '#18181b',
               'text-halo-width': 0.65,
               'text-opacity': [
-                'case',
-                ['boolean', ['get', 'isReturnPass'], false],
-                0.98,
-                ['interpolate', ['linear'], ['coalesce', ['get', 'progress'], 1], 0, 0.52, 1, 0.94],
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                10.5,
+                0.65,
+                12,
+                0.9,
               ],
             }}
           />
@@ -3123,13 +3141,39 @@ export function MobileMapScreen({
               'circle-radius': [
                 'case',
                 ['boolean', ['get', 'isDwell'], true],
-                ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.5, 4.5],
-                3,
+                [
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  10,
+                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 3.8, 3.2],
+                  13,
+                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 4.8, 4.0],
+                  16,
+                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.8, 4.8],
+                ],
+                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 2.5, 16, 3.2],
               ],
               'circle-color': resolvedMapTheme === 'dark' ? '#09090b' : '#ffffff',
               'circle-stroke-color': resolvedMapTheme === 'dark' ? '#f4f4f5' : '#18181b',
-              'circle-stroke-width': ['case', ['boolean', ['get', 'isDwell'], true], 2, 1.25],
-              'circle-opacity': ['case', ['boolean', ['get', 'isDwell'], true], 1, 0.72],
+              'circle-stroke-width': [
+                'case',
+                ['boolean', ['get', 'isDwell'], true],
+                2,
+                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 1.15],
+              ],
+              'circle-stroke-opacity': [
+                'case',
+                ['boolean', ['get', 'isDwell'], true],
+                1,
+                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 0.85],
+              ],
+              'circle-opacity': [
+                'case',
+                ['boolean', ['get', 'isDwell'], true],
+                1,
+                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 0.78],
+              ],
             }}
           />
         </GeoJSONSource>

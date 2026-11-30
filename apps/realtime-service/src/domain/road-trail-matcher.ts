@@ -28,7 +28,7 @@ const METERS_PER_DEGREE_LAT = 111_320;
 const MAX_SNAP_DISTANCE_METERS = 150;
 const MAX_CANDIDATES_PER_STOP = 6;
 const KIND_DIVERSITY_DISTANCE_METERS = 45;
-const PARALLEL_RAIL_CROSSOVER_METERS = 10;
+const PARALLEL_RAIL_CROSSOVER_METERS = 24;
 const T_JUNCTION_SNAP_METERS = 4.0;
 const MAX_TILES_PER_TRIP = 64;
 const CORRIDOR_SAMPLE_STEP_METERS = 250;
@@ -981,6 +981,31 @@ function findSnapCandidates(graph: RoadGraph, lat: number, lon: number): SnapCan
     }
   }
 
+  // Ensure up to 2 rail candidates within the full snap radius (150m) are never crowded out
+  // by closer parallel urban streets when GPS drifts slightly off a rail viaduct or station.
+  let railCount = selected.filter((c) => c.kind === 'rail').length;
+  if (railCount < 2) {
+    for (const cand of deduped) {
+      if (cand.kind !== 'rail' || selectedIds.has(cand.segmentId)) continue;
+      if (selected.length < MAX_CANDIDATES_PER_STOP) {
+        selected.push(cand);
+        selectedIds.add(cand.segmentId);
+        railCount += 1;
+      } else {
+        const replaceIdx = [...selected]
+          .reverse()
+          .findIndex((c) => c.kind !== 'rail');
+        if (replaceIdx === -1) break;
+        const actualIdx = selected.length - 1 - replaceIdx;
+        selectedIds.delete(selected[actualIdx].segmentId);
+        selected[actualIdx] = cand;
+        selectedIds.add(cand.segmentId);
+        railCount += 1;
+      }
+      if (railCount >= 2) break;
+    }
+  }
+
   selected.sort((a, b) => a.distMeters - b.distMeters);
   return selected;
 }
@@ -1049,7 +1074,9 @@ function roadCostFactor(
   if (activity === 'automotive') {
     if (kind === 'highway') return 0.9;
     if (kind === 'major_road' || kind === 'medium_road') return 1.0;
-    if (kind === 'rail') return 2.2;
+    // Mobile OS motion chips commonly report 'automotive' on trains/S-Bahn/metro; keep rail
+    // near-neutral so geometry, bearing, and corridor continuity decide road vs rail cleanly.
+    if (kind === 'rail') return 1.05;
     if (kind === 'path') return 4.0;
     return 1.1;
   }
@@ -2057,9 +2084,12 @@ export class RoadTrailMatcher {
         const b = activeVisits[nextIdx];
         const directDistMeters = haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude);
         const directSpeedMps = estimateLegSpeedMps(a, b, directDistMeters);
+        const bridgedRailCorridor =
+          chosenCandidate[i]?.kind === 'rail' && chosenCandidate[nextIdx]?.kind === 'rail';
         const directActivityMode = resolveSegmentActivityMode({
           activity: mergeLegActivity(a.activity, b.activity, directSpeedMps),
           maxSpeedMps: directSpeedMps,
+          ...(bridgedRailCorridor ? { roadKind: 'rail' } : {}),
           isMovingLeg: true,
           isFuzzed: a.isFuzzed || b.isFuzzed,
         });
