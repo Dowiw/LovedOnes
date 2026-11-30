@@ -18,14 +18,52 @@ Runs on any container host or server — cloud VMs, bare-metal Linux servers, ho
 
 ---
 
+## Table of Contents
+
+- [What It Does](#what-it-does)
+- [Previews](#previews)
+- [Quick Start](#quick-start)
+- [Accessing It Remotely](#accessing-it-remotely)
+  - [Using Cloudflare](#using-cloudflare)
+- [Adding Real Map Data](#adding-real-map-data)
+  - [Extracting Regional Tiles (Protomaps Example)](#extracting-regional-tiles-protomaps-example)
+- [Mobile App (`apps/mobile-app`)](#mobile-app-appsmobile-app)
+  - [Third-Party HTTP Trackers](#third-party-http-trackers)
+- [Developing Locally](#developing-locally)
+- [Architecture Overview](#architecture-overview)
+- [License](#license)
+- [Credits & Attribution](#credits--attribution)
+
+---
+
 ## What It Does
 
-- **Private location sharing & group chat:** See where your groups are on a live map and message each other in real time.
+- **Private location sharing & group chat:** See where your groups are on a live map (including 3D globe + day/night terminator), check in, set geofenced places, and message each other in real time.
 - **Privacy per group:** Choose whether each group sees your **Exact** location, an **Approximate (~1 km)** area, or **Ghost** mode (hidden).
-- **Easy QR code invites:** Generate an invite link or QR code from the admin page — family members scan it to connect automatically without typing server URLs or settings.
-- **Self-hosted maps:** Map tiles live on your own server ([`infra/tiles/`](infra/tiles/)) instead of relying on commercial map APIs.
-- **Works in browsers & on mobile:** Use the web dashboard from any desktop or mobile browser, or run the mobile app with background tracking and offline location caching when signal drops.
-- **Admin console:** Monitor server health, disk/database usage, and live server logs right in your browser at `/admin`.
+- **Road-snapped Trails & Timelapse:** Replay recent movement segmented by Walking, Running, Cycling, Transit, or Driving alongside trip summaries.
+- **Per-user personalization:** Customize interface hues, activity palette groups, map accents, and light/dark/system map themes per user.
+- **Easy QR code invites:** Generate an invite link or QR code from `/admin/invites` — family members scan it to connect automatically without typing server URLs or settings.
+- **Self-hosted maps:** Map tiles live on your own server ([`infra/tiles/`](infra/tiles/)) instead of relying on commercial map APIs, with on-demand city region downloads.
+- **Works in browsers & on mobile:** Use the web dashboard from any desktop or mobile browser, or run the native Expo mobile app with background tracking and offline SQLite caching when signal drops.
+- **Host Admin console:** Monitor server telemetry, disk/database quotas, live server logs, feature policies, and scheduled remote updates right in your browser at `/admin`.
+
+---
+
+## Previews
+
+> Visual demos and GUI clips for Web, Mobile, Trail Timelapse, and `/admin` live here as lightweight captures (no real personal coordinates or tokens).
+
+<details open>
+<summary><strong>UI &amp; Workflow Showcase</strong></summary>
+
+| Area | Highlights | Preview |
+|---|---|---|
+| **Live Map & Privacy** | Group switcher, `EXACT` / `FUZZED` / `GHOST` pins, 3D globe & terminator, geofenced places, chat | _Preview capture pending_ |
+| **Trails & Timelapse** | Road/rail-snapped segments, synchronized playback scrub, trip cards | _Preview capture pending_ |
+| **Personalization** | Custom interface hue, surface wash, activity palette groups, pin halo/fuzz colors | _Preview capture pending_ |
+| **Host Admin (`/admin`)** | Feature access policies, manual tile request queue, live log terminal, remote updates | _Preview capture pending_ |
+
+</details>
 
 ---
 
