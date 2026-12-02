@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "${GATEWAY_PORT:-8080}:80"
+      - "${GATEWAY_BIND_HOST:-0.0.0.0}:${GATEWAY_PORT:-8080}:80"
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./infra/tiles:/srv/tiles:ro
