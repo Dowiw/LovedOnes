@@ -1,0 +1,70 @@
+THIRD-PARTY NOTICES AND LICENSES
+
+This repository incorporates or retrieves third-party fonts, icons, audio assets,
+geospatial datasets, and open-source software components listed below.
+
+--------------------------------------------------------------------------------
+1. UI SFX — Semantic UI Sound Effects
+   Homepage:   https://uisfx.com
+   Repository: https://github.com/romainsimon/uisfx
+   Copyright:  Copyright (c) 2026 Yuki Capital
+   Licenses:
+     - Runtime Code & Manifest: MIT License (SPDX: MIT)
+     - Audio Assets (12 packs: minimal, soft, glass, arcade, mechanical,
+       organic, dreamy, scifi, rubber, cinematic, studio, zen):
+       CC0 1.0 Universal Public Domain Dedication (SPDX: CC0-1.0)
+     - License URLs: https://github.com/romainsimon/uisfx/blob/main/LICENSE
+
+--------------------------------------------------------------------------------
+2. Bundled Typography (apps/web-dashboard/src/app/fonts/)
+   - Plus Jakarta Sans (plus-jakarta-sans-latin.woff2)
+     Author/Project: Tokotype / Plus Jakarta Sans
+     Repository:     https://github.com/tokotype/PlusJakartaSans
+     License:        SIL Open Font License 1.1 (SPDX: OFL-1.1)
+     License Text:   https://openfontlicense.org/open-font-license-official-text/
+
+   - JetBrains Mono (jetbrains-mono-latin.woff2)
+     Copyright:      Copyright 2020 The JetBrains Mono Project Authors
+     Repository:     https://github.com/JetBrains/JetBrainsMono
+     License:        SIL Open Font License 1.1 (SPDX: OFL-1.1)
+     License Text:   https://openfontlicense.org/open-font-license-official-text/
+
+--------------------------------------------------------------------------------
+3. Icons
+   - Mapbox Maki Icons
+     Repository: https://github.com/mapbox/maki
+     License:    CC0 1.0 Universal (SPDX: CC0-1.0)
+
+   - Lucide Icons (lucide-react)
+     Copyright:  Copyright (c) for portions held by Cole Bemis 2013-2022 (Feather, MIT);
+                 all other portions held by Lucide Contributors 2022.
+     Repository: https://github.com/lucide-icons/lucide
+     License:    ISC License (SPDX: ISC)
+
+--------------------------------------------------------------------------------
+4. Geospatial Data & Tile Services
+   - Natural Earth 110m Physical/Cultural Vectors (packages/shared/src/data/world-land-110m.ts)
+     Source:  https://www.naturalearthdata.com
+     Terms:   Public Domain (No copyright reserved)
+
+   - OpenStreetMap & Nominatim Geocoding Data
+     Source:  https://www.openstreetmap.org/copyright
+     License: Open Data Commons Open Database License 1.0 (SPDX: ODbL-1.0)
+
+   - Protomaps / PMTiles Basemap Builds & Format Library (pmtiles)
+     Source:  https://protomaps.com / https://github.com/protomaps/PMTiles
+     License: BSD 3-Clause License (SPDX: BSD-3-Clause)
+
+--------------------------------------------------------------------------------
+5. Map Rendering Engines
+   - MapLibre GL JS (maplibre-gl) & MapLibre React Native (@maplibre/maplibre-react-native)
+     Copyright:  Copyright (c) 2023, MapLibre contributors
+     Repository: https://github.com/maplibre/maplibre-gl-js
+     License:    BSD 3-Clause License (SPDX: BSD-3-Clause)
+
+--------------------------------------------------------------------------------
+6. Server & Application Dependencies
+   Direct and transitive dependencies declared in workspace package manifests
+   (npm / pnpm / Expo / Next.js / Fastify / Drizzle / Zod / Pino) remain under
+   their respective open-source licenses (predominantly MIT, ISC, Apache-2.0,
+   and BSD-3-Clause) as published in each package's manifest and LICENSE file.

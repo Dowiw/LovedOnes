@@ -84,6 +84,7 @@ interface TrailsTimelapseOverlayProps {
   onRequestCloseOtherPanels?: () => void;
   activityColors?: ActivityColorsMap;
   onOpenCustomizeMapColors?: () => void;
+  onSoundCue?: (cue: 'media_play' | 'media_pause' | 'media_seek') => void;
 }
 
 function formatShortDistance(meters: number, approx: boolean): string {
@@ -220,6 +221,7 @@ export function TrailsTimelapseOverlay({
   onRequestCloseOtherPanels,
   activityColors,
   onOpenCustomizeMapColors,
+  onSoundCue,
 }: TrailsTimelapseOverlayProps) {
   const [controlsExpanded, setControlsExpanded] = useState(false);
   const [tripsOpen, setTripsOpen] = useState(false);
@@ -361,6 +363,7 @@ export function TrailsTimelapseOverlay({
     if (timeline.isEmpty) return;
     if (playing) {
       setPlaying(false);
+      onSoundCue?.('media_pause');
       return;
     }
     setTimelapseEngaged(true);
@@ -370,6 +373,7 @@ export function TrailsTimelapseOverlay({
       virtualMsRef.current = 0;
     }
     setPlaying(true);
+    onSoundCue?.('media_play');
   };
 
   const handleExitFocus = () => {
@@ -918,6 +922,7 @@ export function TrailsTimelapseOverlay({
                       setPlaying(false);
                       setTimelapseEngaged(true);
                       setVirtualMs(Number(e.target.value));
+                      onSoundCue?.('media_seek');
                     }}
                     aria-label="Timelapse scrubber"
                     className="relative z-10 h-4 w-full cursor-pointer appearance-none bg-transparent accent-zinc-950 dark:accent-zinc-100"

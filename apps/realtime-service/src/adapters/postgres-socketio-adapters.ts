@@ -22,10 +22,15 @@ import {
   listLocationRequestsForUser,
   listPrivatePlaces,
   listRecentPlaceTransitions,
+  listGroupChatReadCursors as dbListGroupChatReadCursors,
   respondToLocationRequestRecord,
+  upsertChatReadCursorRecord,
 } from '@loved-ones/db';
 import {
   ChatMessage,
+  ChatMessageKind,
+  ChatMessageMetadata,
+  GroupChatReadCursor,
   GroupPlace,
   LocationBroadcast,
   LocationPoint,
@@ -193,10 +198,12 @@ export class PostgresRealtimeStore implements RealtimeStore {
       sender_username: string;
       sender_avatar_url: string | null;
       content: string;
+      kind: string | null;
+      metadata: ChatMessageMetadata | null;
       created_at: Date;
     }>(
       `SELECT m.id, m.group_id, m.sender_id, u.username AS sender_username,
-              u.avatar_url AS sender_avatar_url, m.content, m.created_at
+              u.avatar_url AS sender_avatar_url, m.content, m.kind, m.metadata, m.created_at
        FROM messages m
        JOIN users u ON u.id = m.sender_id
        WHERE m.group_id = $1
@@ -212,6 +219,8 @@ export class PostgresRealtimeStore implements RealtimeStore {
       senderUsername: r.sender_username,
       senderAvatarUrl: r.sender_avatar_url ?? null,
       content: r.content,
+      kind: r.kind === 'system_place_created' ? 'system_place_created' : 'text',
+      metadata: r.metadata ?? null,
       createdAt: r.created_at.toISOString(),
     }));
   }
@@ -221,19 +230,24 @@ export class PostgresRealtimeStore implements RealtimeStore {
     senderId: string,
     senderUsername: string,
     content: string,
+    options?: { kind?: ChatMessageKind; metadata?: ChatMessageMetadata | null },
   ): Promise<ChatMessage> {
+    const msgKind: ChatMessageKind = options?.kind ?? 'text';
+    const msgMetadata = options?.metadata ?? null;
     const [res, profile] = await Promise.all([
       this.pool.query<{
         id: string;
         group_id: string;
         sender_id: string;
         content: string;
+        kind: string | null;
+        metadata: ChatMessageMetadata | null;
         created_at: Date;
       }>(
-        `INSERT INTO messages (group_id, sender_id, content)
-         VALUES ($1, $2, $3)
-         RETURNING id, group_id, sender_id, content, created_at`,
-        [groupId, senderId, content],
+        `INSERT INTO messages (group_id, sender_id, content, kind, metadata)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         RETURNING id, group_id, sender_id, content, kind, metadata, created_at`,
+        [groupId, senderId, content, msgKind, msgMetadata ? JSON.stringify(msgMetadata) : null],
       ),
       getUserPublicProfile(this.pool, senderId),
     ]);
@@ -245,8 +259,22 @@ export class PostgresRealtimeStore implements RealtimeStore {
       senderUsername: profile?.username ?? senderUsername,
       senderAvatarUrl: profile?.avatarUrl ?? null,
       content: row.content,
+      kind: row.kind === 'system_place_created' ? 'system_place_created' : 'text',
+      metadata: row.metadata ?? null,
       createdAt: row.created_at.toISOString(),
     };
+  }
+
+  upsertChatReadCursor(input: {
+    groupId: string;
+    userId: string;
+    lastReadMessageId: string;
+  }): Promise<GroupChatReadCursor | null> {
+    return upsertChatReadCursorRecord(this.pool, input);
+  }
+
+  listGroupChatReadCursors(groupId: string): Promise<GroupChatReadCursor[]> {
+    return dbListGroupChatReadCursors(this.pool, groupId);
   }
 }
 
@@ -267,6 +295,10 @@ export class SocketIoBroadcaster implements RealtimeBroadcaster {
 
   broadcastChatMessage(groupId: string, message: ChatMessage): void {
     this.io.to(`group:${groupId}`).emit('chat:message', message);
+  }
+
+  broadcastChatReadUpdated(groupId: string, cursor: GroupChatReadCursor): void {
+    this.io.to(`group:${groupId}`).emit('chat:read_updated', cursor);
   }
 
   broadcastLocationRequest(

@@ -599,6 +599,18 @@ export const SendMessageSchema = z.object({
 });
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;
 
+export const ChatMessageKindSchema = z.enum(['text', 'system_place_created']);
+export type ChatMessageKind = z.infer<typeof ChatMessageKindSchema>;
+
+export const ChatMessageMetadataSchema = z.object({
+  placeId: z.string().uuid().optional(),
+  placeName: z.string().optional(),
+  latitude: z.number().optional(),
+  longitude: z.number().optional(),
+  radiusMeters: z.number().optional(),
+});
+export type ChatMessageMetadata = z.infer<typeof ChatMessageMetadataSchema>;
+
 export const ChatMessageSchema = z.object({
   id: z.string().uuid(),
   groupId: z.string().uuid(),
@@ -606,9 +618,26 @@ export const ChatMessageSchema = z.object({
   senderUsername: z.string(),
   senderAvatarUrl: z.string().nullable().optional(),
   content: z.string(),
+  kind: ChatMessageKindSchema.optional(),
+  metadata: ChatMessageMetadataSchema.nullable().optional(),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const GroupChatReadCursorSchema = z.object({
+  groupId: z.string().uuid(),
+  userId: z.string().uuid(),
+  username: z.string(),
+  avatarUrl: z.string().nullable().optional(),
+  lastReadMessageId: z.string().uuid().nullable(),
+  lastReadAt: z.string(),
+});
+export type GroupChatReadCursor = z.infer<typeof GroupChatReadCursorSchema>;
+
+export const MarkChatReadSchema = z.object({
+  lastReadMessageId: z.string().uuid(),
+});
+export type MarkChatReadInput = z.infer<typeof MarkChatReadSchema>;
 
 // ---- Location Check-In Requests & Geofenced Group Places ----
 
@@ -960,6 +989,7 @@ export const FeaturePoliciesSchema = z.object({
   shareLinksEnabled: z.boolean().default(true),
   trackerTokensEnabled: z.boolean().default(true),
   tileDownloadPolicy: TileDownloadPolicySchema.default('auto'),
+  soundLibraryEnabled: z.boolean().default(false),
   updatedAt: z.string().nullable().optional(),
 });
 export type FeaturePolicies = z.infer<typeof FeaturePoliciesSchema>;
@@ -968,6 +998,7 @@ export const DEFAULT_FEATURE_POLICIES: FeaturePolicies = {
   shareLinksEnabled: true,
   trackerTokensEnabled: true,
   tileDownloadPolicy: 'auto',
+  soundLibraryEnabled: false,
   updatedAt: null,
 };
 
@@ -976,12 +1007,14 @@ export const UpdateFeaturePoliciesSchema = z
     shareLinksEnabled: z.boolean().optional(),
     trackerTokensEnabled: z.boolean().optional(),
     tileDownloadPolicy: TileDownloadPolicySchema.optional(),
+    soundLibraryEnabled: z.boolean().optional(),
   })
   .refine(
     (v) =>
       v.shareLinksEnabled !== undefined ||
       v.trackerTokensEnabled !== undefined ||
-      v.tileDownloadPolicy !== undefined,
+      v.tileDownloadPolicy !== undefined ||
+      v.soundLibraryEnabled !== undefined,
     { message: 'Provide at least one feature policy field to update' },
   );
 export type UpdateFeaturePoliciesInput = z.infer<typeof UpdateFeaturePoliciesSchema>;

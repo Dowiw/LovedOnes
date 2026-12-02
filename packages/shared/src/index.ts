@@ -1,4 +1,5 @@
 export * from './schemas.js';
+export * from './chat.js';
 export * from './privacy.js';
 export * from './maps.js';
 export * from './timing.js';
@@ -10,4 +11,5 @@ export * from './viewport.js';
 export * from './solar.js';
 export * from './groupCache.js';
 export * from './customization.js';
+export * from './sounds.js';
 export * from './data/world-land-110m.js';
