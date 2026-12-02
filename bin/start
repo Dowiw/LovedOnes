@@ -365,6 +365,8 @@ configure_env() {
     fi
   fi
 
+  cur_bind_host="$(get_env_var "GATEWAY_BIND_HOST")"
+  cur_bind_host="${cur_bind_host:-0.0.0.0}"
   cur_port="$(get_env_var "GATEWAY_PORT")"
   cur_port="${cur_port:-8080}"
   cur_public_url="$(get_env_var "PUBLIC_SERVER_URL")"
@@ -401,6 +403,7 @@ configure_env() {
   else
     echo ""
     echo "Current .env configuration:"
+    echo "  GATEWAY_BIND_HOST:       ${cur_bind_host}"
     echo "  GATEWAY_PORT:            ${cur_port}"
     echo "  PUBLIC_SERVER_URL:       ${cur_public_url}"
     echo "  POSTGIS_IMAGE:           ${cur_postgis}"
@@ -431,6 +434,21 @@ configure_env() {
     fi
     cur_postgis="$next_postgis"
   fi
+
+  while true; do
+    next_bind_host="$(prompt_value "Gateway bind IP (GATEWAY_BIND_HOST, e.g. 127.0.0.1 for loopback-only proxy/tunnel)" "$cur_bind_host")"
+    next_bind_host="$(printf '%s' "$next_bind_host" | awk '{$1=$1;print}')"
+    case "$next_bind_host" in
+      ''|*[[:space:]]*)
+        echo "Please enter a valid host IP address (no spaces)."
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+  cur_bind_host="$next_bind_host"
+  [ "$DRY_RUN" -eq 0 ] && upsert_env_var "GATEWAY_BIND_HOST" "$cur_bind_host"
 
   while true; do
     next_port="$(prompt_value "Gateway HTTP port (GATEWAY_PORT)" "$cur_port")"
@@ -701,6 +719,8 @@ check_and_update_repo "$@"
 configure_env
 maybe_download_base_tiles
 
+GATEWAY_BIND_HOST="$(get_env_var "GATEWAY_BIND_HOST")"
+GATEWAY_BIND_HOST="${GATEWAY_BIND_HOST:-0.0.0.0}"
 GATEWAY_PORT="$(get_env_var "GATEWAY_PORT")"
 GATEWAY_PORT="${GATEWAY_PORT:-8080}"
 PUBLIC_SERVER_URL="$(get_env_var "PUBLIC_SERVER_URL")"
@@ -727,7 +747,11 @@ eval "set -- ${profile_args} up -d --build ${COMPOSE_ARGS}"
 DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose "$@"
 
 echo ""
-echo "LovedOnes is running at http://localhost:${GATEWAY_PORT}"
+if [ "$GATEWAY_BIND_HOST" = "0.0.0.0" ] || [ "$GATEWAY_BIND_HOST" = "::" ]; then
+  echo "LovedOnes is running at http://localhost:${GATEWAY_PORT} (bound to ${GATEWAY_BIND_HOST})"
+else
+  echo "LovedOnes is running at http://${GATEWAY_BIND_HOST}:${GATEWAY_PORT}"
+fi
 if [ -n "$PUBLIC_SERVER_URL" ] && [ "$PUBLIC_SERVER_URL" != "http://localhost:${GATEWAY_PORT}" ]; then
   echo "Public origin configured: ${PUBLIC_SERVER_URL}"
 fi
