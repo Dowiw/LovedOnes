@@ -23,6 +23,7 @@ import type {
   ResourceLimitsSettings,
   ResourcePruneResult,
   ScheduleSystemUpdateInput,
+  SoundLibraryStatus,
   SystemRole,
   SystemTelemetry,
   SystemUpdateStatus,
@@ -1022,13 +1023,69 @@ export async function apiRequestMapDownload(
 
 export async function apiFetchFeaturePolicies(accessToken: string): Promise<{
   policies: FeaturePolicies;
+  soundLibrary?: SoundLibraryStatus;
   scheduledUpdateFor: string | null;
 }> {
   const { authBase } = getServiceBaseUrls();
   return requestAuthedJson<{
     policies: FeaturePolicies;
+    soundLibrary?: SoundLibraryStatus;
     scheduledUpdateFor: string | null;
   }>(`${authBase}/api/auth/feature-policies`, accessToken);
+}
+
+export async function apiFetchSoundLibraryStatus(
+  accessToken: string,
+): Promise<SoundLibraryStatus> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ status: SoundLibraryStatus }>(
+    `${authBase}/api/auth/sound-library/status`,
+    accessToken,
+  );
+  return res.status;
+}
+
+export function getSoundAssetUrl(pack: string, fileName: string): string {
+  const { authBase } = getServiceBaseUrls();
+  return `${authBase}/api/auth/sound-library/sounds/${encodeURIComponent(pack)}/${encodeURIComponent(fileName)}`;
+}
+
+export async function apiFetchAdminSoundLibrary(
+  accessToken: string,
+): Promise<SoundLibraryStatus> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ status: SoundLibraryStatus }>(
+    `${authBase}/api/admin/sound-library`,
+    accessToken,
+  );
+  return res.status;
+}
+
+export async function apiDownloadAdminSoundLibrary(
+  accessToken: string,
+): Promise<SoundLibraryStatus> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ status: SoundLibraryStatus }>(
+    `${authBase}/api/admin/sound-library/download`,
+    accessToken,
+    {
+      method: 'POST',
+    },
+  );
+  return res.status;
+}
+
+export async function apiDeleteAdminSoundLibrary(
+  accessToken: string,
+): Promise<{ status: SoundLibraryStatus; policies: FeaturePolicies }> {
+  const { authBase } = getServiceBaseUrls();
+  return requestAuthedJson<{ status: SoundLibraryStatus; policies: FeaturePolicies }>(
+    `${authBase}/api/admin/sound-library`,
+    accessToken,
+    {
+      method: 'DELETE',
+    },
+  );
 }
 
 export async function apiFetchAdminFeaturePolicies(

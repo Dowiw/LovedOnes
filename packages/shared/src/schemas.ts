@@ -989,6 +989,7 @@ export const FeaturePoliciesSchema = z.object({
   shareLinksEnabled: z.boolean().default(true),
   trackerTokensEnabled: z.boolean().default(true),
   tileDownloadPolicy: TileDownloadPolicySchema.default('auto'),
+  soundLibraryEnabled: z.boolean().default(false),
   updatedAt: z.string().nullable().optional(),
 });
 export type FeaturePolicies = z.infer<typeof FeaturePoliciesSchema>;
@@ -997,6 +998,7 @@ export const DEFAULT_FEATURE_POLICIES: FeaturePolicies = {
   shareLinksEnabled: true,
   trackerTokensEnabled: true,
   tileDownloadPolicy: 'auto',
+  soundLibraryEnabled: false,
   updatedAt: null,
 };
 
@@ -1005,12 +1007,14 @@ export const UpdateFeaturePoliciesSchema = z
     shareLinksEnabled: z.boolean().optional(),
     trackerTokensEnabled: z.boolean().optional(),
     tileDownloadPolicy: TileDownloadPolicySchema.optional(),
+    soundLibraryEnabled: z.boolean().optional(),
   })
   .refine(
     (v) =>
       v.shareLinksEnabled !== undefined ||
       v.trackerTokensEnabled !== undefined ||
-      v.tileDownloadPolicy !== undefined,
+      v.tileDownloadPolicy !== undefined ||
+      v.soundLibraryEnabled !== undefined,
     { message: 'Provide at least one feature policy field to update' },
   );
 export type UpdateFeaturePoliciesInput = z.infer<typeof UpdateFeaturePoliciesSchema>;

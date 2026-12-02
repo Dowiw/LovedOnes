@@ -1,0 +1,44 @@
+THIRD-PARTY NOTICES AND LICENSES
+
+This repository incorporates or retrieves open-source assets and libraries under the following terms:
+
+--------------------------------------------------------------------------------
+UI SFX — Semantic UI Sound Effects (https://uisfx.com)
+Repository: https://github.com/romainsimon/uisfx
+Author: Yuki Capital
+Runtime Code License: MIT License
+Audio Assets License: CC0 1.0 Universal (Public Domain Dedication)
+
+MIT License (Runtime & Manifest):
+
+Copyright (c) 2026 Yuki Capital
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+CC0 1.0 Universal (Audio Assets):
+All bundled/downloaded UI SFX audio packs (minimal, soft, glass, arcade,
+mechanical, organic, dreamy, scifi, rubber, cinematic, studio, zen) are
+dedicated to the public domain under CC0 1.0 Universal.
+
+--------------------------------------------------------------------------------
+Additional Web & Map Assets:
+- Mapbox Maki Icons — CC0 1.0 Universal (https://github.com/mapbox/maki)
+- Plus Jakarta Sans Font — SIL Open Font License 1.1 (https://github.com/tokotype/PlusJakartaSans)
+- JetBrains Mono Font — SIL Open Font License 1.1
+- OpenStreetMap & Protomaps Data — ODbL / Protomaps Licenses
