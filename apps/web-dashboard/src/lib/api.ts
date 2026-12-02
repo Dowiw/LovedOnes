@@ -2,6 +2,7 @@ import type {
   AppVersionInfo,
   ChatMessage,
   FeaturePolicies,
+  GroupChatReadCursor,
   GroupPlace,
   GroupRole,
   LocationBroadcast,
@@ -706,6 +707,38 @@ export async function apiFetchGroupMessages(
     accessToken,
   );
   return res.messages;
+}
+
+export async function apiFetchGroupChatWithReceipts(
+  accessToken: string,
+  groupId: string,
+): Promise<{ messages: ChatMessage[]; readCursors: GroupChatReadCursor[] }> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{
+    messages: ChatMessage[];
+    readCursors?: GroupChatReadCursor[];
+  }>(`${realtimeBase}/api/realtime/groups/${groupId}/messages`, accessToken);
+  return {
+    messages: res.messages ?? [],
+    readCursors: res.readCursors ?? [],
+  };
+}
+
+export async function apiMarkGroupChatRead(
+  accessToken: string,
+  groupId: string,
+  lastReadMessageId: string,
+): Promise<GroupChatReadCursor> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ cursor: GroupChatReadCursor }>(
+    `${realtimeBase}/api/realtime/groups/${groupId}/messages/read`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ lastReadMessageId }),
+    },
+  );
+  return res.cursor;
 }
 
 export async function apiSendLocationBatch(

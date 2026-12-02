@@ -59,8 +59,10 @@ import {
   resolveFallbackTrailColor,
   resolveInterfaceThemeTokens,
   resolveMemberPresenceStatus,
+  resolveMessageDeliveryStatus,
   resolveSegmentActivityMode,
   resolveTrailPointDetails,
+  mergeChatReadCursor,
   TRAIL_ACTIVITY_META,
   RespondLocationRequestSchema,
   serializeSavedMapViewport,
@@ -1963,5 +1965,44 @@ describe('@loved-ones/shared', () => {
       runAt: '2026-11-28T03:00:00.000Z',
       rebuildEvenIfCurrent: true,
     });
+  });
+
+  it('resolves chat delivery statuses (sending -> sent -> read) and merges read cursors (#50)', () => {
+    const m1 = {
+      id: '11111111-1111-4111-8111-111111111111',
+      senderId: 'user-a',
+      createdAt: '2026-12-02T10:00:00.000Z',
+    };
+    const m2 = {
+      id: '22222222-2222-4222-8222-222222222222',
+      senderId: 'user-a',
+      createdAt: '2026-12-02T10:05:00.000Z',
+    };
+    const byId = new Map([
+      [m1.id, m1],
+      [m2.id, m2],
+    ]);
+
+    expect(
+      resolveMessageDeliveryStatus({ ...m1, deliveryState: 'sending' }, [], 'user-a', byId).status,
+    ).toBe('sending');
+    expect(
+      resolveMessageDeliveryStatus({ ...m1, deliveryState: 'failed' }, [], 'user-a', byId).status,
+    ).toBe('failed');
+    expect(resolveMessageDeliveryStatus(m1, [], 'user-a', byId)).toEqual({
+      status: 'sent',
+      readers: [],
+    });
+
+    const cursors = mergeChatReadCursor([], {
+      groupId: 'g1',
+      userId: 'user-b',
+      username: 'Bob',
+      avatarUrl: null,
+      lastReadMessageId: m1.id,
+      lastReadAt: m1.createdAt,
+    });
+    expect(resolveMessageDeliveryStatus(m1, cursors, 'user-a', byId).status).toBe('read');
+    expect(resolveMessageDeliveryStatus(m2, cursors, 'user-a', byId).status).toBe('sent');
   });
 });

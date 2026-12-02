@@ -749,8 +749,32 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     { preHandler: [requireAuth] },
     async (request: AuthenticatedRequest) => {
       const { groupId } = request.params as { groupId: string };
-      const messages = await realtime.getGroupMessages(request.authUser!, groupId);
-      return { messages };
+      return realtime.getGroupChatWithReceipts(request.authUser!, groupId);
+    },
+  );
+
+  app.post(
+    '/api/realtime/groups/:groupId/messages/read',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { groupId } = request.params as { groupId: string };
+      const cursor = await realtime.markMessagesRead(user, groupId, request.body);
+      const groupName = await resolveGroupName(groupId);
+      loggerHandle.logger.info(
+        {
+          action: 'chat.read_updated',
+          channel: 'rest',
+          userId: user.id,
+          username: cursor.username,
+          email: user.email,
+          groupId,
+          groupName,
+          lastReadMessageId: cursor.lastReadMessageId,
+        },
+        `${cursor.username} marked chat read in group "${groupName}"`,
+      );
+      return { cursor };
     },
   );
 
@@ -1182,6 +1206,38 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           ack?.({ ok: true, message });
         } catch (err) {
           ack?.({ ok: false, error: err instanceof Error ? err.message : 'Failed to send' });
+        }
+      },
+    );
+
+    socket.on(
+      'chat:read',
+      async (
+        payload: { groupId?: string; lastReadMessageId?: string } | undefined,
+        ack?: (res: { ok: boolean; cursor?: unknown; error?: string }) => void,
+      ) => {
+        try {
+          const groupId = typeof payload?.groupId === 'string' ? payload.groupId : '';
+          const cursor = await realtime.markMessagesRead(user, groupId, {
+            lastReadMessageId: payload?.lastReadMessageId,
+          });
+          const groupName = await resolveGroupName(groupId);
+          loggerHandle.logger.info(
+            {
+              action: 'chat.read_updated',
+              channel: 'socket',
+              userId: user.id,
+              username: cursor.username,
+              email: user.email,
+              groupId,
+              groupName,
+              lastReadMessageId: cursor.lastReadMessageId,
+            },
+            `${cursor.username} marked chat read in group "${groupName}"`,
+          );
+          ack?.({ ok: true, cursor });
+        } catch (err) {
+          ack?.({ ok: false, error: err instanceof Error ? err.message : 'Failed to update read receipt' });
         }
       },
     );

@@ -8,6 +8,7 @@ import {
   Bell,
   BellOff,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -55,13 +56,17 @@ import {
   isPointCoveredByRegions,
   isSafeAvatarUrl,
   isSafeLoginBackgroundUrl,
+  mergeChatReadCursor,
   resolveMemberPresenceStatus,
   resolveFallbackTrailColor,
   resolveInterfaceThemeTokens,
+  resolveMessageDeliveryStatus,
   withMinDelay,
   type AppVersionInfo,
   type ChatMessage,
+  type ClientChatMessage,
   type FeaturePolicies,
+  type GroupChatReadCursor,
   type GroupPlace,
   type LocationBroadcast,
   type LocationRequestItem,
@@ -113,8 +118,8 @@ import {
   apiFetchAppVersion,
   apiFetchFeaturePolicies,
   apiFetchForgotPasswordStatus,
+  apiFetchGroupChatWithReceipts,
   apiFetchGroupLocations,
-  apiFetchGroupMessages,
   apiFetchGroups,
   apiFetchGroupTrails,
   apiFetchLocationRequests,
@@ -128,6 +133,7 @@ import {
   apiJoinInvite,
   apiListShareLinks,
   apiLogin,
+  apiMarkGroupChatRead,
   apiRegister,
   apiRequestMapDownload,
   apiRequestPasswordReset,
@@ -289,9 +295,11 @@ export default function HomePage() {
     ? 'opacity-0 scale-[0.98] pointer-events-none [&_*]:!pointer-events-none'
     : '';
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ClientChatMessage[]>([]);
+  const [readCursors, setReadCursors] = useState<GroupChatReadCursor[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [chatInput, setChatInput] = useState('');
+  const lastMarkedReadRef = useRef<string | null>(null);
 
   const trailMemberOptions = useMemo(() => {
     const byId = new Map<string, string>();
@@ -364,7 +372,8 @@ export default function HomePage() {
   const groupCacheRef = useRef(
     new GroupSnapshotCache<{
       locations?: LocationBroadcast[];
-      messages?: ChatMessage[];
+      messages?: ClientChatMessage[];
+      readCursors?: GroupChatReadCursor[];
       places?: GroupPlace[];
       placeTransitions?: PlaceTransitionEvent[];
       locationRequests?: LocationRequestItem[];
@@ -1080,6 +1089,34 @@ export default function HomePage() {
     }
   }, [messages.length, rightOpen, inspectorTab]);
 
+  const chatMessagesById = useMemo(
+    () => new Map(messages.map((m) => [m.id, m])),
+    [messages],
+  );
+
+  useEffect(() => {
+    if (!session || !activeGroup || !rightOpen || inspectorTab !== 'chat') return;
+    const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (!isVisible) return;
+    const latestServerMsg = [...messages]
+      .reverse()
+      .find((m) => m.deliveryState !== 'sending' && m.deliveryState !== 'failed');
+    if (!latestServerMsg) return;
+    if (lastMarkedReadRef.current === latestServerMsg.id) return;
+    lastMarkedReadRef.current = latestServerMsg.id;
+
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('chat:read', {
+        groupId: activeGroup.id,
+        lastReadMessageId: latestServerMsg.id,
+      });
+    } else {
+      void apiMarkGroupChatRead(session.accessToken, activeGroup.id, latestServerMsg.id).catch(
+        () => {},
+      );
+    }
+  }, [session, activeGroup, rightOpen, inspectorTab, messages]);
+
   const isPickingPlace =
     rightOpen && inspectorTab === 'places' && activeGroup?.myRole === 'ADMIN';
 
@@ -1336,7 +1373,18 @@ export default function HomePage() {
       setMessages((prev) => {
         if (!isMatchingGroup) return prev;
         if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg];
+        const optIdx = prev.findIndex(
+          (m) =>
+            m.deliveryState === 'sending' &&
+            m.senderId === msg.senderId &&
+            m.content === msg.content,
+        );
+        if (optIdx !== -1) {
+          const next = [...prev];
+          next[optIdx] = { ...msg, deliveryState: 'sent' };
+          return next;
+        }
+        return [...prev, { ...msg, deliveryState: 'sent' }];
       });
 
       if (!isMatchingGroup) return;
@@ -1386,6 +1434,11 @@ export default function HomePage() {
           }
         }
       }
+    });
+
+    socket.on('chat:read_updated', (cursor: GroupChatReadCursor) => {
+      if (activeGroup && cursor.groupId !== activeGroup.id) return;
+      setReadCursors((prev) => mergeChatReadCursor(prev, cursor));
     });
 
     socket.on('checkin:request', (req: LocationRequestItem) => {
@@ -1534,11 +1587,14 @@ export default function HomePage() {
 
     if (cached?.messages !== undefined) {
       setMessages(cached.messages);
+      setReadCursors(cached.readCursors ?? []);
       setMessagesLoading(false);
     } else {
       setMessages([]);
+      setReadCursors([]);
       setMessagesLoading(true);
     }
+    lastMarkedReadRef.current = null;
 
     if (cached?.locationRequests !== undefined) {
       setLocationRequests(cached.locationRequests);
@@ -1580,15 +1636,24 @@ export default function HomePage() {
         });
     };
     loadLocations();
-    void apiFetchGroupMessages(session.accessToken, groupId)
-      .then((msgs) => {
+    void apiFetchGroupChatWithReceipts(session.accessToken, groupId)
+      .then(({ messages: msgs, readCursors: cursors }) => {
         if (cancelled) return;
-        groupCacheRef.current.patch(groupId, { messages: msgs });
-        setMessages(msgs);
+        const normalized: ClientChatMessage[] = msgs.map((m) => ({
+          ...m,
+          deliveryState: 'sent',
+        }));
+        groupCacheRef.current.patch(groupId, {
+          messages: normalized,
+          readCursors: cursors,
+        });
+        setMessages(normalized);
+        setReadCursors(cursors);
       })
       .catch(() => {
         if (!cancelled && cached?.messages === undefined) {
           setMessages([]);
+          setReadCursors([]);
         }
       })
       .finally(() => {
@@ -2067,12 +2132,48 @@ export default function HomePage() {
 
   function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeGroup || !chatInput.trim() || !socketRef.current) return;
-    socketRef.current.emit('chat:send', {
+    if (!activeGroup || !session || !chatInput.trim() || !socketRef.current) return;
+    const text = chatInput.trim();
+    const clientTempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimistic: ClientChatMessage = {
+      id: clientTempId,
+      clientTempId,
       groupId: activeGroup.id,
-      content: chatInput.trim(),
-    });
+      senderId: session.user.id,
+      senderUsername: session.user.username,
+      senderAvatarUrl: session.user.avatarUrl ?? null,
+      content: text,
+      kind: 'text',
+      createdAt: new Date().toISOString(),
+      deliveryState: 'sending',
+    };
+    setMessages((prev) => [...prev, optimistic]);
     setChatInput('');
+
+    socketRef.current.emit(
+      'chat:send',
+      {
+        groupId: activeGroup.id,
+        content: text,
+      },
+      (ack?: { ok?: boolean; message?: ChatMessage }) => {
+        if (ack?.ok && ack.message) {
+          const persisted = ack.message;
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === persisted.id)) {
+              return prev.filter((m) => m.id !== clientTempId);
+            }
+            return prev.map((m) =>
+              m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
+            );
+          });
+        } else {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
+          );
+        }
+      },
+    );
   }
 
   function handleSignOut() {
@@ -4124,7 +4225,45 @@ export default function HomePage() {
 
                 <div className="flex-1 space-y-2 overflow-y-auto p-3">
                   {messages.map((m) => {
+                    if (m.kind === 'system_place_created') {
+                      const placeMeta = m.metadata;
+                      return (
+                        <div key={m.id} className="my-1 flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (placeMeta?.placeId) {
+                                setSelectedPlaceId(placeMeta.placeId);
+                              }
+                              if (
+                                typeof placeMeta?.latitude === 'number' &&
+                                typeof placeMeta?.longitude === 'number'
+                              ) {
+                                setFocusCoords({
+                                  latitude: placeMeta.latitude,
+                                  longitude: placeMeta.longitude,
+                                  zoom: 15,
+                                  nonce: Date.now(),
+                                });
+                              }
+                              setInspectorTab('places');
+                            }}
+                            className="lo-press inline-flex max-w-[92%] items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 px-3 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          >
+                            <MapPin className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span className="truncate">{m.content}</span>
+                            <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                              · {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    }
+
                     const mine = m.senderId === session.user.id;
+                    const receipt = mine
+                      ? resolveMessageDeliveryStatus(m, readCursors, session.user.id, chatMessagesById)
+                      : null;
                     return (
                       <div
                         key={m.id}
@@ -4142,6 +4281,42 @@ export default function HomePage() {
                         >
                           {m.content}
                         </div>
+                        {receipt && (
+                          <div
+                            title={
+                              receipt.status === 'read'
+                                ? `Read by ${receipt.readers.map((r) => r.username).join(', ')}`
+                                : receipt.status
+                            }
+                            className="mt-0.5 flex items-center gap-1 text-[10px] text-zinc-400 dark:text-zinc-500"
+                          >
+                            {receipt.status === 'sending' && <span>Sending…</span>}
+                            {receipt.status === 'failed' && (
+                              <span className="text-rose-500">Failed to send</span>
+                            )}
+                            {receipt.status === 'sent' && (
+                              <>
+                                <Check className="h-3 w-3" />
+                                <span>Sent</span>
+                              </>
+                            )}
+                            {receipt.status === 'read' && (
+                              <>
+                                <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                <span>
+                                  Read by{' '}
+                                  {receipt.readers
+                                    .slice(0, 2)
+                                    .map((r) => r.username)
+                                    .join(', ')}
+                                  {receipt.readers.length > 2
+                                    ? ` +${receipt.readers.length - 2}`
+                                    : ''}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
