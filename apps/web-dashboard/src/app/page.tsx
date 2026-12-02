@@ -749,12 +749,11 @@ export default function HomePage() {
   }, [session?.user.id]);
 
   function handleUpdateSoundPrefs(updater: (prev: SoundPreferences) => SoundPreferences) {
-    setSoundPrefs((prev) => {
-      const next = updater(prev);
-      writeStoredSoundPreferences(session?.user.id ?? null, next);
-      setChatAlertsEnabled(!next.muted);
-      return next;
-    });
+    const next = updater(soundPrefsRef.current);
+    soundPrefsRef.current = next;
+    setSoundPrefs(next);
+    writeStoredSoundPreferences(session?.user.id ?? null, next);
+    setChatAlertsEnabled(!next.muted);
   }
 
   function handleResetSoundSettings() {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -87,16 +87,74 @@ export function SoundsVolumeModal({
   const fileInputRefs = useRef<Partial<Record<SoundSlotId, HTMLInputElement | null>>>({});
   const [slotError, setSlotError] = useState<string | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<SoundSlotId | null>(null);
+  const [draftVolumePct, setDraftVolumePct] = useState<number | null>(null);
+  const volumeCommitTimerRef = useRef<number | null>(null);
+
+  const commitVolumePct = useCallback(
+    (nextPct: number | null) => {
+      if (volumeCommitTimerRef.current !== null) {
+        window.clearTimeout(volumeCommitTimerRef.current);
+        volumeCommitTimerRef.current = null;
+      }
+      if (nextPct === null) return;
+      const clamped = Math.max(0, Math.min(100, Math.round(nextPct)));
+      const nextVol = clamped / 100;
+      setDraftVolumePct(null);
+      onUpdatePreferences((prev) => ({
+        ...prev,
+        volume: nextVol,
+        muted: nextVol === 0 ? true : prev.muted,
+      }));
+    },
+    [onUpdatePreferences],
+  );
+
+  useEffect(() => {
+    if (!open) {
+      if (volumeCommitTimerRef.current !== null) {
+        window.clearTimeout(volumeCommitTimerRef.current);
+        volumeCommitTimerRef.current = null;
+      }
+      setDraftVolumePct(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    setDraftVolumePct(null);
+  }, [preferences.volume]);
+
+  useEffect(() => {
+    return () => {
+      if (volumeCommitTimerRef.current !== null) {
+        window.clearTimeout(volumeCommitTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!open) return null;
 
   const packAvailable = isPackLibraryAvailable(soundLibrary);
-  const volumePct = Math.round(preferences.volume * 100);
+  const volumePct = draftVolumePct ?? Math.round(preferences.volume * 100);
+  const effectivePreferences =
+    draftVolumePct === null
+      ? preferences
+      : {
+          ...preferences,
+          volume: Math.max(0, Math.min(1, draftVolumePct / 100)),
+          muted: draftVolumePct === 0 ? true : preferences.muted,
+        };
+
+  function handleClose() {
+    if (draftVolumePct !== null) {
+      commitVolumePct(draftVolumePct);
+    }
+    onClose();
+  }
 
   async function handleTestSound() {
     await sharedAudioEngine.previewSlot({
       slot: 'chat',
-      preferences,
+      preferences: effectivePreferences,
       soundLibrary,
       accessToken,
       customClips,
@@ -178,14 +236,14 @@ export function SoundsVolumeModal({
 
   return (
     <div
-      className="lo-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/35 pb-[calc(1rem+var(--lo-safe-bottom,0px))] pl-[calc(1rem+var(--lo-safe-left,0px))] pr-[calc(1rem+var(--lo-safe-right,0px))] pt-[calc(1rem+var(--lo-safe-top,0px))] backdrop-blur-sm"
+      className="lo-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 pb-[calc(1rem+var(--lo-safe-bottom,0px))] pl-[calc(1rem+var(--lo-safe-left,0px))] pr-[calc(1rem+var(--lo-safe-right,0px))] pt-[calc(1rem+var(--lo-safe-top,0px))]"
       role="dialog"
       aria-modal="true"
       aria-label="Sounds and Volume settings"
     >
-      <div className="lo-modal-in max-h-[calc(var(--lo-app-height,100dvh)-2rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))] w-full max-w-lg overflow-y-auto rounded-xl border border-zinc-200/80 bg-white/95 p-5 shadow-[0_24px_60px_rgba(9,9,11,0.18)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+      <div className="lo-modal-in flex max-h-[calc(var(--lo-app-height,100dvh)-2rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_24px_60px_rgba(9,9,11,0.18)] dark:border-zinc-800 dark:bg-zinc-900">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-100 px-5 pb-3.5 pt-5 dark:border-zinc-800">
           <div>
             <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950 dark:text-zinc-50">
               <Volume2 className="h-4 w-4" />
@@ -197,7 +255,7 @@ export function SoundsVolumeModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             aria-label="Close Sounds & Volume"
           >
@@ -205,7 +263,7 @@ export function SoundsVolumeModal({
           </button>
         </div>
 
-        <div className="mt-4 space-y-5">
+        <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
           {/* Master Volume & Quick Mute */}
           <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/40">
             <div className="flex items-center justify-between gap-2">
@@ -253,13 +311,18 @@ export function SoundsVolumeModal({
                 max={100}
                 value={volumePct}
                 onChange={(e) => {
-                  const nextVol = Number.parseInt(e.target.value, 10) / 100;
-                  onUpdatePreferences((prev) => ({
-                    ...prev,
-                    volume: Math.max(0, Math.min(1, nextVol)),
-                    muted: nextVol === 0 ? true : prev.muted,
-                  }));
+                  const nextPct = Number.parseInt(e.target.value, 10);
+                  setDraftVolumePct(nextPct);
+                  if (volumeCommitTimerRef.current !== null) {
+                    window.clearTimeout(volumeCommitTimerRef.current);
+                  }
+                  volumeCommitTimerRef.current = window.setTimeout(() => {
+                    commitVolumePct(nextPct);
+                  }, 120);
                 }}
+                onPointerUp={() => commitVolumePct(draftVolumePct)}
+                onKeyUp={() => commitVolumePct(draftVolumePct)}
+                onBlur={() => commitVolumePct(draftVolumePct)}
                 className="w-full accent-zinc-950 dark:accent-zinc-100"
               />
             </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -101,6 +101,29 @@ export function CustomizeAppearanceModal({
   const [pinBusy, setPinBusy] = useState(false);
   const [pinSaved, setPinSaved] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [draftCustomHsl, setDraftCustomHsl] = useState<{
+    hue: number;
+    saturation: number;
+    lightness: number;
+  } | null>(null);
+  const hslCommitTimerRef = useRef<number | null>(null);
+
+  const commitCustomHsl = useCallback(
+    (nextHsl: { hue: number; saturation: number; lightness: number } | null) => {
+      if (hslCommitTimerRef.current !== null) {
+        window.clearTimeout(hslCommitTimerRef.current);
+        hslCommitTimerRef.current = null;
+      }
+      if (!nextHsl) return;
+      setDraftCustomHsl(null);
+      onUpdate((prev) => ({
+        ...prev,
+        themeMode: 'custom',
+        customInterface: nextHsl,
+      }));
+    },
+    [onUpdate],
+  );
 
   useEffect(() => {
     if (open) {
@@ -109,8 +132,30 @@ export function CustomizeAppearanceModal({
       setFuzzCircleColor(session.user.fuzzCircleColor ?? null);
       setPinSaved(null);
       setPinError(null);
+    } else {
+      if (hslCommitTimerRef.current !== null) {
+        window.clearTimeout(hslCommitTimerRef.current);
+        hslCommitTimerRef.current = null;
+      }
+      setDraftCustomHsl(null);
     }
   }, [open, initialTab, session.user.haloColor, session.user.fuzzCircleColor]);
+
+  useEffect(() => {
+    setDraftCustomHsl(null);
+  }, [
+    customization.customInterface.hue,
+    customization.customInterface.saturation,
+    customization.customInterface.lightness,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (hslCommitTimerRef.current !== null) {
+        window.clearTimeout(hslCommitTimerRef.current);
+      }
+    };
+  }, []);
 
   async function handleSavePinAppearance() {
     setPinError(null);
@@ -136,23 +181,49 @@ export function CustomizeAppearanceModal({
     }
   }
 
+  const effectiveCustomization = useMemo(
+    () =>
+      draftCustomHsl
+        ? { ...customization, themeMode: 'custom' as const, customInterface: draftCustomHsl }
+        : customization,
+    [customization, draftCustomHsl],
+  );
+
   const tokens = useMemo(
-    () => resolveInterfaceThemeTokens(customization, resolvedTheme),
-    [customization, resolvedTheme],
+    () => resolveInterfaceThemeTokens(effectiveCustomization, resolvedTheme),
+    [effectiveCustomization, resolvedTheme],
   );
   const resolvedActivities = useMemo(() => resolveActivityColors(customization), [customization]);
 
   if (!open) return null;
 
-  const customModeActive = customization.themeMode === 'custom';
+  const customModeActive = effectiveCustomization.themeMode === 'custom';
   const showWashControl =
-    customization.themeMode === 'custom' || customization.interfacePreset !== 'default';
+    effectiveCustomization.themeMode === 'custom' || customization.interfacePreset !== 'default';
+  const effectiveCustomHsl = draftCustomHsl ?? customization.customInterface;
 
   const customHexPreview = hslToHex(
-    customization.customInterface.hue,
-    customization.customInterface.saturation,
-    customization.customInterface.lightness,
+    effectiveCustomHsl.hue,
+    effectiveCustomHsl.saturation,
+    effectiveCustomHsl.lightness,
   );
+
+  function handleClose() {
+    if (draftCustomHsl) {
+      commitCustomHsl(draftCustomHsl);
+    }
+    onClose();
+  }
+
+  function scheduleCustomHslUpdate(nextHsl: { hue: number; saturation: number; lightness: number }) {
+    setDraftCustomHsl(nextHsl);
+    if (hslCommitTimerRef.current !== null) {
+      window.clearTimeout(hslCommitTimerRef.current);
+    }
+    hslCommitTimerRef.current = window.setTimeout(() => {
+      commitCustomHsl(nextHsl);
+    }, 90);
+  }
 
   function selectPresetTheme(presetId: InterfacePresetId) {
     onUpdate((prev) => ({
@@ -237,35 +308,35 @@ export function CustomizeAppearanceModal({
 
   return (
     <div
-      className="lo-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/35 pb-[calc(1rem+var(--lo-safe-bottom,0px))] pl-[calc(1rem+var(--lo-safe-left,0px))] pr-[calc(1rem+var(--lo-safe-right,0px))] pt-[calc(1rem+var(--lo-safe-top,0px))] backdrop-blur-sm"
+      className="lo-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 pb-[calc(1rem+var(--lo-safe-bottom,0px))] pl-[calc(1rem+var(--lo-safe-left,0px))] pr-[calc(1rem+var(--lo-safe-right,0px))] pt-[calc(1rem+var(--lo-safe-top,0px))]"
       role="dialog"
       aria-modal="true"
       aria-label="Customize theme and colors"
     >
-      <div className="lo-modal-in max-h-[calc(var(--lo-app-height,100dvh)-2rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))] w-full max-w-lg overflow-y-auto rounded-xl border border-zinc-200/80 bg-white/95 p-5 shadow-[0_24px_60px_rgba(9,9,11,0.18)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950 dark:text-zinc-50">
-              <Palette className="h-4 w-4" />
-              Personalized Theme &amp; Activity
-            </h2>
-            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              Saved locally for <span className="font-semibold">@{username}</span> · Updates live
-            </p>
+      <div className="lo-modal-in flex max-h-[calc(var(--lo-app-height,100dvh)-2rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_24px_60px_rgba(9,9,11,0.18)] dark:border-zinc-800 dark:bg-zinc-900">
+        {/* Pinned Header + Context Switcher Tabs */}
+        <div className="shrink-0 border-b border-zinc-100 px-5 pb-3.5 pt-5 dark:border-zinc-800">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-zinc-950 dark:text-zinc-50">
+                <Palette className="h-4 w-4" />
+                Personalized Theme &amp; Activity
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                Saved locally for <span className="font-semibold">@{username}</span> · Updates live
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleClose}
+              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              aria-label="Close appearance customizer"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-            aria-label="Close appearance customizer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
 
-        {/* Context Switcher Tabs */}
-        <div className="mt-3.5 grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1 text-xs font-semibold dark:bg-zinc-800">
+          <div className="mt-3.5 grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1 text-xs font-semibold dark:bg-zinc-800">
           <button
             type="button"
             onClick={() => setActiveTab('interface')}
@@ -290,10 +361,12 @@ export function CustomizeAppearanceModal({
             <Route className="h-3.5 w-3.5" />
             Trails &amp; Map Colors
           </button>
+          </div>
         </div>
 
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
         {activeTab === 'interface' ? (
-          <div className="mt-4 space-y-4">
+          <div className="space-y-4">
             {/* Live Preview */}
             <div
               className="rounded-xl border p-3 transition-colors"
@@ -440,21 +513,20 @@ export function CustomizeAppearanceModal({
                 <label className="block space-y-1">
                   <div className="flex justify-between text-[10px] font-medium text-zinc-600 dark:text-zinc-300">
                     <span>Hue</span>
-                    <span className="font-mono">{Math.round(customization.customInterface.hue)}°</span>
+                    <span className="font-mono">{Math.round(effectiveCustomHsl.hue)}°</span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={360}
-                    value={customization.customInterface.hue}
+                    value={effectiveCustomHsl.hue}
                     onChange={(e) => {
                       const hue = Number(e.target.value);
-                      onUpdate((prev) => ({
-                        ...prev,
-                        themeMode: 'custom',
-                        customInterface: { ...prev.customInterface, hue },
-                      }));
+                      scheduleCustomHslUpdate({ ...effectiveCustomHsl, hue });
                     }}
+                    onPointerUp={() => commitCustomHsl(draftCustomHsl)}
+                    onKeyUp={() => commitCustomHsl(draftCustomHsl)}
+                    onBlur={() => commitCustomHsl(draftCustomHsl)}
                     className="h-2 w-full cursor-pointer appearance-none rounded-full"
                     style={{
                       background:
@@ -467,21 +539,20 @@ export function CustomizeAppearanceModal({
                   <label className="block space-y-1">
                     <div className="flex justify-between text-[10px] font-medium text-zinc-600 dark:text-zinc-300">
                       <span>Intensity</span>
-                      <span className="font-mono">{customization.customInterface.saturation}%</span>
+                      <span className="font-mono">{effectiveCustomHsl.saturation}%</span>
                     </div>
                     <input
                       type="range"
                       min={15}
                       max={100}
-                      value={customization.customInterface.saturation}
+                      value={effectiveCustomHsl.saturation}
                       onChange={(e) => {
                         const saturation = Number(e.target.value);
-                        onUpdate((prev) => ({
-                          ...prev,
-                          themeMode: 'custom',
-                          customInterface: { ...prev.customInterface, saturation },
-                        }));
+                        scheduleCustomHslUpdate({ ...effectiveCustomHsl, saturation });
                       }}
+                      onPointerUp={() => commitCustomHsl(draftCustomHsl)}
+                      onKeyUp={() => commitCustomHsl(draftCustomHsl)}
+                      onBlur={() => commitCustomHsl(draftCustomHsl)}
                       className="h-1.5 w-full cursor-pointer"
                     />
                   </label>
@@ -489,21 +560,20 @@ export function CustomizeAppearanceModal({
                   <label className="block space-y-1">
                     <div className="flex justify-between text-[10px] font-medium text-zinc-600 dark:text-zinc-300">
                       <span>Tone</span>
-                      <span className="font-mono">{customization.customInterface.lightness}%</span>
+                      <span className="font-mono">{effectiveCustomHsl.lightness}%</span>
                     </div>
                     <input
                       type="range"
                       min={24}
                       max={68}
-                      value={customization.customInterface.lightness}
+                      value={effectiveCustomHsl.lightness}
                       onChange={(e) => {
                         const lightness = Number(e.target.value);
-                        onUpdate((prev) => ({
-                          ...prev,
-                          themeMode: 'custom',
-                          customInterface: { ...prev.customInterface, lightness },
-                        }));
+                        scheduleCustomHslUpdate({ ...effectiveCustomHsl, lightness });
                       }}
+                      onPointerUp={() => commitCustomHsl(draftCustomHsl)}
+                      onKeyUp={() => commitCustomHsl(draftCustomHsl)}
+                      onBlur={() => commitCustomHsl(draftCustomHsl)}
                       className="h-1.5 w-full cursor-pointer"
                     />
                   </label>
@@ -1087,7 +1157,9 @@ export function CustomizeAppearanceModal({
         )}
 
         {/* Footer Actions */}
-        <div className="mt-5 flex items-center justify-between border-t border-zinc-100 pt-3 dark:border-zinc-800">
+        </div>
+
+        <div className="flex shrink-0 items-center justify-between border-t border-zinc-100 px-5 py-3 dark:border-zinc-800">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -1107,7 +1179,7 @@ export function CustomizeAppearanceModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="lo-press rounded-lg bg-zinc-950 px-4 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
           >
             Done
