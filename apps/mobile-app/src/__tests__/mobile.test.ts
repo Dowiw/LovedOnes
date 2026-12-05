@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('expo-secure-store', () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => {},
+  deleteItemAsync: async () => {},
+}));
+
 import appConfig from '../../app.json';
 import {
   createInMemoryQueueStorage,
@@ -33,6 +40,11 @@ import {
   shouldRefreshRecoveryAnchor,
   syncRecoveryGeofenceAnchor,
 } from '../services/geofenceRecovery';
+import {
+  clearCachedVideoShareGroups,
+  loadCachedVideoShareGroups,
+  saveCachedVideoShareGroups,
+} from '../services/mediaShareCache';
 import {
   clearPendingRegistration,
   clearSessionConfig,
@@ -1113,5 +1125,41 @@ describe('@loved-ones/mobile-app', () => {
 
     await clearUserCustomization('mobile-user-1', store);
     expect((await getUserCustomization('mobile-user-1', store)).interfacePreset).toBe('default');
+  });
+
+  it('persists video share group cache in SecureStore with Select All and departed group pruning', async () => {
+    const store = createMemoryKeyValueStore();
+
+    expect(await loadCachedVideoShareGroups(['g1', 'g2'], 'g1', store)).toEqual({
+      mode: 'custom',
+      groupIds: ['g1'],
+    });
+
+    await saveCachedVideoShareGroups({ mode: 'all', groupIds: ['g1'] }, store);
+    expect(await loadCachedVideoShareGroups(['g1', 'g2', 'g3'], 'g1', store)).toEqual({
+      mode: 'all',
+      groupIds: ['g1', 'g2', 'g3'],
+    });
+
+    await saveCachedVideoShareGroups({ mode: 'custom', groupIds: ['g2', 'left-group'] }, store);
+    expect(await loadCachedVideoShareGroups(['g1', 'g2', 'g3'], 'g1', store)).toEqual({
+      mode: 'custom',
+      groupIds: ['g2'],
+    });
+
+    await clearCachedVideoShareGroups(store);
+    expect(await loadCachedVideoShareGroups(['g1', 'g2'], 'g2', store)).toEqual({
+      mode: 'custom',
+      groupIds: ['g2'],
+    });
+  });
+
+  it('configures microphone and expo-audio/expo-video/expo-document-picker plugins in app.json', () => {
+    expect(appConfig.expo.android.permissions).toContain('RECORD_AUDIO');
+    expect(appConfig.expo.ios.infoPlist.NSMicrophoneUsageDescription).toBeTruthy();
+    const pluginNames = appConfig.expo.plugins.map((p) => (Array.isArray(p) ? p[0] : p));
+    expect(pluginNames).toContain('expo-audio');
+    expect(pluginNames).toContain('expo-video');
+    expect(pluginNames).toContain('expo-document-picker');
   });
 });

@@ -3,6 +3,7 @@ import {
   AdminNotice,
   LogRetentionSettings,
   MapStorageSummary,
+  MediaStorageSummary,
   RedisTelemetry,
   ResourceLimitsSettings,
   ServiceNodeTelemetry,
@@ -30,6 +31,7 @@ export interface TelemetryQueryModuleOptions {
   getLogRetention?: () => Promise<LogRetentionSettings>;
   getResourceLimits?: () => Promise<ResourceLimitsSettings>;
   getMapStorageSummary?: () => Promise<MapStorageSummary>;
+  getMediaStorageSummary?: () => Promise<MediaStorageSummary>;
   now?: () => Date;
 }
 
@@ -45,6 +47,7 @@ export class TelemetryQueryModule {
   private readonly getLogRetention?: () => Promise<LogRetentionSettings>;
   private readonly getResourceLimits?: () => Promise<ResourceLimitsSettings>;
   private readonly getMapStorageSummary?: () => Promise<MapStorageSummary>;
+  private readonly getMediaStorageSummary?: () => Promise<MediaStorageSummary>;
   private readonly now: () => Date;
 
   constructor(options: TelemetryQueryModuleOptions) {
@@ -54,6 +57,7 @@ export class TelemetryQueryModule {
     this.getLogRetention = options.getLogRetention;
     this.getResourceLimits = options.getResourceLimits;
     this.getMapStorageSummary = options.getMapStorageSummary;
+    this.getMediaStorageSummary = options.getMediaStorageSummary;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -66,6 +70,7 @@ export class TelemetryQueryModule {
       redisStats,
       nodes,
       mapStorage,
+      mediaStorage,
       notices,
     ] = await Promise.all([
       this.store.computeLogStorageBytes(),
@@ -80,6 +85,9 @@ export class TelemetryQueryModule {
         : Promise.resolve([]),
       this.getMapStorageSummary
         ? this.getMapStorageSummary().catch(() => null)
+        : Promise.resolve(null),
+      this.getMediaStorageSummary
+        ? this.getMediaStorageSummary().catch(() => null)
         : Promise.resolve(null),
       this.store.listAdminNotices
         ? this.store.listAdminNotices().catch(() => [])
@@ -139,6 +147,7 @@ export class TelemetryQueryModule {
       users,
       ...(dbTelemetry.breakdown ? { databaseBreakdown: dbTelemetry.breakdown } : {}),
       ...(mapStorage ? { mapStorage } : {}),
+      ...(mediaStorage ? { mediaStorage } : {}),
       ...(redisStats ? { redis: redisStats } : {}),
       nodes,
       resourceLimits: resourceLimits ?? getEnvResourceLimitsDefaults(),

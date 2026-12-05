@@ -117,9 +117,16 @@ export class PushNotificationsModule {
     const recipients = await this.store.listGroupMemberUserIds(message.groupId, message.senderId);
     if (recipients.length === 0) return;
 
+    const fallbackBody =
+      message.attachments && message.attachments.length > 0
+        ? message.attachments.length === 1
+          ? `Sent ${message.attachments[0]!.kind === 'image' ? 'a photo' : message.attachments[0]!.kind === 'audio' ? 'a voice memo' : message.attachments[0]!.kind === 'video' ? 'a video' : 'a file'}`
+          : `Sent ${message.attachments.length} attachments`
+        : 'New message';
+
     await this.deliverToUsers(recipients, {
       title: `${message.senderUsername} · ${groupName}`,
-      body: truncateText(message.content, 160),
+      body: truncateText(message.content || fallbackBody, 160),
       tag: `chat:${message.groupId}`,
       url: `/?groupId=${encodeURIComponent(message.groupId)}&tab=chat`,
       groupId: message.groupId,

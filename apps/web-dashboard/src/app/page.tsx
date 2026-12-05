@@ -16,7 +16,9 @@ import {
   Copy,
   Download,
   EyeOff,
+  FileText,
   Globe,
+  Image as ImageIcon,
   KeyRound,
   Layers,
   Loader2,
@@ -26,12 +28,15 @@ import {
   Maximize2,
   Menu,
   MessageSquare,
+  Mic,
   Minus,
   Monitor,
   Moon,
   Navigation,
   Palette,
   PanelRight,
+  Paperclip,
+  Play,
   Plus,
   QrCode,
   Radio,
@@ -41,9 +46,11 @@ import {
   Share2,
   SlidersHorizontal,
   Smartphone,
+  Square,
   Sun,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -66,10 +73,12 @@ import {
   type LocationBroadcast,
   type LocationRequestItem,
   type LocationShareLinkItem,
+  type LocationVideoSnippet,
   type MapDownloadJob,
   type MapRegion,
   type MatchedUserTrail,
   type MemberPresenceUpdate,
+  type MessageAttachment,
   type PlaceTransitionEvent,
   type PrivacyMode,
   type PublicLoginConfig,
@@ -96,12 +105,18 @@ import {
 } from '@/components/MapCanvas';
 import { QrJoinModal } from '@/components/QrJoinModal';
 import {
+  ImageLightboxModal,
+  LocationVideoPlayerModal,
+  ShareLocationVideoModal,
+} from '@/components/LocationVideoModals';
+import {
   TrailsTimelapseOverlay,
   type TrailsTimeRangeState,
 } from '@/components/TrailsTimelapseOverlay';
 import {
   ACCOUNT_REMOVED_DEFAULT_MESSAGE,
   ACCOUNT_REMOVED_EVENT,
+  apiClearMediaSession,
   apiCreateGroup,
   apiCreatePlace,
   apiCreateLocationRequest,
@@ -109,10 +124,12 @@ import {
   apiCreateShareLink,
   apiCreateTrackerToken,
   apiDeletePlace,
+  apiEnsureMediaSession,
   apiFetchAccessiblePlaces,
   apiFetchAppVersion,
   apiFetchFeaturePolicies,
   apiFetchForgotPasswordStatus,
+  apiFetchGroupLocationVideos,
   apiFetchGroupLocations,
   apiFetchGroupMessages,
   apiFetchGroups,
@@ -135,10 +152,13 @@ import {
   apiRespondLocationRequest,
   apiRevokeShareLink,
   apiRevokeTrackerToken,
+  apiSendChatMessage,
   apiSendLocationBatch,
   apiTestWebPush,
   apiUpdatePrivacy,
+  apiUploadChatAttachment,
   formatBytes,
+  getChatAttachmentUrl,
   getServiceBaseUrls,
   GroupItem,
   InvitePreview,
@@ -292,6 +312,36 @@ export default function HomePage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [chatInput, setChatInput] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
+  const [uploadingAttachmentCount, setUploadingAttachmentCount] = useState(0);
+  const [chatAttachmentError, setChatAttachmentError] = useState<string | null>(null);
+  const [chatDragOver, setChatDragOver] = useState(false);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceRecordMs, setVoiceRecordMs] = useState(0);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; filename: string } | null>(null);
+  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceStartedAtRef = useRef<number>(0);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceCancelOnStopRef = useRef<boolean>(false);
+
+  const [locationVideos, setLocationVideos] = useState<LocationVideoSnippet[]>([]);
+  const [trailsMoments, setTrailsMoments] = useState<LocationVideoSnippet[]>([]);
+  const [activeMomentSnippet, setActiveMomentSnippet] = useState<LocationVideoSnippet | null>(null);
+  const [storyMode, setStoryMode] = useState(false);
+  const [activeVideoModal, setActiveVideoModal] = useState<{
+    snippet: LocationVideoSnippet;
+    groupId: string;
+    fromStory?: boolean;
+  } | null>(null);
+  const [shareVideoOpen, setShareVideoOpen] = useState(false);
+  const [pickingVideoCoords, setPickingVideoCoords] = useState(false);
+  const [pickedVideoCoords, setPickedVideoCoords] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
 
   const trailMemberOptions = useMemo(() => {
     const byId = new Map<string, string>();
@@ -1421,6 +1471,28 @@ export default function HomePage() {
       setPlaces((prev) => [...payload.places, ...prev.filter((p) => !p.isPrivate)]);
     });
 
+    socket.on('location:video:created', (snippet: LocationVideoSnippet) => {
+      if (activeGroup && !snippet.groupIds.includes(activeGroup.id)) return;
+      setLocationVideos((prev) =>
+        prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+      );
+      setTrailsMoments((prev) =>
+        prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+      );
+    });
+
+    socket.on(
+      'location:video:deleted',
+      (evt: { groupId: string; snippetId: string }) => {
+        if (activeGroup && evt.groupId !== activeGroup.id) return;
+        setLocationVideos((prev) => prev.filter((v) => v.id !== evt.snippetId));
+        setTrailsMoments((prev) => prev.filter((v) => v.id !== evt.snippetId));
+        setActiveVideoModal((prev) =>
+          prev && prev.snippet.id === evt.snippetId ? null : prev,
+        );
+      },
+    );
+
     socket.on(
       'member:profile:updated',
       (evt: {
@@ -1500,7 +1572,10 @@ export default function HomePage() {
       setTrails([]);
       setMatchedTrails([]);
       setTrailsMeta(null);
+      setLocationVideos([]);
+      setTrailsMoments([]);
       setMessages([]);
+      setPendingAttachments([]);
       setMessagesLoading(false);
       setLocationRequests([]);
       setRequestsLoading(false);
@@ -1510,6 +1585,8 @@ export default function HomePage() {
       setPlacesLoading(false);
       return;
     }
+
+    void apiEnsureMediaSession(session.accessToken);
 
     const groupId = activeGroup.id;
     socketRef.current?.emit('group:join', groupId);
@@ -1633,6 +1710,13 @@ export default function HomePage() {
       .finally(() => {
         if (!cancelled) setPlacesLoading(false);
       });
+    void apiFetchGroupLocationVideos(session.accessToken, groupId)
+      .then((snippets) => {
+        if (!cancelled) setLocationVideos(snippets);
+      })
+      .catch(() => {
+        if (!cancelled) setLocationVideos([]);
+      });
 
     return () => {
       cancelled = true;
@@ -1694,24 +1778,36 @@ export default function HomePage() {
     setTrails([]);
     setMatchedTrails([]);
     setTrailsMeta(null);
+    setTrailsMoments([]);
     setTrailsLoading(true);
-    void apiFetchGroupTrails(session.accessToken, activeGroup.id, {
-      from: new Date(fromMs).toISOString(),
-      to: new Date(toMs).toISOString(),
-      userId: trailSelectedMemberId ?? undefined,
-      limit,
-    })
-      .then((res) => {
+    const fromIso = new Date(fromMs).toISOString();
+    const toIso = new Date(toMs).toISOString();
+    void Promise.all([
+      apiFetchGroupTrails(session.accessToken, activeGroup.id, {
+        from: fromIso,
+        to: toIso,
+        userId: trailSelectedMemberId ?? undefined,
+        limit,
+      }),
+      apiFetchGroupLocationVideos(session.accessToken, activeGroup.id, {
+        from: fromIso,
+        to: toIso,
+        userId: trailSelectedMemberId ?? undefined,
+      }).catch(() => [] as LocationVideoSnippet[]),
+    ])
+      .then(([res, moments]) => {
         if (cancelled) return;
         setTrails(res.trails);
         setMatchedTrails(res.matchedTrails);
         setTrailsMeta(res.meta ?? null);
+        setTrailsMoments(moments);
       })
       .catch(() => {
         if (cancelled) return;
         setTrails([]);
         setMatchedTrails([]);
         setTrailsMeta(null);
+        setTrailsMoments([]);
       })
       .finally(() => {
         if (!cancelled) setTrailsLoading(false);
@@ -2065,19 +2161,161 @@ export default function HomePage() {
     }
   }
 
-  function handleSendChat(e: React.FormEvent) {
+  async function uploadFilesToChat(files: FileList | File[]) {
+    if (!session || !activeGroup) return;
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const remainingSlots = Math.max(0, 6 - pendingAttachments.length);
+    if (remainingSlots === 0) {
+      setChatAttachmentError('Up to 6 attachments can be sent per message.');
+      return;
+    }
+    const batch = list.slice(0, remainingSlots);
+    setChatAttachmentError(null);
+    setUploadingAttachmentCount((c) => c + batch.length);
+    try {
+      const uploaded: MessageAttachment[] = [];
+      for (const file of batch) {
+        const att = await apiUploadChatAttachment(session.accessToken, activeGroup.id, file);
+        uploaded.push(att);
+      }
+      setPendingAttachments((prev) => [...prev, ...uploaded].slice(0, 6));
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload attachment');
+    } finally {
+      setUploadingAttachmentCount((c) => Math.max(0, c - batch.length));
+    }
+  }
+
+  function stopVoiceMemoCleanup() {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (voiceStreamRef.current) {
+      for (const track of voiceStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      voiceStreamRef.current = null;
+    }
+    voiceRecorderRef.current = null;
+    setVoiceRecording(false);
+    setVoiceRecordMs(0);
+  }
+
+  async function handleStartVoiceMemo() {
+    if (!session || !activeGroup || voiceRecording) return;
+    setChatAttachmentError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setChatAttachmentError('Microphone voice recording is unavailable in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      voiceChunksRef.current = [];
+      voiceCancelOnStopRef.current = false;
+      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+      const mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const cancelled = voiceCancelOnStopRef.current;
+        const durationMs = Math.max(500, Date.now() - voiceStartedAtRef.current);
+        const recMime = recorder.mimeType || 'audio/webm';
+        const ext = recMime.includes('ogg') ? 'ogg' : recMime.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(voiceChunksRef.current, { type: recMime });
+        stopVoiceMemoCleanup();
+        if (cancelled || blob.size === 0 || !session || !activeGroup) return;
+        setUploadingAttachmentCount((c) => c + 1);
+        void apiUploadChatAttachment(session.accessToken, activeGroup.id, blob, {
+          filename: `voice-memo-${Date.now()}.${ext}`,
+          durationMs,
+        })
+          .then((att) => {
+            setPendingAttachments((prev) => [...prev, att].slice(0, 6));
+          })
+          .catch((err) => {
+            setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload voice memo');
+          })
+          .finally(() => {
+            setUploadingAttachmentCount((c) => Math.max(0, c - 1));
+          });
+      };
+      voiceRecorderRef.current = recorder;
+      voiceStartedAtRef.current = Date.now();
+      setVoiceRecording(true);
+      setVoiceRecordMs(0);
+      recorder.start(250);
+      voiceTimerRef.current = window.setInterval(() => {
+        const elapsed = Date.now() - voiceStartedAtRef.current;
+        setVoiceRecordMs(elapsed);
+        if (elapsed >= 120_000 && recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      }, 200);
+    } catch (err) {
+      stopVoiceMemoCleanup();
+      setChatAttachmentError(err instanceof Error ? err.message : 'Microphone permission denied');
+    }
+  }
+
+  function handleStopVoiceMemo(cancel = false) {
+    voiceCancelOnStopRef.current = cancel;
+    const rec = voiceRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    } else {
+      stopVoiceMemoCleanup();
+    }
+  }
+
+  async function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeGroup || !chatInput.trim() || !socketRef.current) return;
-    socketRef.current.emit('chat:send', {
-      groupId: activeGroup.id,
-      content: chatInput.trim(),
-    });
-    setChatInput('');
+    if (!session || !activeGroup) return;
+    const trimmed = chatInput.trim();
+    const attachmentIds = pendingAttachments.map((a) => a.id);
+    if (!trimmed && attachmentIds.length === 0) return;
+
+    setChatAttachmentError(null);
+    if (socketRef.current?.connected) {
+      socketRef.current.emit(
+        'chat:send',
+        {
+          groupId: activeGroup.id,
+          content: trimmed,
+          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+        },
+        (ack?: { ok: boolean; error?: string }) => {
+          if (ack && !ack.ok && ack.error) {
+            setChatAttachmentError(ack.error);
+          }
+        },
+      );
+      setChatInput('');
+      setPendingAttachments([]);
+      return;
+    }
+
+    try {
+      const msg = await apiSendChatMessage(session.accessToken, activeGroup.id, {
+        content: trimmed,
+        ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+      });
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      setChatInput('');
+      setPendingAttachments([]);
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to send message');
+    }
   }
 
   function handleSignOut() {
     const token = loadSession()?.accessToken;
     void unsubscribeFromWebPush(token);
+    void apiClearMediaSession();
     setPushSubscribed(false);
     setGeoSharing(false);
     saveSession(null);
@@ -2090,7 +2328,13 @@ export default function HomePage() {
     setLocations([]);
     setTrails([]);
     setMatchedTrails([]);
+    setLocationVideos([]);
+    setTrailsMoments([]);
+    setActiveVideoModal(null);
+    setShareVideoOpen(false);
+    setPickingVideoCoords(false);
     setMessages([]);
+    setPendingAttachments([]);
     setUnreadChatCount(0);
     setChatToast(null);
     setLocationRequests([]);
@@ -2832,6 +3076,13 @@ export default function HomePage() {
         resetNorthNonce={resetNorthNonce}
         draftPlace={draftPlace}
         pickingPlace={isPickingPlace}
+        pickingVideoCoords={pickingVideoCoords}
+        locationVideos={mapViewMode === 'trails' ? trailsMoments : locationVideos}
+        activeMomentSnippetId={activeMomentSnippet?.id ?? null}
+        onSelectLocationVideo={(snippet) => {
+          if (!activeGroup) return;
+          setActiveVideoModal({ snippet, groupId: activeGroup.id, fromStory: false });
+        }}
         labelLanguage={labelLanguage}
         mapTheme={resolvedMapTheme}
         projection={globeSupported ? mapProjection : 'mercator'}
@@ -2848,11 +3099,36 @@ export default function HomePage() {
         onBearingChange={setMapBearing}
         onViewportChange={handleMapViewportChange}
         onMapSelectCoords={(lat, lon) => {
+          if (pickingVideoCoords) {
+            setPickedVideoCoords({ latitude: lat, longitude: lon });
+            setPickingVideoCoords(false);
+            setShareVideoOpen(true);
+            return;
+          }
           if (!isPickingPlace) return;
           setPlaceLat(String(lat));
           setPlaceLon(String(lon));
         }}
       />
+
+      {pickingVideoCoords && (
+        <div className="pointer-events-none fixed left-1/2 top-[calc(4.5rem+var(--lo-safe-top,0px))] z-30 -translate-x-1/2">
+          <div className="lo-float-in pointer-events-auto flex items-center gap-2 rounded-full border border-zinc-200/90 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-zinc-900 shadow-lg backdrop-blur-xl dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100">
+            <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Tap map to set video moment location</span>
+            <button
+              type="button"
+              onClick={() => {
+                setPickingVideoCoords(false);
+                setShareVideoOpen(true);
+              }}
+              className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Server Update Reload Banner (when web tab stayed open across a server release) */}
       {webVersionInfo?.updateAvailable &&
@@ -3052,7 +3328,10 @@ export default function HomePage() {
                   </span>
                 </div>
                 <p className="mt-0.5 line-clamp-2 text-xs text-zinc-600 dark:text-zinc-300">
-                  {chatToast.content}
+                  {chatToast.content ||
+                    (chatToast.attachments?.length
+                      ? `Sent ${chatToast.attachments.length} attachment${chatToast.attachments.length === 1 ? '' : 's'}`
+                      : '')}
                 </p>
               </div>
             </button>
@@ -3117,6 +3396,24 @@ export default function HomePage() {
           </button>
 
           <div className="flex shrink-0 items-center gap-1">
+            {activeGroup && activeGroup.myRole !== 'SPECTATOR' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGroupPopoverOpen(false);
+                  setMenuOpen(false);
+                  setMobileControlsOpen(false);
+                  setDesktopMapOptionsOpen(false);
+                  setCloseTrailPopoversNonce((n) => n + 1);
+                  setShareVideoOpen(true);
+                }}
+                title="Share location video moment"
+                aria-label="Share location video moment"
+                className="lo-press relative rounded-lg p-2 text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
+              >
+                <Video className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -4086,7 +4383,31 @@ export default function HomePage() {
 
             {/* Chat Tab */}
             {inspectorTab === 'chat' && (
-              <div key="tab-chat" className="lo-tab-enter flex min-h-[260px] flex-1 flex-col overflow-hidden">
+              <div
+                key="tab-chat"
+                onDragOver={(e) => {
+                  if (e.dataTransfer?.types.includes('Files')) {
+                    e.preventDefault();
+                    setChatDragOver(true);
+                  }
+                }}
+                onDragLeave={() => setChatDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setChatDragOver(false);
+                  if (e.dataTransfer?.files?.length) {
+                    void uploadFilesToChat(e.dataTransfer.files);
+                  }
+                }}
+                className={`lo-tab-enter relative flex min-h-[260px] flex-1 flex-col overflow-hidden ${
+                  chatDragOver ? 'ring-2 ring-inset ring-emerald-500/70' : ''
+                }`}
+              >
+                {chatDragOver && (
+                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/85 text-xs font-semibold text-zinc-900 backdrop-blur-sm dark:bg-zinc-900/85 dark:text-zinc-100">
+                    Drop photos, audio, video, or files to attach
+                  </div>
+                )}
                 <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
                   <button
                     type="button"
@@ -4125,6 +4446,7 @@ export default function HomePage() {
                 <div className="flex-1 space-y-2 overflow-y-auto p-3">
                   {messages.map((m) => {
                     const mine = m.senderId === session.user.id;
+                    const atts = m.attachments ?? [];
                     return (
                       <div
                         key={m.id}
@@ -4134,13 +4456,93 @@ export default function HomePage() {
                           {m.senderUsername} · {new Date(m.createdAt).toLocaleTimeString()}
                         </div>
                         <div
-                          className={`max-w-[85%] rounded-lg px-3 py-2 text-xs ${
+                          className={`max-w-[88%] space-y-2 rounded-lg px-3 py-2 text-xs ${
                             mine
                               ? 'lo-chat-mine bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
                               : 'border border-zinc-200/80 bg-zinc-50 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100'
                           }`}
                         >
-                          {m.content}
+                          {atts.length > 0 && (
+                            <div className="space-y-1.5">
+                              {atts.map((att) => {
+                                const url = getChatAttachmentUrl(m.groupId, att.id);
+                                if (att.kind === 'image') {
+                                  return (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxImage({ url, filename: att.originalFilename })
+                                      }
+                                      className="block overflow-hidden rounded-md border border-black/10 dark:border-white/10"
+                                    >
+                                      <img
+                                        src={url}
+                                        alt={att.originalFilename}
+                                        loading="lazy"
+                                        className="max-h-48 w-full max-w-[240px] object-cover transition hover:opacity-95"
+                                      />
+                                    </button>
+                                  );
+                                }
+                                if (att.kind === 'audio') {
+                                  return (
+                                    <div
+                                      key={att.id}
+                                      className="space-y-1 rounded-md bg-black/10 p-1.5 dark:bg-white/10"
+                                    >
+                                      <div className="flex items-center justify-between gap-2 text-[10px] opacity-80">
+                                        <span className="truncate font-medium">
+                                          {att.originalFilename}
+                                        </span>
+                                        {typeof att.durationMs === 'number' && att.durationMs > 0 && (
+                                          <span className="font-mono">
+                                            {Math.max(1, Math.round(att.durationMs / 1000))}s
+                                          </span>
+                                        )}
+                                      </div>
+                                      <audio
+                                        controls
+                                        preload="metadata"
+                                        src={url}
+                                        className="h-8 w-52 max-w-full"
+                                      />
+                                    </div>
+                                  );
+                                }
+                                if (att.kind === 'video') {
+                                  return (
+                                    <video
+                                      key={att.id}
+                                      controls
+                                      preload="metadata"
+                                      playsInline
+                                      src={url}
+                                      className="max-h-48 w-full max-w-[240px] rounded-md bg-black"
+                                    />
+                                  );
+                                }
+                                return (
+                                  <a
+                                    key={att.id}
+                                    href={url}
+                                    download={att.originalFilename}
+                                    className="flex items-center gap-2 rounded-md bg-black/10 px-2.5 py-1.5 text-[11px] hover:bg-black/15 dark:bg-white/10 dark:hover:bg-white/15"
+                                  >
+                                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="min-w-0 flex-1 truncate font-medium">
+                                      {att.originalFilename}
+                                    </span>
+                                    <span className="shrink-0 font-mono text-[10px] opacity-75">
+                                      {formatBytes(att.byteSize)}
+                                    </span>
+                                    <Download className="h-3 w-3 shrink-0" />
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {m.content && <div className="whitespace-pre-wrap break-words">{m.content}</div>}
                         </div>
                       </div>
                     );
@@ -4160,22 +4562,135 @@ export default function HomePage() {
                   <div ref={chatBottomRef} />
                 </div>
 
+                {(pendingAttachments.length > 0 || uploadingAttachmentCount > 0 || chatAttachmentError) && (
+                  <div className="space-y-1.5 border-t border-zinc-100 bg-zinc-50/80 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900/70">
+                    {chatAttachmentError && (
+                      <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                        {chatAttachmentError}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {pendingAttachments.map((att) => (
+                        <span
+                          key={att.id}
+                          className="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                        >
+                          {att.kind === 'image' ? (
+                            <ImageIcon className="h-3 w-3 shrink-0" />
+                          ) : att.kind === 'audio' ? (
+                            <Mic className="h-3 w-3 shrink-0" />
+                          ) : att.kind === 'video' ? (
+                            <Play className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <FileText className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="truncate">{att.originalFilename}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${att.originalFilename}`}
+                            onClick={() =>
+                              setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                            }
+                            className="ml-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                      {uploadingAttachmentCount > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-zinc-200/70 px-2 py-0.5 text-[10px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Uploading ({uploadingAttachmentCount})…
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <form
-                  onSubmit={handleSendChat}
-                  className="flex gap-1.5 border-t border-zinc-100 p-2.5 dark:border-zinc-800"
+                  onSubmit={(e) => void handleSendChat(e)}
+                  className="flex items-center gap-1.5 border-t border-zinc-100 p-2.5 dark:border-zinc-800"
                 >
+                  <input
+                    ref={chatFileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files?.length) {
+                        void uploadFilesToChat(e.target.files);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!activeGroup || voiceRecording}
+                    onClick={() => chatFileInputRef.current?.click()}
+                    title="Attach photo, audio, video, or file"
+                    aria-label="Attach photo or file"
+                    className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                  </button>
+
+                  {!voiceRecording ? (
+                    <button
+                      type="button"
+                      disabled={!activeGroup}
+                      onClick={() => void handleStartVoiceMemo()}
+                      title="Record voice memo"
+                      aria-label="Record voice memo"
+                      className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                    >
+                      <Mic className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
+                      <span className="font-mono">{Math.floor(voiceRecordMs / 1000)}s</span>
+                      <button
+                        type="button"
+                        onClick={() => handleStopVoiceMemo(false)}
+                        title="Stop and attach voice memo"
+                        className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] text-white hover:bg-rose-500"
+                      >
+                        <Square className="inline h-2.5 w-2.5 fill-current" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStopVoiceMemo(true)}
+                        title="Cancel voice memo"
+                        className="p-0.5 text-rose-500 hover:text-rose-800"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+
                   <input
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
+                    onPaste={(e) => {
+                      const files = e.clipboardData?.files;
+                      if (files && files.length > 0) {
+                        e.preventDefault();
+                        void uploadFilesToChat(files);
+                      }
+                    }}
                     disabled={!activeGroup}
-                    placeholder={activeGroup ? 'Message group...' : 'Select a group'}
-                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-800"
+                    placeholder={activeGroup ? 'Message or paste image...' : 'Select a group'}
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-800"
                   />
                   <button
                     type="submit"
-                    disabled={!activeGroup || !chatInput.trim()}
-                    className="lo-press flex shrink-0 items-center justify-center rounded-lg bg-zinc-950 px-3.5 py-2 text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                    disabled={
+                      !activeGroup ||
+                      uploadingAttachmentCount > 0 ||
+                      (!chatInput.trim() && pendingAttachments.length === 0)
+                    }
+                    className="lo-press flex h-8 shrink-0 items-center justify-center rounded-lg bg-zinc-950 px-3 text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                   >
                     <Send className="h-3.5 w-3.5" />
                   </button>
@@ -4653,6 +5168,19 @@ export default function HomePage() {
           hideBottomBarOnMedium={desktopMapOptionsOpen}
           closePopoversNonce={closeTrailPopoversNonce}
           activityColors={activityColors}
+          moments={trailsMoments}
+          storyMode={storyMode}
+          onChangeStoryMode={setStoryMode}
+          storyModalOpen={Boolean(activeVideoModal)}
+          onOpenMoment={(snippet, opts) => {
+            if (!activeGroup) return;
+            setActiveVideoModal({
+              snippet,
+              groupId: activeGroup.id,
+              fromStory: opts?.fromStory,
+            });
+          }}
+          onActiveMomentChange={setActiveMomentSnippet}
           onOpenCustomizeMapColors={() => {
             setCustomizeTab('map');
             setCustomizeOpen(true);
@@ -5371,6 +5899,54 @@ export default function HomePage() {
         onUpdate={updateCustomization}
         onResetAll={resetCustomization}
         onClose={() => setCustomizeOpen(false)}
+      />
+
+      <ShareLocationVideoModal
+        open={shareVideoOpen}
+        accessToken={session.accessToken}
+        groups={groups}
+        activeGroupId={activeGroup?.id ?? null}
+        places={places}
+        selfLocation={selfLocation}
+        pickedCoords={pickedVideoCoords}
+        onStartPickOnMap={() => {
+          setShareVideoOpen(false);
+          setPickingVideoCoords(true);
+        }}
+        onClose={() => {
+          setShareVideoOpen(false);
+          setPickingVideoCoords(false);
+        }}
+        onCreated={(snippet) => {
+          setPickedVideoCoords(null);
+          if (activeGroup && snippet.groupIds.includes(activeGroup.id)) {
+            setLocationVideos((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+            setTrailsMoments((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+          }
+        }}
+      />
+
+      <LocationVideoPlayerModal
+        snippet={activeVideoModal?.snippet ?? null}
+        groupId={activeVideoModal?.groupId ?? null}
+        fromStory={activeVideoModal?.fromStory}
+        accessToken={session.accessToken}
+        currentUserId={session.user.id}
+        currentUserRole={session.user.role}
+        onClose={() => setActiveVideoModal(null)}
+        onDeleted={(snippetId) => {
+          setLocationVideos((prev) => prev.filter((v) => v.id !== snippetId));
+          setTrailsMoments((prev) => prev.filter((v) => v.id !== snippetId));
+        }}
+      />
+
+      <ImageLightboxModal
+        image={lightboxImage}
+        onClose={() => setLightboxImage(null)}
       />
     </div>
   );

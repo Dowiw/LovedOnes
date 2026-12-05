@@ -12,10 +12,12 @@ import {
   createPool,
   getFeaturePolicies,
   getMapDownloadRequestById,
+  getMediaDatabaseSummary,
   getScheduledSystemUpdate,
   getServerSetting,
   getUserMapDownloadRequests,
   listMapDownloadRequests,
+  listMediaStorageKeysForUser,
   pruneExpiredShareLinks,
   pruneResourceTables,
   resolveAuditContext,
@@ -59,6 +61,7 @@ import {
   dismissAdminNotice,
   dismissAllAdminNotices,
   loadResourceLimitsSettings,
+  MEDIA_CLEANUP_CHANNEL,
   recordAdminNotice,
   recordUserTelemetry,
   REMOVED_USER_PREFIX,
@@ -222,6 +225,8 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
     getLogRetention: () => loadLogRetentionSettings(redis, { maxStorageMb: maxLogStorageMb }),
     getResourceLimits: () => loadResourceLimitsSettings(redis, resourceLimitsDefaults),
     getMapStorageSummary: () => mapRegions.getMapStorageSummary(),
+    getMediaStorageSummary: () =>
+      getMediaDatabaseSummary(pool, process.env.ATTACHMENTS_DIR ?? null),
   });
 
   // Periodic automatic cleanup of expired log files, Redis buffers, expired share links, and retention policies
@@ -252,6 +257,14 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         }),
       )
       .then(async (res) => {
+        if (res.deletedAttachmentStorageKeys.length > 0) {
+          await redis
+            .publish(
+              MEDIA_CLEANUP_CHANNEL,
+              JSON.stringify({ storageKeys: res.deletedAttachmentStorageKeys }),
+            )
+            .catch(() => {});
+        }
         for (const trim of res.locationTrims) {
           await recordAdminNotice(redis, {
             kind: 'quota_trim',
@@ -1036,11 +1049,12 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
       if (userId === actor.id) {
         throw new DomainError(400, 'You cannot remove your own active host admin profile');
       }
+      const mediaStorageKeys = await listMediaStorageKeysForUser(pool, userId).catch(() => []);
       const removed = await authGroupStore.deleteAccountById(userId);
       if (!removed) {
         throw new DomainError(404, 'Account not found');
       }
-      await sessionStore.markAccountRemoved(removed.id, removed.email);
+      await sessionStore.markAccountRemoved(removed.id, removed.email, mediaStorageKeys);
       loggerHandle.logger.info(
         {
           action: 'account.deleted_by_admin',
@@ -1233,6 +1247,14 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         resolvedRequestRetentionDays: settings.resolvedRequestRetentionDays,
         vacuum,
       });
+      if (result.deletedAttachmentStorageKeys.length > 0) {
+        await redis
+          .publish(
+            MEDIA_CLEANUP_CHANNEL,
+            JSON.stringify({ storageKeys: result.deletedAttachmentStorageKeys }),
+          )
+          .catch(() => {});
+      }
       for (const trim of result.locationTrims) {
         await recordAdminNotice(redis, {
           kind: 'quota_trim',

@@ -5,6 +5,7 @@ import {
   createGroupPlaceRecord,
   createLocationRequestRecord,
   deleteGroupPlaceRecord,
+  deleteLocationVideoSnippetRecord,
   deletePlaceById,
   evaluateAndRecordPlaceTransitions,
   findPlaceById,
@@ -16,8 +17,12 @@ import {
   getUserPublicProfile,
   GroupTrailQueryOptions,
   insertLocationBatch,
+  insertLocationVideoSnippetRecord,
+  linkAttachmentsToMessage,
   listAccessiblePlaces,
+  listAttachmentsForMessages,
   listEffectiveMembershipsForUser,
+  listGroupLocationVideoSnippets as dbListGroupLocationVideoSnippets,
   listGroupPlaces,
   listLocationRequestsForUser,
   listPrivatePlaces,
@@ -30,6 +35,7 @@ import {
   LocationBroadcast,
   LocationPoint,
   LocationRequestItem,
+  LocationVideoSnippet,
   MemberPresenceUpdate,
   PlaceTransitionEvent,
   UserPresenceRecord,
@@ -205,13 +211,20 @@ export class PostgresRealtimeStore implements RealtimeStore {
       [groupId, limit],
     );
 
-    return res.rows.reverse().map((r) => ({
+    const rows = res.rows.reverse();
+    const attachmentsByMessage = await listAttachmentsForMessages(
+      this.pool,
+      rows.map((r) => r.id),
+    );
+
+    return rows.map((r) => ({
       id: r.id,
       groupId: r.group_id,
       senderId: r.sender_id,
       senderUsername: r.sender_username,
       senderAvatarUrl: r.sender_avatar_url ?? null,
       content: r.content,
+      attachments: attachmentsByMessage.get(r.id) ?? [],
       createdAt: r.created_at.toISOString(),
     }));
   }
@@ -221,6 +234,7 @@ export class PostgresRealtimeStore implements RealtimeStore {
     senderId: string,
     senderUsername: string,
     content: string,
+    attachmentIds?: readonly string[],
   ): Promise<ChatMessage> {
     const [res, profile] = await Promise.all([
       this.pool.query<{
@@ -237,7 +251,16 @@ export class PostgresRealtimeStore implements RealtimeStore {
       ),
       getUserPublicProfile(this.pool, senderId),
     ]);
-    const row = res.rows[0];
+    const row = res.rows[0]!;
+    const attachments =
+      attachmentIds && attachmentIds.length > 0
+        ? await linkAttachmentsToMessage(this.pool, {
+            messageId: row.id,
+            groupId,
+            uploaderId: senderId,
+            attachmentIds,
+          })
+        : [];
     return {
       id: row.id,
       groupId: row.group_id,
@@ -245,8 +268,42 @@ export class PostgresRealtimeStore implements RealtimeStore {
       senderUsername: profile?.username ?? senderUsername,
       senderAvatarUrl: profile?.avatarUrl ?? null,
       content: row.content,
+      attachments,
       createdAt: row.created_at.toISOString(),
     };
+  }
+
+  insertLocationVideoSnippet(input: {
+    id?: string;
+    userId: string;
+    latitude: number;
+    longitude: number;
+    placeId?: string | null;
+    locationLabel?: string | null;
+    caption?: string | null;
+    storageKey: string;
+    mimeType: string;
+    byteSize: number;
+    durationMs: number;
+    sha256: string;
+    recordedAt: Date;
+    groupIds: readonly string[];
+  }): Promise<LocationVideoSnippet> {
+    return insertLocationVideoSnippetRecord(this.pool, input);
+  }
+
+  listGroupLocationVideoSnippets(options: {
+    groupId: string;
+    userId?: string;
+    from?: Date;
+    to?: Date;
+    limit?: number;
+  }): Promise<LocationVideoSnippet[]> {
+    return dbListGroupLocationVideoSnippets(this.pool, options);
+  }
+
+  deleteLocationVideoSnippet(snippetId: string) {
+    return deleteLocationVideoSnippetRecord(this.pool, snippetId);
   }
 }
 
@@ -295,5 +352,13 @@ export class SocketIoBroadcaster implements RealtimeBroadcaster {
 
   broadcastPrivatePlacesUpdated(userId: string, places: GroupPlace[]): void {
     this.io.to(`user:${userId}`).emit('place:private:updated', { places });
+  }
+
+  broadcastLocationVideoCreated(groupId: string, snippet: LocationVideoSnippet): void {
+    this.io.to(`group:${groupId}`).emit('location:video:created', snippet);
+  }
+
+  broadcastLocationVideoDeleted(groupId: string, snippetId: string): void {
+    this.io.to(`group:${groupId}`).emit('location:video:deleted', { groupId, snippetId });
   }
 }

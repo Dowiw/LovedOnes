@@ -30,6 +30,7 @@ export const PRESENCE_USER_PREFIX = 'presence:user:';
 export const USER_PROFILE_UPDATED_CHANNEL = 'user:profile:updated';
 export const USER_ACCOUNT_REMOVED_CHANNEL = 'user:account:removed';
 export const USER_PRIVACY_UPDATED_CHANNEL = 'user:privacy:updated';
+export const MEDIA_CLEANUP_CHANNEL = 'media:cleanup';
 
 const PRESENCE_TTL_SECONDS = 86_400;
 const VALID_TRACKING_STATES = new Set<TrackingState>([

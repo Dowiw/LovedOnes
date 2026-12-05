@@ -377,6 +377,7 @@ export const AccountRemovedEventSchema = z.object({
   email: z.string().optional(),
   reason: z.string(),
   removedAt: z.string(),
+  storageKeys: z.array(z.string()).optional(),
 });
 export type AccountRemovedEvent = z.infer<typeof AccountRemovedEventSchema>;
 
@@ -593,10 +594,35 @@ export const TrailQuerySchema = z
   });
 export type TrailQuery = z.infer<typeof TrailQuerySchema>;
 
-export const SendMessageSchema = z.object({
+export const MediaAttachmentKindSchema = z.enum(['image', 'audio', 'video', 'file']);
+export type MediaAttachmentKind = z.infer<typeof MediaAttachmentKindSchema>;
+
+export const MessageAttachmentSchema = z.object({
+  id: z.string().uuid(),
+  messageId: z.string().uuid().nullable(),
   groupId: z.string().uuid(),
-  content: z.string().min(1).max(4000).trim(),
+  uploaderId: z.string().uuid(),
+  kind: MediaAttachmentKindSchema,
+  originalFilename: z.string(),
+  mimeType: z.string(),
+  byteSize: z.number().int().nonnegative(),
+  width: z.number().int().positive().nullable().optional(),
+  height: z.number().int().positive().nullable().optional(),
+  durationMs: z.number().int().nonnegative().nullable().optional(),
+  sha256: z.string(),
+  createdAt: z.string(),
 });
+export type MessageAttachment = z.infer<typeof MessageAttachmentSchema>;
+
+export const SendMessageSchema = z
+  .object({
+    groupId: z.string().uuid(),
+    content: z.string().max(4000).trim().default(''),
+    attachmentIds: z.array(z.string().uuid()).max(6).optional(),
+  })
+  .refine((v) => v.content.length > 0 || (v.attachmentIds?.length ?? 0) > 0, {
+    message: 'Message content or at least one attachment is required',
+  });
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;
 
 export const ChatMessageSchema = z.object({
@@ -606,9 +632,50 @@ export const ChatMessageSchema = z.object({
   senderUsername: z.string(),
   senderAvatarUrl: z.string().nullable().optional(),
   content: z.string(),
+  attachments: z.array(MessageAttachmentSchema).optional(),
   createdAt: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const CreateLocationVideoSnippetSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  placeId: z.string().uuid().nullable().optional(),
+  locationLabel: z.string().trim().max(120).nullable().optional(),
+  caption: z.string().trim().max(280).nullable().optional(),
+  durationMs: z.number().int().min(1).max(60_000).default(1000),
+  recordedAt: z.string().datetime({ offset: true }).optional(),
+  groupIds: z.array(z.string().uuid()).min(1).max(50),
+});
+export type CreateLocationVideoSnippetInput = z.infer<typeof CreateLocationVideoSnippetSchema>;
+
+export const LocationVideoSnippetSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid(),
+  username: z.string(),
+  avatarUrl: z.string().nullable().optional(),
+  latitude: z.number(),
+  longitude: z.number(),
+  isFuzzed: z.boolean().default(false),
+  placeId: z.string().uuid().nullable(),
+  placeName: z.string().nullable(),
+  locationLabel: z.string().nullable(),
+  caption: z.string().nullable(),
+  mimeType: z.string(),
+  byteSize: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+  recordedAt: z.string(),
+  createdAt: z.string(),
+  groupIds: z.array(z.string().uuid()),
+});
+export type LocationVideoSnippet = z.infer<typeof LocationVideoSnippetSchema>;
+
+export const TimelapseMomentsQuerySchema = z.object({
+  userId: z.string().uuid().optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+});
+export type TimelapseMomentsQuery = z.infer<typeof TimelapseMomentsQuerySchema>;
 
 // ---- Location Check-In Requests & Geofenced Group Places ----
 
@@ -853,6 +920,14 @@ export const ResourcePruneResultSchema = z.object({
 });
 export type ResourcePruneResult = z.infer<typeof ResourcePruneResultSchema>;
 
+export const MediaStorageSummarySchema = z.object({
+  totalBytes: z.number(),
+  attachmentCount: z.number().int().nonnegative(),
+  snippetCount: z.number().int().nonnegative(),
+  storageDir: z.string().nullable().optional(),
+});
+export type MediaStorageSummary = z.infer<typeof MediaStorageSummarySchema>;
+
 export const SystemTelemetrySchema = z.object({
   timestamp: z.string(),
   logDir: z.string(),
@@ -866,6 +941,7 @@ export const SystemTelemetrySchema = z.object({
   users: z.array(UserTelemetrySchema),
   databaseBreakdown: DatabaseBreakdownSchema.optional(),
   mapStorage: MapStorageSummarySchema.optional(),
+  mediaStorage: MediaStorageSummarySchema.optional(),
   redis: RedisTelemetrySchema.optional(),
   nodes: z.array(ServiceNodeTelemetrySchema).optional(),
   resourceLimits: ResourceLimitsSettingsSchema.optional(),

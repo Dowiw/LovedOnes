@@ -256,14 +256,21 @@ export function ResourceAllocationPanels({
               <HardDrive className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
               Host Disk &amp; Volume Allocation
             </div>
-            {telemetry?.mapStorage && (
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                Maps: {formatBytes(telemetry.mapStorage.totalBytes)}
-                {telemetry.mapStorage.maxMapStorageBytes > 0
-                  ? ` / ${formatBytes(telemetry.mapStorage.maxMapStorageBytes)} cap`
-                  : ''}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400">
+              {telemetry?.mediaStorage && (
+                <span title={telemetry.mediaStorage.storageDir ?? 'Persistent attachment volume'}>
+                  Media: {formatBytes(telemetry.mediaStorage.totalBytes)} ({telemetry.mediaStorage.attachmentCount} files · {telemetry.mediaStorage.snippetCount} videos)
+                </span>
+              )}
+              {telemetry?.mapStorage && (
+                <span>
+                  Maps: {formatBytes(telemetry.mapStorage.totalBytes)}
+                  {telemetry.mapStorage.maxMapStorageBytes > 0
+                    ? ` / ${formatBytes(telemetry.mapStorage.maxMapStorageBytes)} cap`
+                    : ''}
+                </span>
+              )}
+            </div>
           </div>
 
           {volumes.length === 0 ? (

@@ -663,13 +663,18 @@ export class RedisSessionStore implements SessionStore {
     await this.redis.publish(USER_PRIVACY_UPDATED_CHANNEL, JSON.stringify(event));
   }
 
-  async markAccountRemoved(userId: string, email?: string): Promise<void> {
+  async markAccountRemoved(
+    userId: string,
+    email?: string,
+    storageKeys?: string[],
+  ): Promise<void> {
     const reason = 'Your account was removed from this server by an administrator.';
     const payload = {
       userId,
       email,
       reason,
       removedAt: new Date().toISOString(),
+      ...(storageKeys && storageKeys.length > 0 ? { storageKeys } : {}),
     };
     const pipeline = this.redis.pipeline();
     pipeline.set(`${REMOVED_USER_PREFIX}${userId}`, '1', 'EX', 60 * 60 * 24 * 30);

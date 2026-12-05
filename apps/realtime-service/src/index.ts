@@ -1,23 +1,35 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import cors from '@fastify/cors';
+import multipart from '@fastify/multipart';
 import { createAdapter } from '@socket.io/redis-adapter';
-import Fastify, { FastifyInstance } from 'fastify';
+import Fastify, { FastifyInstance, FastifyReply } from 'fastify';
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import {
   createPool,
   enforceLocationQuotas,
+  getAttachmentByIdRecord,
   getFeaturePolicies,
+  getLocationVideoSnippetById,
+  insertMessageAttachmentRecord,
+  listAndDeleteOrphanAttachments,
   resolveAuditContext,
   runMigrations,
+  stripAttachmentStorageKey,
 } from '@loved-ones/db';
 import {
   AccountRemovedEventSchema,
+  DEFAULT_MAX_ATTACHMENT_BYTES,
+  DEFAULT_MAX_VIDEO_SNIPPET_BYTES,
   JwtUserPayload,
   MemberPrivacyUpdatedSchema,
   MemberProfileUpdatedSchema,
+  parseHttpByteRange,
+  stripImageExifMetadata,
+  validateMediaUpload,
 } from '@loved-ones/shared';
 import {
   attachAuthAndTelemetry,
@@ -39,6 +51,7 @@ import {
 } from '@loved-ones/shared/logger';
 import {
   loadResourceLimitsSettings,
+  MEDIA_CLEANUP_CHANNEL,
   recordAdminNotice,
   recordUserTelemetry,
   REMOVED_USER_PREFIX,
@@ -49,6 +62,10 @@ import {
   USER_PRIVACY_UPDATED_CHANNEL,
   USER_PROFILE_UPDATED_CHANNEL,
 } from '@loved-ones/shared/telemetry';
+import {
+  createMediaBlobStorage,
+  MediaBlobStorage,
+} from './adapters/attachment-storage.js';
 import {
   PostgresRealtimeStore,
   SocketIoBroadcaster,
@@ -69,6 +86,8 @@ export interface RealtimeServiceOptions {
   jwtSecret?: string;
   logDir?: string;
   tilesDir?: string;
+  attachmentsDir?: string;
+  mediaStorage?: MediaBlobStorage;
   disableFileLog?: boolean;
   disableRedisLog?: boolean;
   trustCloudflareHeaders?: boolean;
@@ -131,12 +150,49 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       publicServerUrl: process.env.PUBLIC_SERVER_URL,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Authorization', 'Content-Type', 'If-None-Match', 'If-Modified-Since'],
-      exposedHeaders: ['ETag', 'Last-Modified'],
+      allowedHeaders: ['Authorization', 'Content-Type', 'If-None-Match', 'If-Modified-Since', 'Range'],
+      exposedHeaders: ['ETag', 'Last-Modified', 'Accept-Ranges', 'Content-Range', 'Content-Length'],
     }),
   );
 
+  const mediaStorage =
+    options.mediaStorage ??
+    createMediaBlobStorage(options.attachmentsDir ?? process.env.ATTACHMENTS_DIR);
+  const parsedMaxAttachmentMb = Number.parseFloat(process.env.MAX_ATTACHMENT_MB ?? '');
+  const maxAttachmentBytes =
+    Number.isFinite(parsedMaxAttachmentMb) && parsedMaxAttachmentMb > 0
+      ? Math.round(parsedMaxAttachmentMb * 1024 * 1024)
+      : DEFAULT_MAX_ATTACHMENT_BYTES;
+  const parsedMaxVideoSnippetMb = Number.parseFloat(process.env.MAX_VIDEO_SNIPPET_MB ?? '');
+  const maxVideoSnippetBytes =
+    Number.isFinite(parsedMaxVideoSnippetMb) && parsedMaxVideoSnippetMb > 0
+      ? Math.round(parsedMaxVideoSnippetMb * 1024 * 1024)
+      : DEFAULT_MAX_VIDEO_SNIPPET_BYTES;
+
+  await app.register(multipart, {
+    limits: {
+      fileSize: Math.max(maxAttachmentBytes, maxVideoSnippetBytes),
+      files: 1,
+      fields: 24,
+      fieldSize: 64 * 1024,
+    },
+  });
+
   app.setErrorHandler((err, request, reply) => {
+    const errCode = (err as { code?: string } | undefined)?.code;
+    if (errCode === 'FST_REQ_FILE_TOO_LARGE') {
+      return reply.code(413).send({ error: 'Uploaded file exceeds maximum allowed size' });
+    }
+    if (
+      errCode === 'FST_INVALID_MULTIPART_CONTENT_TYPE' ||
+      errCode === 'FST_PARTS_LIMIT' ||
+      errCode === 'FST_FILES_LIMIT' ||
+      errCode === 'FST_FIELDS_LIMIT'
+    ) {
+      return reply
+        .code(400)
+        .send({ error: err instanceof Error ? err.message : 'Invalid multipart upload' });
+    }
     if (err instanceof DomainError) {
       const authReq = request as AuthenticatedRequest;
       loggerHandle.logger.warn(
@@ -186,6 +242,105 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     recordTelemetry: (userId, elapsedMs, weight) =>
       recordUserTelemetry(redis, userId, elapsedMs, weight),
   });
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const assertUuid = (value: string, label: string): void => {
+    if (!UUID_RE.test(value)) {
+      throw new DomainError(400, `Invalid ${label}`);
+    }
+  };
+
+  const parseMediaCookieToken = (cookieHeader: string | string[] | undefined): string | null => {
+    const raw = Array.isArray(cookieHeader) ? cookieHeader.join('; ') : cookieHeader;
+    if (!raw) return null;
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const name = part.slice(0, idx).trim();
+      if (name !== 'lo_media') continue;
+      const val = part.slice(idx + 1).trim();
+      if (!val) return null;
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+    return null;
+  };
+
+  const requireMediaAuth = async (
+    request: AuthenticatedRequest,
+    reply: FastifyReply,
+  ): Promise<void> => {
+    const token =
+      extractBearerToken(request.headers.authorization) ??
+      parseMediaCookieToken(request.headers.cookie);
+    if (!token) {
+      await reply.code(401).send({ error: 'Unauthorized' });
+      return;
+    }
+    try {
+      const decoded = await tokenService.verifyAccessToken(token);
+      if (await redis.get(`${REMOVED_USER_PREFIX}${decoded.id}`)) {
+        await reply.code(401).send({
+          error: 'Your account was removed from this server.',
+          code: 'ACCOUNT_REMOVED',
+        });
+        return;
+      }
+      request.authUser = decoded;
+    } catch {
+      await reply.code(401).send({ error: 'Unauthorized' });
+    }
+  };
+
+  const sendMediaStreamReply = async (
+    request: AuthenticatedRequest,
+    reply: FastifyReply,
+    params: {
+      storageKey: string;
+      mimeType: string;
+      filename: string;
+      disposition: 'inline' | 'attachment';
+    },
+  ) => {
+    const totalBytes = await mediaStorage.statSize(params.storageKey);
+    if (totalBytes === null) {
+      throw new DomainError(404, 'Media file not found');
+    }
+    const safeName = params.filename.replace(/["\\\r\n]/g, '_');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Cache-Control', 'private, max-age=3600');
+    reply.header('Accept-Ranges', 'bytes');
+    reply.header('Content-Type', params.mimeType);
+    reply.header('Content-Disposition', `${params.disposition}; filename="${safeName}"`);
+
+    const rangeHeader =
+      typeof request.headers.range === 'string' ? request.headers.range : undefined;
+    const parsedRange = parseHttpByteRange(rangeHeader, totalBytes);
+    if (parsedRange?.status === 'unsatisfiable') {
+      reply.header('Content-Range', `bytes */${totalBytes}`);
+      return reply.code(416).send({ error: 'Requested range not satisfiable' });
+    }
+    if (parsedRange?.status === 'ok') {
+      const res = await mediaStorage.read(params.storageKey, parsedRange.start, parsedRange.end);
+      if (!res) {
+        throw new DomainError(404, 'Media file not found');
+      }
+      const chunkLength = parsedRange.end - parsedRange.start + 1;
+      reply.header('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${totalBytes}`);
+      reply.header('Content-Length', chunkLength);
+      return reply.code(206).send(res.stream);
+    }
+
+    const res = await mediaStorage.read(params.storageKey);
+    if (!res) {
+      throw new DomainError(404, 'Media file not found');
+    }
+    reply.header('Content-Length', totalBytes);
+    return reply.code(200).send(res.stream);
+  };
 
   const io = new SocketIOServer(app.server, {
     cors: {
@@ -328,6 +483,11 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         const parsed = AccountRemovedEventSchema.parse(JSON.parse(message));
         const room = `user:${parsed.userId}`;
         io.to(room).emit('account:removed', parsed);
+        if (parsed.storageKeys && parsed.storageKeys.length > 0) {
+          for (const key of parsed.storageKeys) {
+            void mediaStorage.delete(key).catch(() => {});
+          }
+        }
         const timer = setTimeout(() => {
           pendingDisconnectTimers.delete(timer);
           if (isClosing) return;
@@ -336,6 +496,21 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         pendingDisconnectTimers.add(timer);
       } catch {
         // Ignore malformed account removal pub/sub payloads
+      }
+      return;
+    }
+    if (channel === MEDIA_CLEANUP_CHANNEL) {
+      try {
+        const parsed = JSON.parse(message) as { storageKeys?: unknown };
+        if (Array.isArray(parsed?.storageKeys)) {
+          for (const key of parsed.storageKeys) {
+            if (typeof key === 'string' && key.trim()) {
+              void mediaStorage.delete(key).catch(() => {});
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed media cleanup pub/sub payloads
       }
       return;
     }
@@ -371,7 +546,24 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     USER_PROFILE_UPDATED_CHANNEL,
     USER_PRIVACY_UPDATED_CHANNEL,
     USER_ACCOUNT_REMOVED_CHANNEL,
+    MEDIA_CLEANUP_CHANNEL,
   );
+
+  const runOrphanAttachmentCleanup = () => {
+    void listAndDeleteOrphanAttachments(pool, 24)
+      .then(async (keys) => {
+        if (keys.length === 0) return;
+        await Promise.all(keys.map((key) => mediaStorage.delete(key).catch(() => {})));
+        loggerHandle.logger.info(
+          { action: 'media.orphans_cleaned', count: keys.length },
+          `Cleaned up ${keys.length} orphaned chat attachment(s)`,
+        );
+      })
+      .catch(() => {});
+  };
+  runOrphanAttachmentCleanup();
+  const orphanCleanupTimer = setInterval(runOrphanAttachmentCleanup, 60 * 60 * 1000);
+  orphanCleanupTimer.unref?.();
 
   // ---- REST Routes ----
 
@@ -744,6 +936,364 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     },
   );
 
+  app.post(
+    '/api/realtime/media-session',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const token = extractBearerToken(request.headers.authorization);
+      if (!token) {
+        throw new DomainError(401, 'Unauthorized');
+      }
+      const forwardedProto = request.headers['x-forwarded-proto'];
+      const isHttps =
+        request.protocol === 'https' ||
+        (typeof forwardedProto === 'string' && forwardedProto.split(',')[0]?.trim() === 'https');
+      reply.header(
+        'Set-Cookie',
+        `lo_media=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/api/realtime; Max-Age=86400${isHttps ? '; Secure' : ''}`,
+      );
+      return { ok: true };
+    },
+  );
+
+  app.delete('/api/realtime/media-session', async (request, reply) => {
+    const forwardedProto = request.headers['x-forwarded-proto'];
+    const isHttps =
+      request.protocol === 'https' ||
+      (typeof forwardedProto === 'string' && forwardedProto.split(',')[0]?.trim() === 'https');
+    reply.header(
+      'Set-Cookie',
+      `lo_media=; HttpOnly; SameSite=Lax; Path=/api/realtime; Max-Age=0${isHttps ? '; Secure' : ''}`,
+    );
+    return { ok: true };
+  });
+
+  app.post(
+    '/api/realtime/groups/:groupId/attachments',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      const { groupId } = request.params as { groupId: string };
+      assertUuid(groupId, 'groupId');
+      if (!(await realtime.canJoinGroupRoom(user.id, groupId))) {
+        throw new DomainError(403, 'Not a member of this group');
+      }
+      if (!request.isMultipart()) {
+        throw new DomainError(400, 'Expected multipart/form-data upload');
+      }
+
+      let fileBuffer: Buffer | null = null;
+      let filename = 'attachment';
+      let declaredMime: string | null = null;
+      const fields: Record<string, string> = {};
+
+      for await (const part of request.parts({ limits: { fileSize: maxAttachmentBytes } })) {
+        if (part.type === 'file') {
+          const buf = await part.toBuffer();
+          if (part.file.truncated || buf.byteLength > maxAttachmentBytes) {
+            return reply
+              .code(413)
+              .send({ error: `Attachment exceeds maximum size (${Math.round(maxAttachmentBytes / (1024 * 1024))} MB)` });
+          }
+          fileBuffer = buf;
+          filename = part.filename || 'attachment';
+          declaredMime = part.mimetype || null;
+        } else {
+          fields[part.fieldname] = String(part.value ?? '');
+        }
+      }
+
+      if (!fileBuffer) {
+        throw new DomainError(400, 'No file field included in upload');
+      }
+
+      let validated;
+      try {
+        validated = validateMediaUpload({
+          filename,
+          declaredMime,
+          bytes: new Uint8Array(fileBuffer),
+          maxBytes: maxAttachmentBytes,
+        });
+      } catch (err) {
+        throw new DomainError(400, err instanceof Error ? err.message : 'Unsupported attachment');
+      }
+
+      const rawBytes = new Uint8Array(fileBuffer);
+      const cleanBytes =
+        validated.kind === 'image'
+          ? stripImageExifMetadata(rawBytes, validated.mimeType)
+          : rawBytes;
+      const sha256 = crypto.createHash('sha256').update(cleanBytes).digest('hex');
+      const attachmentId = crypto.randomUUID();
+      const storageKey = `attachments/${groupId}/${attachmentId}.${validated.extension}`;
+
+      const parseOptionalInt = (raw: string | undefined, min: number): number | null => {
+        if (!raw) return null;
+        const n = Number.parseInt(raw, 10);
+        return Number.isFinite(n) && n >= min ? n : null;
+      };
+
+      await mediaStorage.put(storageKey, cleanBytes, validated.mimeType);
+      let row;
+      try {
+        row = await insertMessageAttachmentRecord(pool, {
+          id: attachmentId,
+          groupId,
+          uploaderId: user.id,
+          kind: validated.kind,
+          storageKey,
+          originalFilename: validated.sanitizedFilename,
+          mimeType: validated.mimeType,
+          byteSize: cleanBytes.byteLength,
+          width: parseOptionalInt(fields.width, 1),
+          height: parseOptionalInt(fields.height, 1),
+          durationMs: parseOptionalInt(fields.durationMs, 0),
+          sha256,
+        });
+      } catch (err) {
+        await mediaStorage.delete(storageKey).catch(() => {});
+        throw err;
+      }
+
+      const attachment = stripAttachmentStorageKey(row);
+      const groupName = await resolveGroupName(groupId);
+      loggerHandle.logger.info(
+        {
+          action: 'chat.attachment_uploaded',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          groupId,
+          groupName,
+          attachmentId: attachment.id,
+          kind: attachment.kind,
+          mimeType: attachment.mimeType,
+          byteSize: attachment.byteSize,
+        },
+        `${user.username} uploaded ${attachment.kind} attachment "${attachment.originalFilename}" (${attachment.byteSize} bytes) to group "${groupName}"`,
+      );
+      return reply.code(201).send({ attachment });
+    },
+  );
+
+  app.get(
+    '/api/realtime/groups/:groupId/attachments/:attachmentId',
+    { preHandler: [requireMediaAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      const { groupId, attachmentId } = request.params as { groupId: string; attachmentId: string };
+      assertUuid(groupId, 'groupId');
+      assertUuid(attachmentId, 'attachmentId');
+      if (!(await realtime.canJoinGroupRoom(user.id, groupId))) {
+        throw new DomainError(403, 'Not a member of this group');
+      }
+      const record = await getAttachmentByIdRecord(pool, attachmentId);
+      if (!record || record.groupId !== groupId) {
+        throw new DomainError(404, 'Attachment not found');
+      }
+      const disposition = record.kind === 'file' ? 'attachment' : 'inline';
+      return sendMediaStreamReply(request, reply, {
+        storageKey: record.storageKey,
+        mimeType: record.mimeType,
+        filename: record.originalFilename,
+        disposition,
+      });
+    },
+  );
+
+  app.post(
+    '/api/realtime/location-videos',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      if (!request.isMultipart()) {
+        throw new DomainError(400, 'Expected multipart/form-data upload');
+      }
+
+      let fileBuffer: Buffer | null = null;
+      let filename = 'moment.mp4';
+      let declaredMime: string | null = null;
+      const fields: Record<string, string> = {};
+      const repeatedGroupIds: string[] = [];
+
+      for await (const part of request.parts({ limits: { fileSize: maxVideoSnippetBytes } })) {
+        if (part.type === 'file') {
+          const buf = await part.toBuffer();
+          if (part.file.truncated || buf.byteLength > maxVideoSnippetBytes) {
+            return reply.code(413).send({
+              error: `Video snippet exceeds maximum size (${Math.round(maxVideoSnippetBytes / (1024 * 1024))} MB)`,
+            });
+          }
+          fileBuffer = buf;
+          filename = part.filename || 'moment.mp4';
+          declaredMime = part.mimetype || null;
+        } else {
+          const val = String(part.value ?? '');
+          if (part.fieldname === 'groupIds[]' || part.fieldname === 'groupId') {
+            if (val.trim()) repeatedGroupIds.push(val.trim());
+          } else {
+            fields[part.fieldname] = val;
+          }
+        }
+      }
+
+      if (!fileBuffer) {
+        throw new DomainError(400, 'No video file included in upload');
+      }
+
+      let validated;
+      try {
+        validated = validateMediaUpload({
+          filename,
+          declaredMime,
+          bytes: new Uint8Array(fileBuffer),
+          maxBytes: maxVideoSnippetBytes,
+          videoOnly: true,
+        });
+      } catch (err) {
+        throw new DomainError(400, err instanceof Error ? err.message : 'Unsupported video file');
+      }
+
+      let parsedGroupIds: string[] = repeatedGroupIds;
+      if (fields.groupIds) {
+        const rawGids = fields.groupIds.trim();
+        if (rawGids.startsWith('[')) {
+          try {
+            const arr = JSON.parse(rawGids) as unknown;
+            if (Array.isArray(arr)) {
+              parsedGroupIds = arr.filter((v): v is string => typeof v === 'string');
+            }
+          } catch {
+            throw new DomainError(400, 'Invalid groupIds JSON array');
+          }
+        } else {
+          parsedGroupIds = rawGids
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+      }
+
+      const rawDuration = fields.durationMs ? Number(fields.durationMs) : 1000;
+      const rawMeta = {
+        latitude: Number(fields.latitude),
+        longitude: Number(fields.longitude),
+        placeId: fields.placeId?.trim() ? fields.placeId.trim() : null,
+        locationLabel: fields.locationLabel?.trim() ? fields.locationLabel.trim() : null,
+        caption: fields.caption?.trim() ? fields.caption.trim() : null,
+        durationMs: Number.isFinite(rawDuration) ? Math.max(1, Math.round(rawDuration)) : 1000,
+        recordedAt: fields.recordedAt?.trim() ? fields.recordedAt.trim() : undefined,
+        groupIds: parsedGroupIds,
+      };
+
+      const bytes = new Uint8Array(fileBuffer);
+      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+      const snippetId = crypto.randomUUID();
+      const storageKey = `videos/${user.id}/${snippetId}.${validated.extension}`;
+
+      await mediaStorage.put(storageKey, bytes, validated.mimeType);
+      let snippet;
+      try {
+        snippet = await realtime.createLocationVideoSnippet(user, rawMeta, {
+          id: snippetId,
+          storageKey,
+          mimeType: validated.mimeType,
+          byteSize: bytes.byteLength,
+          sha256,
+        });
+      } catch (err) {
+        await mediaStorage.delete(storageKey).catch(() => {});
+        throw err;
+      }
+
+      loggerHandle.logger.info(
+        {
+          action: 'location_video.created',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          snippetId: snippet.id,
+          groupIds: snippet.groupIds,
+          durationMs: snippet.durationMs,
+          byteSize: snippet.byteSize,
+          placeId: snippet.placeId,
+        },
+        `${user.username} shared a ${Math.max(1, Math.round(snippet.durationMs / 1000))}s location video snippet to ${snippet.groupIds.length} group(s)`,
+      );
+
+      return reply.code(201).send({ snippet });
+    },
+  );
+
+  app.get(
+    '/api/realtime/groups/:groupId/location-videos',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const { groupId } = request.params as { groupId: string };
+      assertUuid(groupId, 'groupId');
+      const snippets = await realtime.listGroupLocationVideoSnippets(
+        request.authUser!,
+        groupId,
+        request.query,
+      );
+      return { snippets };
+    },
+  );
+
+  app.get(
+    '/api/realtime/groups/:groupId/location-videos/:snippetId/stream',
+    { preHandler: [requireMediaAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      const { groupId, snippetId } = request.params as { groupId: string; snippetId: string };
+      assertUuid(groupId, 'groupId');
+      assertUuid(snippetId, 'snippetId');
+      const snippet = await getLocationVideoSnippetById(pool, snippetId);
+      if (!snippet || !snippet.groupIds.includes(groupId)) {
+        throw new DomainError(404, 'Video snippet not found');
+      }
+      const allowed = await realtime.canStreamSnippetInGroup(user, groupId, snippet.userId);
+      if (!allowed) {
+        throw new DomainError(403, 'Not authorized to view this video snippet');
+      }
+      return sendMediaStreamReply(request, reply, {
+        storageKey: snippet.storageKey,
+        mimeType: snippet.mimeType,
+        filename: `moment-${snippet.id}.mp4`,
+        disposition: 'inline',
+      });
+    },
+  );
+
+  app.delete(
+    '/api/realtime/location-videos/:snippetId',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { snippetId } = request.params as { snippetId: string };
+      assertUuid(snippetId, 'snippetId');
+      const existing = await getLocationVideoSnippetById(pool, snippetId);
+      if (!existing) {
+        throw new DomainError(404, 'Video snippet not found');
+      }
+      const deleted = await realtime.deleteLocationVideoSnippet(user, snippetId, existing.userId);
+      await mediaStorage.delete(deleted.storageKey).catch(() => {});
+      loggerHandle.logger.info(
+        {
+          action: 'location_video.deleted',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          snippetId,
+          groupIds: deleted.groupIds,
+        },
+        `${user.username} deleted location video snippet ${snippetId}`,
+      );
+      return { ok: true, snippetId };
+    },
+  );
+
   app.get(
     '/api/realtime/groups/:groupId/messages',
     { preHandler: [requireAuth] },
@@ -760,13 +1310,15 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     async (request: AuthenticatedRequest, reply) => {
       const user = request.authUser!;
       const { groupId } = request.params as { groupId: string };
-      const body = (request.body ?? {}) as { content?: string };
+      const body = (request.body ?? {}) as { content?: string; attachmentIds?: string[] };
       const message = await realtime.sendChatMessage(user, {
         groupId,
         content: body.content,
+        attachmentIds: body.attachmentIds,
       });
       const groupName = await resolveGroupName(groupId);
       const preview = truncatePreview(message.content);
+      const attachmentCount = message.attachments?.length ?? 0;
       void pushNotifications.notifyChatMessage(message, groupName).catch(() => {});
       loggerHandle.logger.info(
         {
@@ -778,9 +1330,10 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           groupId,
           groupName,
           messageId: message.id,
+          attachmentCount,
           messagePreview: preview,
         },
-        `${message.senderUsername} sent message to group "${groupName}": "${preview}"`,
+        `${message.senderUsername} sent message to group "${groupName}"${attachmentCount > 0 ? ` (${attachmentCount} attachment(s))` : ''}: "${preview || '[attachment]'}"`,
       );
       return reply.code(201).send({ message });
     },
@@ -1164,6 +1717,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           await recordUserTelemetry(redis, user.id, elapsedMs, 1);
           const groupName = await resolveGroupName(message.groupId);
           const preview = truncatePreview(message.content);
+          const attachmentCount = message.attachments?.length ?? 0;
           void pushNotifications.notifyChatMessage(message, groupName).catch(() => {});
           loggerHandle.logger.info(
             {
@@ -1175,9 +1729,10 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
               groupId: message.groupId,
               groupName,
               messageId: message.id,
+              attachmentCount,
               messagePreview: preview,
             },
-            `${message.senderUsername} sent message to group "${groupName}": "${preview}"`,
+            `${message.senderUsername} sent message to group "${groupName}"${attachmentCount > 0 ? ` (${attachmentCount} attachment(s))` : ''}: "${preview || '[attachment]'}"`,
           );
           ack?.({ ok: true, message });
         } catch (err) {
@@ -1288,6 +1843,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
 
   app.addHook('onClose', async () => {
     isClosing = true;
+    clearInterval(orphanCleanupTimer);
     for (const timer of pendingDisconnectTimers) {
       clearTimeout(timer);
     }

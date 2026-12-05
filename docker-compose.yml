@@ -105,6 +105,7 @@ services:
       LOG_RING_MAX_ENTRIES: ${LOG_RING_MAX_ENTRIES:-500}
       LOCATION_RETENTION_DAYS: ${LOCATION_RETENTION_DAYS:-0}
       TILES_DIR: /srv/tiles
+      ATTACHMENTS_DIR: /srv/attachments
       ALLOW_MEMBER_MAP_DOWNLOADS: ${ALLOW_MEMBER_MAP_DOWNLOADS:-true}
       MAX_MAP_EXTRACT_MB: ${MAX_MAP_EXTRACT_MB:-1024}
       PUBLIC_SERVER_URL: ${PUBLIC_SERVER_URL:-http://localhost:${GATEWAY_PORT:-8080}}
@@ -162,9 +163,13 @@ services:
       LOG_RETENTION_FILES: ${LOG_RETENTION_FILES:-10}
       LOG_RING_MAX_ENTRIES: ${LOG_RING_MAX_ENTRIES:-500}
       TILES_DIR: /srv/tiles
+      ATTACHMENTS_DIR: /srv/attachments
+      MAX_ATTACHMENT_MB: ${MAX_ATTACHMENT_MB:-25}
+      MAX_VIDEO_SNIPPET_MB: ${MAX_VIDEO_SNIPPET_MB:-35}
     volumes:
       - ./logs:/var/log/app
       - ./infra/tiles:/srv/tiles:ro
+      - ./infra/attachments:/srv/attachments
     networks:
       - internal_net
     healthcheck:

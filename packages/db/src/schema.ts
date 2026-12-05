@@ -1,4 +1,5 @@
 import {
+  bigint,
   bigserial,
   boolean,
   customType,
@@ -285,3 +286,55 @@ export const mapDownloadRequests = pgTable('map_download_requests', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
 });
+
+export const messageAttachments = pgTable('message_attachments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  messageId: uuid('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+  groupId: uuid('group_id')
+    .notNull()
+    .references(() => groups.id, { onDelete: 'cascade' }),
+  uploaderId: uuid('uploader_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  kind: varchar('kind', { length: 16 }).notNull(),
+  storageKey: text('storage_key').notNull(),
+  originalFilename: varchar('original_filename', { length: 255 }).notNull(),
+  mimeType: varchar('mime_type', { length: 127 }).notNull(),
+  byteSize: bigint('byte_size', { mode: 'number' }).notNull(),
+  width: integer('width'),
+  height: integer('height'),
+  durationMs: integer('duration_ms'),
+  sha256: varchar('sha256', { length: 64 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const locationVideoSnippets = pgTable('location_video_snippets', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  coords: geographyPoint('coords').notNull(),
+  placeId: uuid('place_id').references(() => groupPlaces.id, { onDelete: 'set null' }),
+  locationLabel: varchar('location_label', { length: 120 }),
+  caption: varchar('caption', { length: 280 }),
+  storageKey: text('storage_key').notNull(),
+  mimeType: varchar('mime_type', { length: 127 }).notNull(),
+  byteSize: bigint('byte_size', { mode: 'number' }).notNull(),
+  durationMs: integer('duration_ms').notNull(),
+  sha256: varchar('sha256', { length: 64 }).notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const locationVideoSnippetGroups = pgTable(
+  'location_video_snippet_groups',
+  {
+    snippetId: uuid('snippet_id')
+      .notNull()
+      .references(() => locationVideoSnippets.id, { onDelete: 'cascade' }),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.snippetId, table.groupId] })],
+);

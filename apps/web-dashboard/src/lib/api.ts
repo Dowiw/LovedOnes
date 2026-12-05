@@ -1,35 +1,39 @@
-import type {
-  AppVersionInfo,
-  ChatMessage,
-  FeaturePolicies,
-  GroupPlace,
-  GroupRole,
-  LocationBroadcast,
-  LocationPoint,
-  LocationRequestItem,
-  LocationShareLinkItem,
-  LogPruneResult,
-  LogRetentionSettings,
-  MapDownloadJob,
-  MapRegion,
-  MatchedUserTrail,
-  PlaceTransitionEvent,
-  PrivacyMode,
-  PublicLocationShareSnapshot,
-  PublicLoginConfig,
-  QrInvitePayload,
-  RegistrationRequestItem,
-  ResourceLimitsSettings,
-  ResourcePruneResult,
-  ScheduleSystemUpdateInput,
-  SystemRole,
-  SystemTelemetry,
-  SystemUpdateStatus,
-  TileDownloadPolicy,
-  TileDownloadRequestItem,
-  UpdateFeaturePoliciesInput,
-  UpdateLogRetentionInput,
-  UpdateResourceLimitsInput,
+import {
+  resolveCachedVideoShareGroups,
+  type AppVersionInfo,
+  type CachedVideoShareGroupsPreference,
+  type ChatMessage,
+  type FeaturePolicies,
+  type GroupPlace,
+  type GroupRole,
+  type LocationBroadcast,
+  type LocationPoint,
+  type LocationRequestItem,
+  type LocationShareLinkItem,
+  type LocationVideoSnippet,
+  type LogPruneResult,
+  type LogRetentionSettings,
+  type MapDownloadJob,
+  type MapRegion,
+  type MatchedUserTrail,
+  type MessageAttachment,
+  type PlaceTransitionEvent,
+  type PrivacyMode,
+  type PublicLocationShareSnapshot,
+  type PublicLoginConfig,
+  type QrInvitePayload,
+  type RegistrationRequestItem,
+  type ResourceLimitsSettings,
+  type ResourcePruneResult,
+  type ScheduleSystemUpdateInput,
+  type SystemRole,
+  type SystemTelemetry,
+  type SystemUpdateStatus,
+  type TileDownloadPolicy,
+  type TileDownloadRequestItem,
+  type UpdateFeaturePoliciesInput,
+  type UpdateLogRetentionInput,
+  type UpdateResourceLimitsInput,
 } from '@loved-ones/shared';
 
 export interface AuthUser {
@@ -1410,4 +1414,226 @@ export async function apiDismissAllAdminNotices(
     accessToken,
     { method: 'DELETE' },
   );
+}
+
+// ---- Media Session, Chat Attachments (#27), & Location Video Snippets (#36, #43) ----
+
+const VIDEO_SHARE_GROUPS_STORAGE_KEY = 'lovedones_video_share_groups_v1';
+let lastMediaSessionToken: string | null = null;
+
+async function requestAuthedFormData<T>(
+  url: string,
+  accessToken: string,
+  formData: FormData,
+): Promise<T> {
+  const sendWithToken = async (token: string): Promise<Response> =>
+    fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+      credentials: 'include',
+    });
+
+  const latestStoredToken = loadSession()?.accessToken;
+  let res = await sendWithToken(latestStoredToken || accessToken);
+
+  if (res.status === 401) {
+    const body = (await res.clone().json().catch(() => null)) as {
+      code?: string;
+      error?: string;
+    } | null;
+    if (body?.code === 'ACCOUNT_REMOVED') {
+      triggerAccountRemovedNotification(body.error);
+      throw new Error(body.error ?? ACCOUNT_REMOVED_DEFAULT_MESSAGE);
+    }
+    const refreshed = await refreshStoredSession();
+    if (refreshed?.accessToken) {
+      res = await sendWithToken(refreshed.accessToken);
+    } else {
+      throw new Error('Session expired — please sign in again.');
+    }
+  }
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+export async function apiEnsureMediaSession(accessToken: string): Promise<void> {
+  if (!accessToken || lastMediaSessionToken === accessToken) return;
+  const { realtimeBase } = getServiceBaseUrls();
+  try {
+    const res = await fetch(`${realtimeBase}/api/realtime/media-session`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      credentials: 'include',
+    });
+    if (res.ok) {
+      lastMediaSessionToken = accessToken;
+    }
+  } catch {
+    // Non-fatal; browser can retry on next navigation/token refresh
+  }
+}
+
+export async function apiClearMediaSession(): Promise<void> {
+  lastMediaSessionToken = null;
+  const { realtimeBase } = getServiceBaseUrls();
+  try {
+    await fetch(`${realtimeBase}/api/realtime/media-session`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+  } catch {
+    // Ignore network errors during sign-out cleanup
+  }
+}
+
+export function getChatAttachmentUrl(groupId: string, attachmentId: string): string {
+  const { realtimeBase } = getServiceBaseUrls();
+  return `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
+export function getLocationVideoStreamUrl(groupId: string, snippetId: string): string {
+  const { realtimeBase } = getServiceBaseUrls();
+  return `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/location-videos/${encodeURIComponent(snippetId)}/stream`;
+}
+
+export async function apiUploadChatAttachment(
+  accessToken: string,
+  groupId: string,
+  file: File | Blob,
+  meta?: { filename?: string; width?: number; height?: number; durationMs?: number },
+): Promise<MessageAttachment> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const fd = new FormData();
+  const filename = meta?.filename || (file instanceof File ? file.name : 'attachment');
+  fd.append('file', file, filename);
+  if (typeof meta?.width === 'number' && meta.width > 0) {
+    fd.append('width', String(Math.round(meta.width)));
+  }
+  if (typeof meta?.height === 'number' && meta.height > 0) {
+    fd.append('height', String(Math.round(meta.height)));
+  }
+  if (typeof meta?.durationMs === 'number' && meta.durationMs >= 0) {
+    fd.append('durationMs', String(Math.round(meta.durationMs)));
+  }
+  const res = await requestAuthedFormData<{ attachment: MessageAttachment }>(
+    `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/attachments`,
+    accessToken,
+    fd,
+  );
+  return res.attachment;
+}
+
+export async function apiSendChatMessage(
+  accessToken: string,
+  groupId: string,
+  payload: { content: string; attachmentIds?: string[] },
+): Promise<ChatMessage> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ message: ChatMessage }>(
+    `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/messages`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.message;
+}
+
+export async function apiUploadLocationVideoSnippet(
+  accessToken: string,
+  input: {
+    file: File | Blob;
+    filename?: string;
+    latitude: number;
+    longitude: number;
+    placeId?: string | null;
+    locationLabel?: string | null;
+    caption?: string | null;
+    durationMs: number;
+    recordedAt?: string;
+    groupIds: string[];
+  },
+): Promise<LocationVideoSnippet> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const fd = new FormData();
+  const filename = input.filename || (input.file instanceof File ? input.file.name : 'moment.mp4');
+  fd.append('video', input.file, filename);
+  fd.append('latitude', String(input.latitude));
+  fd.append('longitude', String(input.longitude));
+  fd.append('durationMs', String(Math.max(1, Math.round(input.durationMs))));
+  fd.append('groupIds', JSON.stringify(input.groupIds));
+  if (input.placeId) fd.append('placeId', input.placeId);
+  if (input.locationLabel) fd.append('locationLabel', input.locationLabel);
+  if (input.caption) fd.append('caption', input.caption);
+  if (input.recordedAt) fd.append('recordedAt', input.recordedAt);
+
+  const res = await requestAuthedFormData<{ snippet: LocationVideoSnippet }>(
+    `${realtimeBase}/api/realtime/location-videos`,
+    accessToken,
+    fd,
+  );
+  return res.snippet;
+}
+
+export async function apiFetchGroupLocationVideos(
+  accessToken: string,
+  groupId: string,
+  options: { userId?: string; from?: string; to?: string } = {},
+): Promise<LocationVideoSnippet[]> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const params = new URLSearchParams();
+  if (options.userId) params.set('userId', options.userId);
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  const qs = params.toString();
+  const res = await requestAuthedJson<{ snippets: LocationVideoSnippet[] }>(
+    `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/location-videos${qs ? `?${qs}` : ''}`,
+    accessToken,
+  );
+  return res.snippets ?? [];
+}
+
+export async function apiDeleteLocationVideoSnippet(
+  accessToken: string,
+  snippetId: string,
+): Promise<{ ok: boolean; snippetId: string }> {
+  const { realtimeBase } = getServiceBaseUrls();
+  return requestAuthedJson<{ ok: boolean; snippetId: string }>(
+    `${realtimeBase}/api/realtime/location-videos/${encodeURIComponent(snippetId)}`,
+    accessToken,
+    { method: 'DELETE' },
+  );
+}
+
+export function loadWebCachedVideoShareGroups(
+  availableGroupIds: readonly string[],
+  fallbackGroupId?: string | null,
+): CachedVideoShareGroupsPreference {
+  let rawCached: CachedVideoShareGroupsPreference | null = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(VIDEO_SHARE_GROUPS_STORAGE_KEY);
+      if (raw) {
+        rawCached = JSON.parse(raw) as CachedVideoShareGroupsPreference;
+      }
+    } catch {
+      rawCached = null;
+    }
+  }
+  return resolveCachedVideoShareGroups(rawCached, availableGroupIds, fallbackGroupId);
+}
+
+export function saveWebCachedVideoShareGroups(pref: CachedVideoShareGroupsPreference): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(VIDEO_SHARE_GROUPS_STORAGE_KEY, JSON.stringify(pref));
+  } catch {
+    // Ignore storage quota issues
+  }
 }

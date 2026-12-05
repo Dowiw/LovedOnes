@@ -841,6 +841,55 @@ describe('TelemetryQueryModule domain interface', () => {
     expect(logs.logs).toEqual(['line-1', 'line-2']);
   });
 
+  it('includes mediaStorage summary in getSystemTelemetry when provided by store', async () => {
+    const store: TelemetryQueryStore = {
+      async computeLogStorageBytes() {
+        return 1024;
+      },
+      async getDatabaseTelemetry() {
+        return { databaseBytes: 4096, users: [] };
+      },
+      async getUserTelemetry() {
+        return {
+          cpuMsTotal: 0,
+          cpuMsPerMin: 0,
+          eventsCount: 0,
+          pingsPerMin: 0,
+          activeSockets: 0,
+          redisMemoryBytes: 0,
+        };
+      },
+      async getRecentLogLines() {
+        return [];
+      },
+    };
+
+    const mod = new TelemetryQueryModule({
+      store,
+      logDir: '/var/log/app',
+      maxLogStorageMb: 100,
+      getMediaStorageSummary: async () => ({
+        attachmentsBytes: 120_000,
+        attachmentsCount: 3,
+        videoSnippetsBytes: 2_500_000,
+        videoSnippetsCount: 2,
+        diskBytes: 2_620_000,
+        attachmentsDir: '/srv/attachments',
+      }),
+      now: () => new Date('2026-11-17T12:00:00Z'),
+    });
+
+    const snapshot = await mod.getSystemTelemetry();
+    expect(snapshot.mediaStorage).toEqual({
+      attachmentsBytes: 120_000,
+      attachmentsCount: 3,
+      videoSnippetsBytes: 2_500_000,
+      videoSnippetsCount: 2,
+      diskBytes: 2_620_000,
+      attachmentsDir: '/srv/attachments',
+    });
+  });
+
   it('enforces maxMapStorageMb cap in MapRegionsModule without touching primary region', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lovedones-mapcap-'));
     try {

@@ -22,10 +22,20 @@ import {
   View,
 } from 'react-native';
 import { Camera, type CameraRef, GeoJSONSource, Layer, Map, Marker } from '@maplibre/maplibre-react-native';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { io, Socket } from 'socket.io-client';
 import {
+  alignMomentsToTimelapse,
   averageNearbyTrailPings,
   buildExternalMapsUrls,
   buildGeodesicCircleRing,
@@ -62,11 +72,13 @@ import {
   type GroupRole,
   type LocationBroadcast,
   type LocationShareLinkItem,
+  type LocationVideoSnippet,
   type MapDownloadJob,
   type MapRegion,
   type MatchedUserTrail,
   type TrailActivityMode,
   type MemberPresenceUpdate,
+  type MessageAttachment,
   type PlaceTransitionEvent,
   type PrivacyMode,
   type TimelapseSpeedOption,
@@ -97,6 +109,13 @@ import {
   MobileTrailsTabContent,
   type MobileTrailsTimeRange,
 } from '../components/MobileTrailsControls';
+import {
+  formatMobileBytes,
+  MobileAudioAttachmentRow,
+  MobileImageLightboxModal,
+  MobileLocationVideoPlayerModal,
+  MobileShareVideoModal,
+} from '../components/MobileMediaModals';
 import {
   checkMobileAppVersion,
   formatAppUpdateNotice,
@@ -256,6 +275,32 @@ export function MobileMapScreen({
   const chatBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notifiedMsgIdsRef = useRef<Set<string>>(new Set());
   chatOpenRef.current = chatOpen;
+
+  // #27 Chat Attachments & Voice Memos + #36/#43 Location Video Snippets & Story Mode
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [chatAttachmentError, setChatAttachmentError] = useState<string | null>(null);
+  const [lightboxAttachment, setLightboxAttachment] = useState<MessageAttachment | null>(null);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const audioRecorderState = useAudioRecorderState(audioRecorder);
+  const voiceRecordingCancelRef = useRef(false);
+
+  const [locationVideos, setLocationVideos] = useState<LocationVideoSnippet[]>([]);
+  const [trailsMoments, setTrailsMoments] = useState<LocationVideoSnippet[]>([]);
+  const [storyMode, setStoryMode] = useState(false);
+  const [activeVideoModal, setActiveVideoModal] = useState<{
+    snippet: LocationVideoSnippet;
+    fromStory?: boolean;
+  } | null>(null);
+  const [shareVideoModalOpen, setShareVideoModalOpen] = useState(false);
+  const [pickingVideoCoords, setPickingVideoCoords] = useState(false);
+  const [pickedVideoCoords, setPickedVideoCoords] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const triggeredStoryIdsRef = useRef<Set<string>>(new Set());
+  const storyAutoPausedRef = useRef(false);
+  const prevStoryModalOpenRef = useRef(false);
 
   // Drawer snap geometry
   const peekHeight = 166;
@@ -1203,6 +1248,28 @@ export function MobileMapScreen({
       setPlaces((prev) => [...payload.places, ...prev.filter((p) => !p.isPrivate)]);
     });
 
+    socket.on('location:video:created', (snippet: LocationVideoSnippet) => {
+      if (activeGroup && !snippet.groupIds.includes(activeGroup.id)) return;
+      setLocationVideos((prev) =>
+        prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+      );
+      setTrailsMoments((prev) =>
+        prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+      );
+    });
+
+    socket.on(
+      'location:video:deleted',
+      (evt: { groupId: string; snippetId: string }) => {
+        if (activeGroup && evt.groupId !== activeGroup.id) return;
+        setLocationVideos((prev) => prev.filter((v) => v.id !== evt.snippetId));
+        setTrailsMoments((prev) => prev.filter((v) => v.id !== evt.snippetId));
+        setActiveVideoModal((prev) =>
+          prev && prev.snippet.id === evt.snippetId ? null : prev,
+        );
+      },
+    );
+
     socket.on('chat:message', (msg: ChatMessage) => {
       const isMatchingGroup = !activeGroup || msg.groupId === activeGroup.id;
       setMessages((prev) => {
@@ -1287,6 +1354,8 @@ export function MobileMapScreen({
     setTrailsMeta(null);
     setFocusedTrip(null);
     setTrailMessage(null);
+    setPendingAttachments([]);
+    setTrailsMoments([]);
     trailFetchSeqRef.current += 1;
     setTrailBusy(false);
 
@@ -1294,6 +1363,7 @@ export function MobileMapScreen({
     if (!activeGroup) {
       setLocations([]);
       setLocationsLoading(false);
+      setLocationVideos([]);
       setMessages([]);
       setMessagesLoading(false);
       setPlaceTransitions([]);
@@ -1376,6 +1446,17 @@ export function MobileMapScreen({
       .catch(() => {})
       .finally(() => {
         if (!cancelled) setPlacesLoading(false);
+      });
+
+    void fetch(`${serverUrl}/api/realtime/groups/${groupId}/location-videos`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((r) => (r.ok ? r.json() : { snippets: [] }))
+      .then((d: { snippets?: LocationVideoSnippet[] }) => {
+        if (!cancelled) setLocationVideos(d.snippets ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setLocationVideos([]);
       });
 
     return () => {
@@ -1604,19 +1685,30 @@ export function MobileMapScreen({
           limit = range.preset === '30d' ? 8000 : range.preset === '7d' || range.preset === '3d' ? 5000 : 2500;
         }
 
+        const fromIso = new Date(fromMs).toISOString();
+        const toIso = new Date(toMs).toISOString();
         const params = new URLSearchParams({
-          from: new Date(fromMs).toISOString(),
-          to: new Date(toMs).toISOString(),
+          from: fromIso,
+          to: toIso,
           limit: String(limit),
         });
         if (memberUserId) params.set('userId', memberUserId);
 
-        const res = await withMinDelay(
-          fetch(`${serverUrl}/api/realtime/groups/${targetGroupId}/trails?${params.toString()}`, {
-            headers: { Authorization: `Bearer ${accessToken}` },
-          }),
-          240,
-        );
+        const momentParams = new URLSearchParams({ from: fromIso, to: toIso });
+        if (memberUserId) momentParams.set('userId', memberUserId);
+
+        const [res, momentsRes] = await Promise.all([
+          withMinDelay(
+            fetch(`${serverUrl}/api/realtime/groups/${targetGroupId}/trails?${params.toString()}`, {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            }),
+            240,
+          ),
+          fetch(
+            `${serverUrl}/api/realtime/groups/${targetGroupId}/location-videos?${momentParams.toString()}`,
+            { headers: { Authorization: `Bearer ${accessToken}` } },
+          ).catch(() => null),
+        ]);
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -1625,11 +1717,15 @@ export function MobileMapScreen({
           matchedTrails?: MatchedUserTrail[];
           meta?: TrailsResponseMeta;
         };
+        const momentsPayload = momentsRes?.ok
+          ? ((await momentsRes.json().catch(() => ({}))) as { snippets?: LocationVideoSnippet[] })
+          : { snippets: [] };
         if (trailFetchSeqRef.current !== reqSeq) return;
         const points = data.trails ?? [];
         setMemberTrailPoints(points);
         setMemberMatchedTrails(data.matchedTrails ?? []);
         setTrailsMeta(data.meta ?? null);
+        setTrailsMoments(momentsPayload.snippets ?? []);
         if (points.length === 0) {
           setTrailMessage('No recorded trail pings in this time window.');
         } else if (options.fitOnLoad) {
@@ -1979,13 +2075,205 @@ export function MobileMapScreen({
     }
   }
 
-  function handleSendChat() {
-    if (!activeGroup || !chatText.trim() || !socketRef.current) return;
-    socketRef.current.emit('chat:send', {
-      groupId: activeGroup.id,
-      content: chatText.trim(),
-    });
-    setChatText('');
+  async function uploadMobileChatAttachment(file: {
+    uri: string;
+    name: string;
+    mimeType: string;
+    width?: number;
+    height?: number;
+    durationMs?: number;
+  }) {
+    if (!activeGroup || !serverUrl || !accessToken) return;
+    if (pendingAttachments.length >= 6) {
+      setChatAttachmentError('Up to 6 attachments per message.');
+      return;
+    }
+    setUploadingAttachment(true);
+    setChatAttachmentError(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', {
+        uri: file.uri,
+        name: file.name,
+        type: file.mimeType,
+      } as unknown as Blob);
+      if (typeof file.width === 'number' && file.width > 0) {
+        fd.append('width', String(Math.round(file.width)));
+      }
+      if (typeof file.height === 'number' && file.height > 0) {
+        fd.append('height', String(Math.round(file.height)));
+      }
+      if (typeof file.durationMs === 'number' && file.durationMs >= 0) {
+        fd.append('durationMs', String(Math.round(file.durationMs)));
+      }
+      const res = await fetch(
+        `${serverUrl}/api/realtime/groups/${activeGroup.id}/attachments`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: fd,
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        attachment?: MessageAttachment;
+        error?: string;
+      };
+      if (!res.ok || !data.attachment) {
+        throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
+      }
+      setPendingAttachments((prev) => [...prev, data.attachment!].slice(0, 6));
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload attachment');
+    } finally {
+      setUploadingAttachment(false);
+    }
+  }
+
+  async function handlePickChatPhoto(fromCamera: boolean) {
+    setChatAttachmentError(null);
+    try {
+      const perm = fromCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setChatAttachmentError(fromCamera ? 'Camera permission denied.' : 'Photo library permission denied.');
+        return;
+      }
+      const picked = fromCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
+      if (picked.canceled || !picked.assets?.length) return;
+      const asset = picked.assets[0]!;
+      // Re-encode through ImageManipulator to strip EXIF/GPS before upload (#27 privacy)
+      const cleaned = await ImageManipulator.manipulateAsync(asset.uri, [], {
+        compress: 0.85,
+        format: ImageManipulator.SaveFormat.JPEG,
+      });
+      await uploadMobileChatAttachment({
+        uri: cleaned.uri,
+        name: asset.fileName?.replace(/\.[^.]+$/, '.jpg') || `photo-${Date.now()}.jpg`,
+        mimeType: 'image/jpeg',
+        width: cleaned.width,
+        height: cleaned.height,
+      });
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Unable to attach photo');
+    }
+  }
+
+  async function handlePickChatDocument() {
+    setChatAttachmentError(null);
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      const doc = res.assets[0]!;
+      await uploadMobileChatAttachment({
+        uri: doc.uri,
+        name: doc.name || `file-${Date.now()}`,
+        mimeType: doc.mimeType || 'application/octet-stream',
+      });
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Unable to pick file');
+    }
+  }
+
+  async function handleToggleVoiceRecord() {
+    setChatAttachmentError(null);
+    try {
+      if (audioRecorderState.isRecording) {
+        voiceRecordingCancelRef.current = false;
+        const durationMs = Math.max(500, Math.round(audioRecorderState.durationMillis || 1000));
+        await audioRecorder.stop();
+        const uri = audioRecorder.uri;
+        if (!voiceRecordingCancelRef.current && uri) {
+          await uploadMobileChatAttachment({
+            uri,
+            name: `voice-memo-${Date.now()}.m4a`,
+            mimeType: 'audio/mp4',
+            durationMs,
+          });
+        }
+        return;
+      }
+
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        setChatAttachmentError('Microphone permission is required to record voice memos.');
+        return;
+      }
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Voice recording failed');
+    }
+  }
+
+  async function handleCancelVoiceRecord() {
+    voiceRecordingCancelRef.current = true;
+    try {
+      if (audioRecorderState.isRecording) {
+        await audioRecorder.stop();
+      }
+    } catch {
+      // Ignore cancel stop errors
+    }
+  }
+
+  async function handleSendChat() {
+    if (!activeGroup || !serverUrl || !accessToken) return;
+    const trimmed = chatText.trim();
+    const attachmentIds = pendingAttachments.map((a) => a.id);
+    if (!trimmed && attachmentIds.length === 0) return;
+    setChatAttachmentError(null);
+
+    if (socketRef.current?.connected) {
+      socketRef.current.emit(
+        'chat:send',
+        {
+          groupId: activeGroup.id,
+          content: trimmed,
+          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+        },
+        (ack?: { ok: boolean; error?: string }) => {
+          if (ack && !ack.ok && ack.error) {
+            setChatAttachmentError(ack.error);
+          }
+        },
+      );
+      setChatText('');
+      setPendingAttachments([]);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${serverUrl}/api/realtime/groups/${activeGroup.id}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          content: trimmed,
+          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        message?: ChatMessage;
+        error?: string;
+      };
+      if (!res.ok || !data.message) {
+        throw new Error(data.error || `Send failed (HTTP ${res.status})`);
+      }
+      setMessages((prev) => (prev.some((m) => m.id === data.message!.id) ? prev : [...prev, data.message!]));
+      setChatText('');
+      setPendingAttachments([]);
+    } catch (err) {
+      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to send message');
+    }
   }
 
   function openJoinQrModal(asPrompt = false) {
@@ -2542,6 +2830,44 @@ export function MobileMapScreen({
     [mobileTimelapseTimeline, timelapseVirtualMs],
   );
 
+  const mobileAlignedMoments = useMemo(
+    () => alignMomentsToTimelapse(mobileTimelapseTimeline, trailsMoments, mobileCurrentRealMs),
+    [mobileTimelapseTimeline, trailsMoments, mobileCurrentRealMs],
+  );
+
+  const activeMobileMoment = useMemo(() => {
+    if (drawerMode !== 'trails' || (!timelapseEngaged && !timelapsePlaying && !timelapseFocusMode)) {
+      return null;
+    }
+    return mobileAlignedMoments.find((m) => m.isActive)?.snippet ?? null;
+  }, [drawerMode, mobileAlignedMoments, timelapseEngaged, timelapsePlaying, timelapseFocusMode]);
+
+  useEffect(() => {
+    if (!timelapsePlaying || !storyMode || Boolean(activeVideoModal) || drawerMode !== 'trails') {
+      return;
+    }
+    const nextMoment = mobileAlignedMoments.find(
+      (m) => m.isActive && !triggeredStoryIdsRef.current.has(m.snippet.id),
+    );
+    if (!nextMoment) return;
+    triggeredStoryIdsRef.current.add(nextMoment.snippet.id);
+    storyAutoPausedRef.current = true;
+    setTimelapsePlaying(false);
+    setActiveVideoModal({ snippet: nextMoment.snippet, fromStory: true });
+  }, [mobileAlignedMoments, timelapsePlaying, storyMode, activeVideoModal, drawerMode]);
+
+  useEffect(() => {
+    const isOpen = Boolean(activeVideoModal);
+    const wasOpen = prevStoryModalOpenRef.current;
+    prevStoryModalOpenRef.current = isOpen;
+    if (wasOpen && !isOpen && storyAutoPausedRef.current) {
+      storyAutoPausedRef.current = false;
+      if (storyMode && mobileVirtualRef.current < mobileTimelapseTimeline.virtualDurationMs - 50) {
+        setTimelapsePlaying(true);
+      }
+    }
+  }, [activeVideoModal, storyMode, mobileTimelapseTimeline.virtualDurationMs]);
+
   const mobileTimelapseFrame = useMemo(() => {
     if (
       drawerMode !== 'trails' ||
@@ -2584,6 +2910,7 @@ export function MobileMapScreen({
       const nextV = mobileVirtualRef.current + dtMs * timelapseSpeed;
       if (nextV >= mobileTimelapseTimeline.virtualDurationMs) {
         if (timelapseLoop) {
+          triggeredStoryIdsRef.current.clear();
           mobileVirtualRef.current = 0;
           setTimelapseVirtualMs(0);
         } else {
@@ -2726,6 +3053,13 @@ export function MobileMapScreen({
         onPress={(ev) => {
           if (mapOptionsOpen) {
             setMapOptionsOpen(false);
+          }
+          if (pickingVideoCoords) {
+            const [lng, lat] = ev.nativeEvent.lngLat;
+            setPickedVideoCoords({ latitude: lat, longitude: lng });
+            setPickingVideoCoords(false);
+            setShareVideoModalOpen(true);
+            return;
           }
           if (!pickingPlaceCoords) {
             if (selectedTrailPoint) setSelectedTrailPoint(null);
@@ -3322,7 +3656,71 @@ export function MobileMapScreen({
               </Marker>
             );
           })}
+
+        {(drawerMode === 'trails'
+          ? trailsMoments.filter((v) => !activeTrailUserId || v.userId === activeTrailUserId)
+          : locationVideos
+        ).map((snippet) => {
+          const isActiveMoment = Boolean(
+            drawerMode === 'trails' && activeMobileMoment?.id === snippet.id,
+          );
+          const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
+          const contextLabel = snippet.isFuzzed
+            ? '~1 km zone'
+            : snippet.placeName || snippet.locationLabel || 'Video moment';
+          return (
+            <Marker
+              key={`vid-${snippet.id}`}
+              id={`vid-${snippet.id}`}
+              lngLat={[snippet.longitude, snippet.latitude]}
+            >
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setActiveVideoModal({ snippet, fromStory: false })}
+                style={styles.marker}
+              >
+                {isActiveMoment && (
+                  <View style={styles.videoCalloutCard}>
+                    <Text style={styles.videoCalloutTitle} numberOfLines={1}>
+                      {snippet.username} · {durSec}s
+                    </Text>
+                    <Text style={styles.videoCalloutSub} numberOfLines={1}>
+                      {snippet.caption?.trim() ? snippet.caption.trim() : contextLabel}
+                    </Text>
+                  </View>
+                )}
+                <View
+                  style={[
+                    styles.videoPinCircle,
+                    snippet.isFuzzed && styles.videoPinFuzzed,
+                    isActiveMoment && styles.videoPinActive,
+                  ]}
+                >
+                  <Text style={styles.videoPinPlayText}>▶</Text>
+                </View>
+                <Text style={styles.videoPinDuration}>
+                  {snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`}
+                </Text>
+              </TouchableOpacity>
+            </Marker>
+          );
+        })}
       </Map>
+
+      {pickingVideoCoords && (
+        <View style={[styles.videoPickBanner, { top: Math.max(insets.top + 66, 98) }]}>
+          <Text style={styles.videoPickBannerText}>Tap map to pin video moment</Text>
+          <TouchableOpacity
+            onPress={() => {
+              setPickingVideoCoords(false);
+              setShareVideoModalOpen(true);
+            }}
+            style={styles.videoPickCancelBtn}
+          >
+            <Text style={styles.videoPickCancelText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Focus Mode Top Simulated Clock Badge */}
       {drawerMode === 'trails' && timelapseFocusMode && !mobileTimelapseTimeline.isEmpty && (
@@ -3474,7 +3872,10 @@ export function MobileMapScreen({
                     New chat · {chatBanner.senderUsername}
                   </Text>
                   <Text style={styles.chatToastBody} numberOfLines={1}>
-                    {chatBanner.content}
+                    {chatBanner.content ||
+                      (chatBanner.attachments?.length
+                        ? `Sent ${chatBanner.attachments.length} attachment${chatBanner.attachments.length === 1 ? '' : 's'}`
+                        : '')}
                   </Text>
                 </View>
                 <Text style={styles.chatToastAction}>Open</Text>
@@ -3645,6 +4046,17 @@ export function MobileMapScreen({
               Boolean(focusedTrip?.userId ?? activeTrailUserId) &&
               timelapseFollowUserId === (focusedTrip?.userId ?? activeTrailUserId)
             }
+            moments={trailsMoments}
+            storyMode={storyMode}
+            onToggleStoryMode={() => {
+              triggeredStoryIdsRef.current.clear();
+              storyAutoPausedRef.current = false;
+              setStoryMode((v) => !v);
+            }}
+            onOpenMoment={(snippet) => {
+              setTimelapsePlaying(false);
+              setActiveVideoModal({ snippet, fromStory: false });
+            }}
             onTogglePlay={() => {
               if (mobileTimelapseTimeline.isEmpty) return;
               if (timelapsePlaying) {
@@ -3654,6 +4066,7 @@ export function MobileMapScreen({
               setTimelapseEngaged(true);
               setTimelapseFocusMode(true);
               if (timelapseVirtualMs >= mobileTimelapseTimeline.virtualDurationMs - 50) {
+                triggeredStoryIdsRef.current.clear();
                 setTimelapseVirtualMs(0);
                 mobileVirtualRef.current = 0;
               }
@@ -3891,6 +4304,17 @@ export function MobileMapScreen({
               knobFill={mapOptionsOpen ? ui.ctaBg : ui.surface}
             />
           </TouchableOpacity>
+
+          {activeGroup && activeGroup.myRole !== 'SPECTATOR' && (
+            <TouchableOpacity
+              style={styles.mapActionBtn}
+              activeOpacity={0.85}
+              accessibilityLabel="Share location video moment"
+              onPress={() => setShareVideoModalOpen(true)}
+            >
+              <Text style={styles.videoRailBtnText}>▶</Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.mapActionBtn}
@@ -5144,18 +5568,142 @@ export function MobileMapScreen({
                                   : styles.chatBubbleOther,
                               ]}
                             >
-                              <Text
-                                style={[
-                                  styles.chatBody,
-                                  item.isMine
-                                    ? customization.mapAccents.chatBubbleStyle === 'tinted'
-                                      ? { color: resolvedInterfaceTokens.accentSoftText }
-                                      : styles.chatBodyMine
-                                    : styles.chatBodyOther,
-                                ]}
-                              >
-                                {item.message.content}
-                              </Text>
+                              {(item.message.attachments ?? []).length > 0 && (
+                                <View style={{ gap: 6, marginBottom: item.message.content ? 6 : 0 }}>
+                                  {(item.message.attachments ?? []).map((att) => {
+                                    const attUri = `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                                      item.message.groupId,
+                                    )}/attachments/${encodeURIComponent(att.id)}`;
+                                    if (att.kind === 'image') {
+                                      return (
+                                        <TouchableOpacity
+                                          key={att.id}
+                                          activeOpacity={0.9}
+                                          onPress={() => setLightboxAttachment(att)}
+                                        >
+                                          <Image
+                                            source={{
+                                              uri: attUri,
+                                              headers: { Authorization: `Bearer ${accessToken}` },
+                                            }}
+                                            style={styles.chatAttImage}
+                                            resizeMode="cover"
+                                          />
+                                        </TouchableOpacity>
+                                      );
+                                    }
+                                    if (att.kind === 'audio') {
+                                      return (
+                                        <MobileAudioAttachmentRow
+                                          key={att.id}
+                                          uri={attUri}
+                                          accessToken={accessToken}
+                                          filename={att.originalFilename}
+                                          durationMs={att.durationMs}
+                                          isMine={item.isMine}
+                                          ui={ui}
+                                        />
+                                      );
+                                    }
+                                    if (att.kind === 'video') {
+                                      return (
+                                        <TouchableOpacity
+                                          key={att.id}
+                                          activeOpacity={0.85}
+                                          onPress={() =>
+                                            setActiveVideoModal({
+                                              snippet: {
+                                                id: att.id,
+                                                userId: att.uploaderId,
+                                                username: item.message.senderUsername,
+                                                latitude: 0,
+                                                longitude: 0,
+                                                isFuzzed: false,
+                                                placeId: null,
+                                                placeName: null,
+                                                locationLabel: att.originalFilename,
+                                                caption: null,
+                                                mimeType: att.mimeType,
+                                                byteSize: att.byteSize,
+                                                durationMs: att.durationMs ?? 1000,
+                                                recordedAt: att.createdAt,
+                                                createdAt: att.createdAt,
+                                                groupIds: [att.groupId],
+                                              },
+                                              fromStory: false,
+                                            })
+                                          }
+                                          style={[
+                                            styles.chatAttFileCard,
+                                            item.isMine && styles.chatAttFileCardMine,
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              styles.chatAttFileName,
+                                              item.isMine && styles.chatBodyMine,
+                                            ]}
+                                            numberOfLines={1}
+                                          >
+                                            ▶ Video · {att.originalFilename}
+                                          </Text>
+                                          <Text
+                                            style={[
+                                              styles.chatAttFileSize,
+                                              item.isMine && styles.chatAttFileSizeMine,
+                                            ]}
+                                          >
+                                            {formatMobileBytes(att.byteSize)}
+                                          </Text>
+                                        </TouchableOpacity>
+                                      );
+                                    }
+                                    return (
+                                      <TouchableOpacity
+                                        key={att.id}
+                                        activeOpacity={0.85}
+                                        onPress={() => void Linking.openURL(attUri)}
+                                        style={[
+                                          styles.chatAttFileCard,
+                                          item.isMine && styles.chatAttFileCardMine,
+                                        ]}
+                                      >
+                                        <Text
+                                          style={[
+                                            styles.chatAttFileName,
+                                            item.isMine && styles.chatBodyMine,
+                                          ]}
+                                          numberOfLines={1}
+                                        >
+                                          📄 {att.originalFilename}
+                                        </Text>
+                                        <Text
+                                          style={[
+                                            styles.chatAttFileSize,
+                                            item.isMine && styles.chatAttFileSizeMine,
+                                          ]}
+                                        >
+                                          {formatMobileBytes(att.byteSize)}
+                                        </Text>
+                                      </TouchableOpacity>
+                                    );
+                                  })}
+                                </View>
+                              )}
+                              {item.message.content ? (
+                                <Text
+                                  style={[
+                                    styles.chatBody,
+                                    item.isMine
+                                      ? customization.mapAccents.chatBubbleStyle === 'tinted'
+                                        ? { color: resolvedInterfaceTokens.accentSoftText }
+                                        : styles.chatBodyMine
+                                      : styles.chatBodyOther,
+                                  ]}
+                                >
+                                  {item.message.content}
+                                </Text>
+                              ) : null}
                             </View>
                             {(item.isMine || !item.showSenderHeader) && item.compactTime ? (
                               <Text
@@ -5175,7 +5723,88 @@ export function MobileMapScreen({
                 )}
               </ScrollView>
 
+              {(pendingAttachments.length > 0 || uploadingAttachment || chatAttachmentError) && (
+                <View style={styles.pendingAttBar}>
+                  {chatAttachmentError ? (
+                    <Text style={styles.errorText}>{chatAttachmentError}</Text>
+                  ) : null}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6, alignItems: 'center' }}
+                  >
+                    {pendingAttachments.map((att) => (
+                      <View key={att.id} style={styles.pendingAttChip}>
+                        <Text numberOfLines={1} style={styles.pendingAttText}>
+                          {att.originalFilename}
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() =>
+                            setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                          }
+                        >
+                          <Text style={styles.pendingAttRemove}>✕</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                    {uploadingAttachment && (
+                      <View style={styles.pendingAttChip}>
+                        <ActivityIndicator size="small" color={ui.ink} />
+                        <Text style={styles.pendingAttText}>Uploading…</Text>
+                      </View>
+                    )}
+                  </ScrollView>
+                </View>
+              )}
+
               <View style={[styles.chatComposer, { paddingBottom: 14 }]}>
+                <TouchableOpacity
+                  style={styles.chatToolBtn}
+                  disabled={!activeGroup || audioRecorderState.isRecording}
+                  accessibilityLabel="Attach photo"
+                  onPress={() =>
+                    Alert.alert('Attach Photo', 'Choose photo source', [
+                      { text: 'Photo Library', onPress: () => void handlePickChatPhoto(false) },
+                      { text: 'Camera', onPress: () => void handlePickChatPhoto(true) },
+                      { text: 'Cancel', style: 'cancel' },
+                    ])
+                  }
+                >
+                  <Text style={styles.chatToolBtnText}>📷</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.chatToolBtn}
+                  disabled={!activeGroup || audioRecorderState.isRecording}
+                  accessibilityLabel="Attach file"
+                  onPress={() => void handlePickChatDocument()}
+                >
+                  <Text style={styles.chatToolBtnText}>📎</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.chatToolBtn,
+                    audioRecorderState.isRecording && styles.chatToolBtnRecording,
+                  ]}
+                  disabled={!activeGroup}
+                  accessibilityLabel={
+                    audioRecorderState.isRecording ? 'Stop voice memo' : 'Record voice memo'
+                  }
+                  onPress={() => void handleToggleVoiceRecord()}
+                >
+                  <Text style={styles.chatToolBtnText}>
+                    {audioRecorderState.isRecording
+                      ? `■ ${Math.floor((audioRecorderState.durationMillis || 0) / 1000)}s`
+                      : '🎤'}
+                  </Text>
+                </TouchableOpacity>
+                {audioRecorderState.isRecording && (
+                  <TouchableOpacity
+                    style={styles.chatToolBtn}
+                    onPress={() => void handleCancelVoiceRecord()}
+                  >
+                    <Text style={styles.chatToolBtnText}>✕</Text>
+                  </TouchableOpacity>
+                )}
                 <TextInput
                   style={styles.chatInput}
                   value={chatText}
@@ -5183,16 +5812,23 @@ export function MobileMapScreen({
                   placeholder={activeGroup ? 'Message group...' : 'Select a group'}
                   placeholderTextColor={ui.placeholder}
                   returnKeyType="send"
-                  onSubmitEditing={handleSendChat}
+                  onSubmitEditing={() => void handleSendChat()}
                 />
                 <TouchableOpacity
                   style={[
                     styles.sendIconBtn,
-                    (!activeGroup || !chatText.trim()) && styles.sendIconBtnDisabled,
+                    (!activeGroup ||
+                      uploadingAttachment ||
+                      (!chatText.trim() && pendingAttachments.length === 0)) &&
+                      styles.sendIconBtnDisabled,
                   ]}
-                  disabled={!activeGroup || !chatText.trim()}
+                  disabled={
+                    !activeGroup ||
+                    uploadingAttachment ||
+                    (!chatText.trim() && pendingAttachments.length === 0)
+                  }
                   accessibilityLabel="Send message"
-                  onPress={handleSendChat}
+                  onPress={() => void handleSendChat()}
                 >
                   <Text style={styles.sendBtnText}>↑</Text>
                 </TouchableOpacity>
@@ -5935,6 +6571,81 @@ export function MobileMapScreen({
           </View>
         </View>
       </Modal>
+
+      <MobileShareVideoModal
+        visible={shareVideoModalOpen}
+        serverUrl={serverUrl}
+        accessToken={accessToken}
+        groups={groups}
+        activeGroupId={activeGroup?.id ?? null}
+        places={places}
+        selfCoord={selfCoord}
+        pickedCoords={pickedVideoCoords}
+        topInset={insets.top}
+        bottomInset={insets.bottom}
+        ui={ui}
+        onStartPickOnMap={() => {
+          setShareVideoModalOpen(false);
+          setPickingVideoCoords(true);
+        }}
+        onClose={() => {
+          setShareVideoModalOpen(false);
+          setPickingVideoCoords(false);
+        }}
+        onCreated={(snippet) => {
+          setPickedVideoCoords(null);
+          if (activeGroup && snippet.groupIds.includes(activeGroup.id)) {
+            setLocationVideos((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+            setTrailsMoments((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+          }
+        }}
+      />
+
+      <MobileLocationVideoPlayerModal
+        snippet={activeVideoModal?.snippet ?? null}
+        streamUri={
+          activeVideoModal && activeGroup
+            ? activeVideoModal.snippet.latitude === 0 &&
+              activeVideoModal.snippet.longitude === 0 &&
+              activeVideoModal.snippet.locationLabel
+              ? `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                  activeGroup.id,
+                )}/attachments/${encodeURIComponent(activeVideoModal.snippet.id)}`
+              : `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                  activeGroup.id,
+                )}/location-videos/${encodeURIComponent(activeVideoModal.snippet.id)}/stream`
+            : null
+        }
+        fromStory={activeVideoModal?.fromStory}
+        accessToken={accessToken}
+        currentUserId={userProfile?.id}
+        currentUserRole={userProfile?.role}
+        serverUrl={serverUrl}
+        ui={ui}
+        onClose={() => setActiveVideoModal(null)}
+        onDeleted={(snippetId) => {
+          setLocationVideos((prev) => prev.filter((v) => v.id !== snippetId));
+          setTrailsMoments((prev) => prev.filter((v) => v.id !== snippetId));
+        }}
+      />
+
+      <MobileImageLightboxModal
+        visible={Boolean(lightboxAttachment)}
+        uri={
+          lightboxAttachment && activeGroup
+            ? `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                activeGroup.id,
+              )}/attachments/${encodeURIComponent(lightboxAttachment.id)}`
+            : null
+        }
+        filename={lightboxAttachment?.originalFilename}
+        accessToken={accessToken}
+        onClose={() => setLightboxAttachment(null)}
+      />
     </View>
   );
 }
@@ -7034,5 +7745,124 @@ export function createMobileStyles(
     headerTitleFlex: { flex: 1, paddingRight: 12 },
     previewGroupName: { color: ui.ink, fontSize: 18, fontWeight: '700' },
     skipPromptText: { color: ui.ink, fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    videoCalloutCard: {
+      backgroundColor: isDark ? 'rgba(24,24,27,0.96)' : 'rgba(255,255,255,0.97)',
+      borderColor: ui.border,
+      borderWidth: 1,
+      borderRadius: 10,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+      marginBottom: 4,
+      maxWidth: 170,
+    },
+    videoCalloutTitle: { color: ui.ink, fontSize: 10, fontWeight: '700' },
+    videoCalloutSub: { color: ui.inkMuted, fontSize: 9 },
+    videoPinCircle: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: ui.ctaBg,
+      borderWidth: 2,
+      borderColor: '#ffffff',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    videoPinFuzzed: { backgroundColor: '#f59e0b' },
+    videoPinActive: {
+      backgroundColor: '#059669',
+      transform: [{ scale: 1.15 }],
+    },
+    videoPinPlayText: { color: '#ffffff', fontSize: 10, fontWeight: '800', marginLeft: 1 },
+    videoPinDuration: {
+      marginTop: 2,
+      backgroundColor: 'rgba(9,9,11,0.85)',
+      color: '#ffffff',
+      fontSize: 9,
+      fontWeight: '700',
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 999,
+      overflow: 'hidden',
+    },
+    videoRailBtnText: { color: ui.ink, fontSize: 14, fontWeight: '800' },
+    videoPickBanner: {
+      position: 'absolute',
+      alignSelf: 'center',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: ui.surface,
+      borderColor: ui.border,
+      borderWidth: 1,
+      borderRadius: 999,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      zIndex: 28,
+    },
+    videoPickBannerText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    videoPickCancelBtn: {
+      backgroundColor: ui.surfaceChip,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+    },
+    videoPickCancelText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    chatAttImage: {
+      width: 200,
+      height: 150,
+      borderRadius: 10,
+      backgroundColor: ui.surfaceMuted,
+    },
+    chatAttFileCard: {
+      borderRadius: 10,
+      backgroundColor: ui.surfaceMuted,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 2,
+      minWidth: 150,
+    },
+    chatAttFileCardMine: { backgroundColor: 'rgba(255,255,255,0.14)' },
+    chatAttFileName: { color: ui.ink, fontSize: 12, fontWeight: '600' },
+    chatAttFileSize: { color: ui.inkMuted, fontSize: 10 },
+    chatAttFileSizeMine: { color: 'rgba(255,255,255,0.75)' },
+    pendingAttBar: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderTopWidth: 1,
+      borderTopColor: ui.border,
+      backgroundColor: ui.surfaceMuted,
+      gap: 6,
+    },
+    pendingAttChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: ui.surface,
+      borderColor: ui.border,
+      borderWidth: 1,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      maxWidth: 170,
+    },
+    pendingAttText: { color: ui.ink, fontSize: 11, fontWeight: '600', flexShrink: 1 },
+    pendingAttRemove: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    chatToolBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: ui.surfaceMuted,
+      borderColor: ui.border,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chatToolBtnRecording: {
+      width: 'auto',
+      paddingHorizontal: 9,
+      backgroundColor: '#e11d48',
+      borderColor: '#e11d48',
+    },
+    chatToolBtnText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
   });
 }

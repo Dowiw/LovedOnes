@@ -323,3 +323,61 @@ DO $$ BEGIN
         ON users (LOWER(username));
     END IF;
 END $$;
+
+CREATE TABLE IF NOT EXISTS message_attachments (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    message_id UUID NULL REFERENCES messages(id) ON DELETE CASCADE,
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    uploader_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind VARCHAR(16) NOT NULL,
+    storage_key TEXT NOT NULL,
+    original_filename VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(127) NOT NULL,
+    byte_size BIGINT NOT NULL,
+    width INTEGER NULL,
+    height INTEGER NULL,
+    duration_ms INTEGER NULL,
+    sha256 VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_message_attachments_message
+    ON message_attachments (message_id, created_at ASC);
+
+CREATE INDEX IF NOT EXISTS idx_message_attachments_group_created
+    ON message_attachments (group_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_message_attachments_orphan
+    ON message_attachments (created_at ASC)
+    WHERE message_id IS NULL;
+
+CREATE TABLE IF NOT EXISTS location_video_snippets (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    coords GEOGRAPHY(Point, 4326) NOT NULL,
+    place_id UUID NULL REFERENCES group_places(id) ON DELETE SET NULL,
+    location_label VARCHAR(120) NULL,
+    caption VARCHAR(280) NULL,
+    storage_key TEXT NOT NULL,
+    mime_type VARCHAR(127) NOT NULL,
+    byte_size BIGINT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    sha256 VARCHAR(64) NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_location_video_snippets_user_recorded
+    ON location_video_snippets (user_id, recorded_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_location_video_snippets_coords
+    ON location_video_snippets USING GIST (coords);
+
+CREATE TABLE IF NOT EXISTS location_video_snippet_groups (
+    snippet_id UUID NOT NULL REFERENCES location_video_snippets(id) ON DELETE CASCADE,
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (snippet_id, group_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_location_video_snippet_groups_group
+    ON location_video_snippet_groups (group_id, snippet_id);

@@ -16,6 +16,10 @@ import {
   type LocationPoint,
   type LocationRequestItem,
   type LocationRequestStatus,
+  type LocationVideoSnippet,
+  type MediaAttachmentKind,
+  type MediaStorageSummary,
+  type MessageAttachment,
   type MotionActivity,
   type PlaceTransitionEvent,
   type PlaceTransitionType,
@@ -554,6 +558,9 @@ const TABLE_CLASSIFICATION: Record<
 > = {
   location_history: { label: 'Location Pings', category: 'manageable', deletable: true },
   messages: { label: 'Chat Messages', category: 'manageable', deletable: true },
+  message_attachments: { label: 'Chat Media Metadata', category: 'manageable', deletable: true },
+  location_video_snippets: { label: 'Location Video Snippets', category: 'manageable', deletable: true },
+  location_video_snippet_groups: { label: 'Video Snippet Shares', category: 'manageable', deletable: true },
   group_place_events: { label: 'Geofence Events', category: 'manageable', deletable: true },
   location_requests: { label: 'Check-In Requests', category: 'manageable', deletable: true },
   registration_requests: { label: 'Registration Queue', category: 'manageable', deletable: true },
@@ -2115,6 +2122,7 @@ export async function pruneResourceTables(
   deletedPlaceEvents: number;
   deletedLocationRequests: number;
   deletedRegistrationRequests: number;
+  deletedAttachmentStorageKeys: string[];
   vacuumed: boolean;
 }> {
   const locationTrims = await pruneLocationHistoryWithDetails(
@@ -2124,10 +2132,20 @@ export async function pruneResourceTables(
   const deletedLocations = locationTrims.reduce((sum, t) => sum + t.deletedPoints, 0);
 
   let deletedMessages = 0;
+  let deletedAttachmentStorageKeys: string[] = [];
   if ((options.messageRetentionDays ?? 0) > 0) {
+    const msgDays = Math.floor(options.messageRetentionDays!);
+    const attKeysRes = await pool.query<{ storage_key: string }>(
+      `SELECT ma.storage_key
+       FROM message_attachments ma
+       JOIN messages m ON m.id = ma.message_id
+       WHERE m.created_at < NOW() - make_interval(days => $1)`,
+      [msgDays],
+    );
+    deletedAttachmentStorageKeys = attKeysRes.rows.map((r) => r.storage_key);
     const res = await pool.query(
       `DELETE FROM messages WHERE created_at < NOW() - make_interval(days => $1)`,
-      [Math.floor(options.messageRetentionDays!)],
+      [msgDays],
     );
     deletedMessages = res.rowCount ?? 0;
   }
@@ -2166,7 +2184,7 @@ export async function pruneResourceTables(
   let vacuumed = false;
   if (options.vacuum) {
     await pool.query(
-      'VACUUM (ANALYZE) location_history, messages, group_place_events, location_requests, registration_requests',
+      'VACUUM (ANALYZE) location_history, messages, message_attachments, group_place_events, location_requests, registration_requests',
     );
     vacuumed = true;
   }
@@ -2178,6 +2196,7 @@ export async function pruneResourceTables(
     deletedPlaceEvents,
     deletedLocationRequests,
     deletedRegistrationRequests,
+    deletedAttachmentStorageKeys,
     vacuumed,
   };
 }
@@ -2507,4 +2526,424 @@ export async function resolveMapDownloadRequest(
     [input.id, input.status, input.reviewedBy, input.reviewedByUsername, input.jobId ?? null],
   );
   return res.rows[0] ? mapDownloadRequestRowToItem(res.rows[0]) : null;
+}
+
+// ---- Message Attachments (#27) & Location Video Snippets (#36, #43) ----
+
+export interface StoredMessageAttachmentRow extends MessageAttachment {
+  storageKey: string;
+}
+
+interface RawAttachmentRow {
+  id: string;
+  message_id: string | null;
+  group_id: string;
+  uploader_id: string;
+  kind: MediaAttachmentKind;
+  storage_key: string;
+  original_filename: string;
+  mime_type: string;
+  byte_size: string | number;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  sha256: string;
+  created_at: Date;
+}
+
+function mapAttachmentRow(row: RawAttachmentRow): StoredMessageAttachmentRow {
+  return {
+    id: row.id,
+    messageId: row.message_id,
+    groupId: row.group_id,
+    uploaderId: row.uploader_id,
+    kind: row.kind,
+    storageKey: row.storage_key,
+    originalFilename: row.original_filename,
+    mimeType: row.mime_type,
+    byteSize: typeof row.byte_size === 'number' ? row.byte_size : Number(row.byte_size),
+    width: row.width,
+    height: row.height,
+    durationMs: row.duration_ms,
+    sha256: row.sha256,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+export function stripAttachmentStorageKey(row: StoredMessageAttachmentRow): MessageAttachment {
+  const { storageKey: _ignored, ...publicMeta } = row;
+  return publicMeta;
+}
+
+export async function insertMessageAttachmentRecord(
+  pool: pg.Pool,
+  input: {
+    id?: string;
+    messageId?: string | null;
+    groupId: string;
+    uploaderId: string;
+    kind: MediaAttachmentKind;
+    storageKey: string;
+    originalFilename: string;
+    mimeType: string;
+    byteSize: number;
+    width?: number | null;
+    height?: number | null;
+    durationMs?: number | null;
+    sha256: string;
+  },
+): Promise<StoredMessageAttachmentRow> {
+  const res = await pool.query<RawAttachmentRow>(
+    `INSERT INTO message_attachments
+       (id, message_id, group_id, uploader_id, kind, storage_key, original_filename, mime_type, byte_size, width, height, duration_ms, sha256)
+     VALUES
+       (COALESCE($1::uuid, uuid_generate_v4()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     RETURNING id, message_id, group_id, uploader_id, kind, storage_key, original_filename, mime_type, byte_size, width, height, duration_ms, sha256, created_at`,
+    [
+      input.id ?? null,
+      input.messageId ?? null,
+      input.groupId,
+      input.uploaderId,
+      input.kind,
+      input.storageKey,
+      input.originalFilename,
+      input.mimeType,
+      input.byteSize,
+      input.width ?? null,
+      input.height ?? null,
+      input.durationMs ?? null,
+      input.sha256,
+    ],
+  );
+  return mapAttachmentRow(res.rows[0]!);
+}
+
+export async function linkAttachmentsToMessage(
+  pool: pg.Pool,
+  params: {
+    messageId: string;
+    groupId: string;
+    uploaderId: string;
+    attachmentIds: readonly string[];
+  },
+): Promise<MessageAttachment[]> {
+  if (params.attachmentIds.length === 0) return [];
+  const res = await pool.query<RawAttachmentRow>(
+    `UPDATE message_attachments
+     SET message_id = $1
+     WHERE id = ANY($2::uuid[])
+       AND group_id = $3
+       AND uploader_id = $4
+       AND message_id IS NULL
+     RETURNING id, message_id, group_id, uploader_id, kind, storage_key, original_filename, mime_type, byte_size, width, height, duration_ms, sha256, created_at`,
+    [params.messageId, [...params.attachmentIds], params.groupId, params.uploaderId],
+  );
+  return res.rows.map((r) => stripAttachmentStorageKey(mapAttachmentRow(r)));
+}
+
+export async function getAttachmentByIdRecord(
+  pool: pg.Pool,
+  attachmentId: string,
+): Promise<StoredMessageAttachmentRow | null> {
+  const res = await pool.query<RawAttachmentRow>(
+    `SELECT id, message_id, group_id, uploader_id, kind, storage_key, original_filename, mime_type, byte_size, width, height, duration_ms, sha256, created_at
+     FROM message_attachments
+     WHERE id = $1`,
+    [attachmentId],
+  );
+  return res.rows[0] ? mapAttachmentRow(res.rows[0]) : null;
+}
+
+export async function listAttachmentsForMessages(
+  pool: pg.Pool,
+  messageIds: readonly string[],
+): Promise<Map<string, MessageAttachment[]>> {
+  const grouped = new Map<string, MessageAttachment[]>();
+  if (messageIds.length === 0) return grouped;
+  const res = await pool.query<RawAttachmentRow>(
+    `SELECT id, message_id, group_id, uploader_id, kind, storage_key, original_filename, mime_type, byte_size, width, height, duration_ms, sha256, created_at
+     FROM message_attachments
+     WHERE message_id = ANY($1::uuid[])
+     ORDER BY created_at ASC`,
+    [[...messageIds]],
+  );
+  for (const row of res.rows) {
+    if (!row.message_id) continue;
+    const item = stripAttachmentStorageKey(mapAttachmentRow(row));
+    const bucket = grouped.get(row.message_id) ?? [];
+    bucket.push(item);
+    grouped.set(row.message_id, bucket);
+  }
+  return grouped;
+}
+
+export async function listAndDeleteOrphanAttachments(
+  pool: pg.Pool,
+  olderThanHours = 24,
+): Promise<string[]> {
+  const res = await pool.query<{ storage_key: string }>(
+    `DELETE FROM message_attachments
+     WHERE message_id IS NULL
+       AND created_at < NOW() - make_interval(hours => $1)
+     RETURNING storage_key`,
+    [olderThanHours],
+  );
+  return res.rows.map((r) => r.storage_key);
+}
+
+export interface StoredLocationVideoSnippetRow extends LocationVideoSnippet {
+  storageKey: string;
+}
+
+interface RawLocationVideoSnippetRow {
+  id: string;
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  latitude: number;
+  longitude: number;
+  place_id: string | null;
+  place_name: string | null;
+  location_label: string | null;
+  caption: string | null;
+  storage_key: string;
+  mime_type: string;
+  byte_size: string | number;
+  duration_ms: number;
+  recorded_at: Date;
+  created_at: Date;
+  group_ids: string[] | null;
+}
+
+function mapLocationVideoSnippetRow(row: RawLocationVideoSnippetRow): StoredLocationVideoSnippetRow {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    username: row.username,
+    avatarUrl: row.avatar_url ?? null,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    isFuzzed: false,
+    placeId: row.place_id,
+    placeName: row.place_name ?? null,
+    locationLabel: row.location_label,
+    caption: row.caption,
+    storageKey: row.storage_key,
+    mimeType: row.mime_type,
+    byteSize: typeof row.byte_size === 'number' ? row.byte_size : Number(row.byte_size),
+    durationMs: row.duration_ms,
+    recordedAt: row.recorded_at.toISOString(),
+    createdAt: row.created_at.toISOString(),
+    groupIds: row.group_ids ?? [],
+  };
+}
+
+export function stripSnippetStorageKey(row: StoredLocationVideoSnippetRow): LocationVideoSnippet {
+  const { storageKey: _ignored, ...publicMeta } = row;
+  return publicMeta;
+}
+
+export async function insertLocationVideoSnippetRecord(
+  pool: pg.Pool,
+  input: {
+    id?: string;
+    userId: string;
+    latitude: number;
+    longitude: number;
+    placeId?: string | null;
+    locationLabel?: string | null;
+    caption?: string | null;
+    storageKey: string;
+    mimeType: string;
+    byteSize: number;
+    durationMs: number;
+    sha256: string;
+    recordedAt: Date;
+    groupIds: readonly string[];
+  },
+): Promise<LocationVideoSnippet> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO location_video_snippets
+         (id, user_id, coords, place_id, location_label, caption, storage_key, mime_type, byte_size, duration_ms, sha256, recorded_at)
+       VALUES
+         (COALESCE($1::uuid, uuid_generate_v4()), $2, ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING id`,
+      [
+        input.id ?? null,
+        input.userId,
+        input.latitude,
+        input.longitude,
+        input.placeId ?? null,
+        input.locationLabel ?? null,
+        input.caption ?? null,
+        input.storageKey,
+        input.mimeType,
+        input.byteSize,
+        input.durationMs,
+        input.sha256,
+        input.recordedAt,
+      ],
+    );
+    const snippetId = inserted.rows[0]!.id;
+    const uniqueGroups = [...new Set(input.groupIds)];
+    for (const gid of uniqueGroups) {
+      await client.query(
+        `INSERT INTO location_video_snippet_groups (snippet_id, group_id)
+         VALUES ($1, $2)
+         ON CONFLICT DO NOTHING`,
+        [snippetId, gid],
+      );
+    }
+    const fetched = await client.query<RawLocationVideoSnippetRow>(
+      `SELECT s.id, s.user_id, u.username, u.avatar_url,
+              ST_Y(s.coords::geometry) AS latitude,
+              ST_X(s.coords::geometry) AS longitude,
+              s.place_id, gp.name AS place_name,
+              s.location_label, s.caption, s.storage_key,
+              s.mime_type, s.byte_size, s.duration_ms,
+              s.recorded_at, s.created_at,
+              ARRAY(SELECT g.group_id FROM location_video_snippet_groups g WHERE g.snippet_id = s.id) AS group_ids
+       FROM location_video_snippets s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN group_places gp ON gp.id = s.place_id
+       WHERE s.id = $1`,
+      [snippetId],
+    );
+    await client.query('COMMIT');
+    return stripSnippetStorageKey(mapLocationVideoSnippetRow(fetched.rows[0]!));
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function listGroupLocationVideoSnippets(
+  pool: pg.Pool,
+  options: {
+    groupId: string;
+    userId?: string;
+    from?: Date;
+    to?: Date;
+    limit?: number;
+  },
+): Promise<LocationVideoSnippet[]> {
+  const params: unknown[] = [options.groupId];
+  let idx = 2;
+  let extraWhere = '';
+  if (options.userId) {
+    extraWhere += ` AND s.user_id = $${idx}`;
+    params.push(options.userId);
+    idx += 1;
+  }
+  if (options.from) {
+    extraWhere += ` AND s.recorded_at >= $${idx}`;
+    params.push(options.from);
+    idx += 1;
+  }
+  if (options.to) {
+    extraWhere += ` AND s.recorded_at <= $${idx}`;
+    params.push(options.to);
+    idx += 1;
+  }
+  params.push(options.limit ?? 200);
+
+  const res = await pool.query<RawLocationVideoSnippetRow>(
+    `SELECT s.id, s.user_id, u.username, u.avatar_url,
+            ST_Y(s.coords::geometry) AS latitude,
+            ST_X(s.coords::geometry) AS longitude,
+            s.place_id, gp.name AS place_name,
+            s.location_label, s.caption, s.storage_key,
+            s.mime_type, s.byte_size, s.duration_ms,
+            s.recorded_at, s.created_at,
+            ARRAY(SELECT g2.group_id FROM location_video_snippet_groups g2 WHERE g2.snippet_id = s.id) AS group_ids
+     FROM location_video_snippets s
+     JOIN location_video_snippet_groups g ON g.snippet_id = s.id AND g.group_id = $1
+     JOIN users u ON u.id = s.user_id
+     LEFT JOIN group_places gp ON gp.id = s.place_id
+     WHERE TRUE ${extraWhere}
+     ORDER BY s.recorded_at DESC
+     LIMIT $${idx}`,
+    params,
+  );
+  return res.rows.map((r) => stripSnippetStorageKey(mapLocationVideoSnippetRow(r)));
+}
+
+export async function getLocationVideoSnippetById(
+  pool: pg.Pool,
+  snippetId: string,
+): Promise<StoredLocationVideoSnippetRow | null> {
+  const res = await pool.query<RawLocationVideoSnippetRow>(
+    `SELECT s.id, s.user_id, u.username, u.avatar_url,
+            ST_Y(s.coords::geometry) AS latitude,
+            ST_X(s.coords::geometry) AS longitude,
+            s.place_id, gp.name AS place_name,
+            s.location_label, s.caption, s.storage_key,
+            s.mime_type, s.byte_size, s.duration_ms,
+            s.recorded_at, s.created_at,
+            ARRAY(SELECT g.group_id FROM location_video_snippet_groups g WHERE g.snippet_id = s.id) AS group_ids
+     FROM location_video_snippets s
+     JOIN users u ON u.id = s.user_id
+     LEFT JOIN group_places gp ON gp.id = s.place_id
+     WHERE s.id = $1`,
+    [snippetId],
+  );
+  return res.rows[0] ? mapLocationVideoSnippetRow(res.rows[0]) : null;
+}
+
+export async function deleteLocationVideoSnippetRecord(
+  pool: pg.Pool,
+  snippetId: string,
+): Promise<{ storageKey: string; groupIds: string[]; userId: string } | null> {
+  const existing = await getLocationVideoSnippetById(pool, snippetId);
+  if (!existing) return null;
+  await pool.query('DELETE FROM location_video_snippets WHERE id = $1', [snippetId]);
+  return {
+    storageKey: existing.storageKey,
+    groupIds: existing.groupIds,
+    userId: existing.userId,
+  };
+}
+
+export async function listMediaStorageKeysForUser(
+  pool: pg.Pool,
+  userId: string,
+): Promise<string[]> {
+  const res = await pool.query<{ storage_key: string }>(
+    `SELECT storage_key FROM message_attachments WHERE uploader_id = $1
+     UNION
+     SELECT storage_key FROM location_video_snippets WHERE user_id = $1`,
+    [userId],
+  );
+  return res.rows.map((r) => r.storage_key);
+}
+
+export async function getMediaDatabaseSummary(
+  pool: pg.Pool,
+  storageDir?: string | null,
+): Promise<MediaStorageSummary> {
+  const [attRes, snipRes] = await Promise.all([
+    pool.query<{ count: string; bytes: string }>(
+      `SELECT COUNT(*)::text AS count, COALESCE(SUM(byte_size), 0)::text AS bytes
+       FROM message_attachments`,
+    ),
+    pool.query<{ count: string; bytes: string }>(
+      `SELECT COUNT(*)::text AS count, COALESCE(SUM(byte_size), 0)::text AS bytes
+       FROM location_video_snippets`,
+    ),
+  ]);
+  const attachmentCount = Number.parseInt(attRes.rows[0]?.count ?? '0', 10) || 0;
+  const attachmentBytes = Number.parseInt(attRes.rows[0]?.bytes ?? '0', 10) || 0;
+  const snippetCount = Number.parseInt(snipRes.rows[0]?.count ?? '0', 10) || 0;
+  const snippetBytes = Number.parseInt(snipRes.rows[0]?.bytes ?? '0', 10) || 0;
+  return {
+    totalBytes: attachmentBytes + snippetBytes,
+    attachmentCount,
+    snippetCount,
+    storageDir: storageDir ?? null,
+  };
 }

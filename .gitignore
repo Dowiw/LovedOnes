@@ -11,6 +11,7 @@ logs/*.json
 !infra/tiles/.gitkeep
 infra/tiles/regions/
 infra/tiles/*.tmp
+infra/attachments/
 coverage/
 .DS_Store
 apps/mobile-app/android/
