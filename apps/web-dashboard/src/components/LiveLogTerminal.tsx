@@ -85,7 +85,7 @@ export function LiveLogTerminal({ accessToken, onRetentionUpdated }: LiveLogTerm
   const [pruningNow, setPruningNow] = useState(false);
   const [retentionFeedback, setRetentionFeedback] = useState<string | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const logViewportRef = useRef<HTMLDivElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
@@ -133,8 +133,8 @@ export function LiveLogTerminal({ accessToken, onRetentionUpdated }: LiveLogTerm
   }, [accessToken]);
 
   useEffect(() => {
-    if (!paused) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!paused && logViewportRef.current) {
+      logViewportRef.current.scrollTop = logViewportRef.current.scrollHeight;
     }
   }, [lines, paused]);
 
@@ -387,7 +387,10 @@ export function LiveLogTerminal({ accessToken, onRetentionUpdated }: LiveLogTerm
         </form>
       )}
 
-      <div className="h-80 overflow-y-auto bg-zinc-950 p-4 font-mono text-xs leading-5">
+      <div
+        ref={logViewportRef}
+        className="h-80 overflow-y-auto bg-zinc-950 p-4 font-mono text-xs leading-5"
+      >
         {filtered.length === 0 ? (
           <div className="text-zinc-500">Waiting for structured log events on logs:stream...</div>
         ) : (
@@ -414,7 +417,6 @@ export function LiveLogTerminal({ accessToken, onRetentionUpdated }: LiveLogTerm
             );
           })
         )}
-        <div ref={bottomRef} />
       </div>
     </div>
   );
