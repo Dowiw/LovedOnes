@@ -246,6 +246,7 @@ function playChatChime() {
 
 export default function HomePage() {
   const [session, setSession] = useState<StoredSession | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -526,6 +527,7 @@ export default function HomePage() {
 
   useEffect(() => {
     setSession(loadSession());
+    setSessionChecked(true);
     try {
       const savedLang = window.localStorage.getItem('lovedones_map_lang_v1');
       if (savedLang === 'en' || savedLang === 'local') {
@@ -2528,6 +2530,17 @@ export default function HomePage() {
     } finally {
       setAuthLoading(false);
     }
+  }
+
+  if (!sessionChecked) {
+    return (
+      <div
+        aria-busy="true"
+        className="flex min-h-dvh items-center justify-center bg-[#f4f4f5] dark:bg-zinc-950"
+      >
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-400 dark:text-zinc-500" />
+      </div>
+    );
   }
 
   if (!session) {

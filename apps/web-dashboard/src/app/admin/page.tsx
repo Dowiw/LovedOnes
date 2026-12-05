@@ -135,6 +135,7 @@ async function resizeLoginBackgroundFile(file: File): Promise<string> {
 
 export default function AdminDashboardPage() {
   const [session, setSession] = useState<StoredSession | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [telemetryLoading, setTelemetryLoading] = useState(true);
   const [manualRefreshing, setManualRefreshing] = useState(false);
@@ -175,6 +176,7 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     setSession(loadSession());
+    setSessionChecked(true);
     const onRemoved = () => {
       window.location.assign('/?removed=1');
     };
@@ -486,6 +488,17 @@ export default function AdminDashboardPage() {
     }, 2500);
     return () => clearInterval(timer);
   }, [session, updateStatus?.running, refreshData]);
+
+  if (!sessionChecked) {
+    return (
+      <div
+        aria-busy="true"
+        className="flex min-h-dvh items-center justify-center bg-[#f4f4f5] dark:bg-zinc-950"
+      >
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-400 dark:text-zinc-500" />
+      </div>
+    );
+  }
 
   if (!session || session.user.role !== 'HOST_ADMIN') {
     return (
