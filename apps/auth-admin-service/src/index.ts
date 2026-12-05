@@ -1224,9 +1224,12 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
           placeEventRetentionDays: settings.placeEventRetentionDays,
           resolvedRequestRetentionDays: settings.resolvedRequestRetentionDays,
           maxMapStorageMb: settings.maxMapStorageMb,
+          maxAttachmentMb: settings.maxAttachmentMb,
+          maxVideoSnippetMb: settings.maxVideoSnippetMb,
+          maxMediaStorageMb: settings.maxMediaStorageMb,
           autoTrimOnQuota: settings.autoTrimOnQuota,
         },
-        `${actor.username} updated resource allocation limits (DB cap ${settings.maxDatabaseMb || 'unlimited'} MB, per-user ${settings.perUserMaxPoints || 'unlimited'} pts / ${settings.perUserMaxLocationMb || 'unlimited'} MB, map cap ${settings.maxMapStorageMb || 'unlimited'} MB)`,
+        `${actor.username} updated resource allocation limits (DB cap ${settings.maxDatabaseMb || 'unlimited'} MB, per-user ${settings.perUserMaxPoints || 'unlimited'} pts / ${settings.perUserMaxLocationMb || 'unlimited'} MB, map cap ${settings.maxMapStorageMb || 'unlimited'} MB, media cap ${settings.maxMediaStorageMb || 'unlimited'} MB, max photo/file ${settings.maxAttachmentMb} MB, max video ${settings.maxVideoSnippetMb} MB)`,
       );
       return { settings };
     },

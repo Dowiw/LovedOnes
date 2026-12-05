@@ -868,25 +868,39 @@ describe('TelemetryQueryModule domain interface', () => {
       store,
       logDir: '/var/log/app',
       maxLogStorageMb: 100,
+      getResourceLimits: async () => ({
+        maxDatabaseMb: 0,
+        perUserMaxLocationMb: 0,
+        perUserMaxPoints: 0,
+        locationRetentionDays: 0,
+        messageRetentionDays: 0,
+        placeEventRetentionDays: 0,
+        resolvedRequestRetentionDays: 30,
+        maxMapStorageMb: 0,
+        maxAttachmentMb: 12,
+        maxVideoSnippetMb: 40,
+        maxMediaStorageMb: 500,
+        autoTrimOnQuota: true,
+        updatedAt: null,
+      }),
       getMediaStorageSummary: async () => ({
-        attachmentsBytes: 120_000,
-        attachmentsCount: 3,
-        videoSnippetsBytes: 2_500_000,
-        videoSnippetsCount: 2,
-        diskBytes: 2_620_000,
-        attachmentsDir: '/srv/attachments',
+        totalBytes: 2_620_000,
+        attachmentCount: 3,
+        snippetCount: 2,
+        storageDir: '/srv/attachments',
       }),
       now: () => new Date('2026-11-17T12:00:00Z'),
     });
 
     const snapshot = await mod.getSystemTelemetry();
     expect(snapshot.mediaStorage).toEqual({
-      attachmentsBytes: 120_000,
-      attachmentsCount: 3,
-      videoSnippetsBytes: 2_500_000,
-      videoSnippetsCount: 2,
-      diskBytes: 2_620_000,
-      attachmentsDir: '/srv/attachments',
+      totalBytes: 2_620_000,
+      attachmentCount: 3,
+      snippetCount: 2,
+      storageDir: '/srv/attachments',
+      maxMediaStorageBytes: 500 * 1024 * 1024,
+      maxAttachmentMb: 12,
+      maxVideoSnippetMb: 40,
     });
   });
 

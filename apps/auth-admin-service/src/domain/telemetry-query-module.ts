@@ -133,6 +133,15 @@ export class TelemetryQueryModule {
 
     const totalLocationPoints = users.reduce((acc, u) => acc + u.locationPoints, 0);
     const totalActiveSockets = users.reduce((acc, u) => acc + u.activeSockets, 0);
+    const effectiveLimits = resourceLimits ?? getEnvResourceLimitsDefaults();
+    const enrichedMediaStorage = mediaStorage
+      ? {
+          ...mediaStorage,
+          maxMediaStorageBytes: Math.round(effectiveLimits.maxMediaStorageMb * 1024 * 1024),
+          maxAttachmentMb: effectiveLimits.maxAttachmentMb,
+          maxVideoSnippetMb: effectiveLimits.maxVideoSnippetMb,
+        }
+      : null;
 
     return {
       timestamp: this.now().toISOString(),
@@ -147,10 +156,10 @@ export class TelemetryQueryModule {
       users,
       ...(dbTelemetry.breakdown ? { databaseBreakdown: dbTelemetry.breakdown } : {}),
       ...(mapStorage ? { mapStorage } : {}),
-      ...(mediaStorage ? { mediaStorage } : {}),
+      ...(enrichedMediaStorage ? { mediaStorage: enrichedMediaStorage } : {}),
       ...(redisStats ? { redis: redisStats } : {}),
       nodes,
-      resourceLimits: resourceLimits ?? getEnvResourceLimitsDefaults(),
+      resourceLimits: effectiveLimits,
       notices,
     };
   }

@@ -18,6 +18,7 @@ import {
 import type { GroupPlace, LocationVideoSnippet, SystemRole } from '@loved-ones/shared';
 import {
   apiDeleteLocationVideoSnippet,
+  apiFetchMediaLimits,
   apiUploadLocationVideoSnippet,
   formatBytes,
   getLocationVideoStreamUrl,
@@ -78,6 +79,7 @@ export function ShareLocationVideoModal({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordElapsedMs, setRecordElapsedMs] = useState(0);
+  const [maxVideoSnippetMb, setMaxVideoSnippetMb] = useState(35);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -120,7 +122,18 @@ export function ShareLocationVideoModal({
     setSelectionMode(restored.mode);
     setSelectedGroupIds(restored.groupIds);
     setError(null);
-  }, [open, shareableGroupIds, activeGroupId]);
+    let cancelled = false;
+    apiFetchMediaLimits(accessToken)
+      .then((limits) => {
+        if (!cancelled && Number.isFinite(limits.maxVideoSnippetMb) && limits.maxVideoSnippetMb > 0) {
+          setMaxVideoSnippetMb(limits.maxVideoSnippetMb);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, shareableGroupIds, activeGroupId, accessToken]);
 
   useEffect(() => {
     if (!open) return;
@@ -364,7 +377,7 @@ export function ShareLocationVideoModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Video Clip (up to 60s · 35 MB)
+                Video Clip (up to 60s · {maxVideoSnippetMb} MB)
               </span>
               {videoBlob && (
                 <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">

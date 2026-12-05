@@ -1501,6 +1501,19 @@ export function getLocationVideoStreamUrl(groupId: string, snippetId: string): s
   return `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/location-videos/${encodeURIComponent(snippetId)}/stream`;
 }
 
+export async function apiFetchMediaLimits(accessToken: string): Promise<{
+  maxAttachmentMb: number;
+  maxVideoSnippetMb: number;
+  maxMediaStorageMb: number;
+}> {
+  const { realtimeBase } = getServiceBaseUrls();
+  return requestAuthedJson<{
+    maxAttachmentMb: number;
+    maxVideoSnippetMb: number;
+    maxMediaStorageMb: number;
+  }>(`${realtimeBase}/api/realtime/media-limits`, accessToken);
+}
+
 export async function apiUploadChatAttachment(
   accessToken: string,
   groupId: string,

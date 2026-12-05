@@ -14,6 +14,7 @@ import {
   getAttachmentByIdRecord,
   getFeaturePolicies,
   getLocationVideoSnippetById,
+  getMediaDatabaseSummary,
   insertMessageAttachmentRecord,
   listAndDeleteOrphanAttachments,
   resolveAuditContext,
@@ -28,6 +29,7 @@ import {
   MemberPrivacyUpdatedSchema,
   MemberProfileUpdatedSchema,
   parseHttpByteRange,
+  ResourceLimitsSettings,
   stripImageExifMetadata,
   validateMediaUpload,
 } from '@loved-ones/shared';
@@ -159,19 +161,49 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     options.mediaStorage ??
     createMediaBlobStorage(options.attachmentsDir ?? process.env.ATTACHMENTS_DIR);
   const parsedMaxAttachmentMb = Number.parseFloat(process.env.MAX_ATTACHMENT_MB ?? '');
-  const maxAttachmentBytes =
+  const defaultMaxAttachmentMb =
     Number.isFinite(parsedMaxAttachmentMb) && parsedMaxAttachmentMb > 0
-      ? Math.round(parsedMaxAttachmentMb * 1024 * 1024)
-      : DEFAULT_MAX_ATTACHMENT_BYTES;
+      ? Math.min(500, Math.max(1, parsedMaxAttachmentMb))
+      : DEFAULT_MAX_ATTACHMENT_BYTES / (1024 * 1024);
   const parsedMaxVideoSnippetMb = Number.parseFloat(process.env.MAX_VIDEO_SNIPPET_MB ?? '');
-  const maxVideoSnippetBytes =
+  const defaultMaxVideoSnippetMb =
     Number.isFinite(parsedMaxVideoSnippetMb) && parsedMaxVideoSnippetMb > 0
-      ? Math.round(parsedMaxVideoSnippetMb * 1024 * 1024)
-      : DEFAULT_MAX_VIDEO_SNIPPET_BYTES;
+      ? Math.min(500, Math.max(1, parsedMaxVideoSnippetMb))
+      : DEFAULT_MAX_VIDEO_SNIPPET_BYTES / (1024 * 1024);
+  const parsedMaxMediaStorageMb = Number.parseFloat(process.env.MAX_MEDIA_STORAGE_MB ?? '');
+  const defaultMaxMediaStorageMb =
+    Number.isFinite(parsedMaxMediaStorageMb) && parsedMaxMediaStorageMb >= 0
+      ? Math.min(1_000_000, parsedMaxMediaStorageMb)
+      : 0;
+  const mediaLimitsDefaults: Partial<ResourceLimitsSettings> = {
+    maxAttachmentMb: defaultMaxAttachmentMb,
+    maxVideoSnippetMb: defaultMaxVideoSnippetMb,
+    maxMediaStorageMb: defaultMaxMediaStorageMb,
+  };
+  const resolveLiveMediaLimits = async () =>
+    loadResourceLimitsSettings(redis, mediaLimitsDefaults);
+  const assertMediaStorageQuota = async (
+    incomingBytes: number,
+    limits: ResourceLimitsSettings,
+  ): Promise<void> => {
+    if (limits.maxMediaStorageMb <= 0) return;
+    const quotaBytes = Math.round(limits.maxMediaStorageMb * 1024 * 1024);
+    const [diskUsage, dbSummary] = await Promise.all([
+      mediaStorage.computeUsageBytes().catch(() => 0),
+      getMediaDatabaseSummary(pool).catch(() => null),
+    ]);
+    const usedBytes = Math.max(diskUsage, dbSummary?.totalBytes ?? 0);
+    if (usedBytes + incomingBytes > quotaBytes) {
+      throw new DomainError(
+        413,
+        `Server media storage quota reached (${limits.maxMediaStorageMb} MB limit). Contact your Host Admin or remove existing media.`,
+      );
+    }
+  };
 
   await app.register(multipart, {
     limits: {
-      fileSize: Math.max(maxAttachmentBytes, maxVideoSnippetBytes),
+      fileSize: 500 * 1024 * 1024,
       files: 1,
       fields: 24,
       fieldSize: 64 * 1024,
@@ -968,6 +1000,19 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     return { ok: true };
   });
 
+  app.get(
+    '/api/realtime/media-limits',
+    { preHandler: [requireAuth] },
+    async () => {
+      const limits = await resolveLiveMediaLimits();
+      return {
+        maxAttachmentMb: limits.maxAttachmentMb,
+        maxVideoSnippetMb: limits.maxVideoSnippetMb,
+        maxMediaStorageMb: limits.maxMediaStorageMb,
+      };
+    },
+  );
+
   app.post(
     '/api/realtime/groups/:groupId/attachments',
     { preHandler: [requireAuth] },
@@ -982,6 +1027,9 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         throw new DomainError(400, 'Expected multipart/form-data upload');
       }
 
+      const limits = await resolveLiveMediaLimits();
+      const maxAttachmentBytes = Math.round(limits.maxAttachmentMb * 1024 * 1024);
+
       let fileBuffer: Buffer | null = null;
       let filename = 'attachment';
       let declaredMime: string | null = null;
@@ -993,7 +1041,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           if (part.file.truncated || buf.byteLength > maxAttachmentBytes) {
             return reply
               .code(413)
-              .send({ error: `Attachment exceeds maximum size (${Math.round(maxAttachmentBytes / (1024 * 1024))} MB)` });
+              .send({ error: `Attachment exceeds maximum size (${limits.maxAttachmentMb} MB)` });
           }
           fileBuffer = buf;
           filename = part.filename || 'attachment';
@@ -1024,6 +1072,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         validated.kind === 'image'
           ? stripImageExifMetadata(rawBytes, validated.mimeType)
           : rawBytes;
+      await assertMediaStorageQuota(cleanBytes.byteLength, limits);
       const sha256 = crypto.createHash('sha256').update(cleanBytes).digest('hex');
       const attachmentId = crypto.randomUUID();
       const storageKey = `attachments/${groupId}/${attachmentId}.${validated.extension}`;
@@ -1111,6 +1160,9 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         throw new DomainError(400, 'Expected multipart/form-data upload');
       }
 
+      const limits = await resolveLiveMediaLimits();
+      const maxVideoSnippetBytes = Math.round(limits.maxVideoSnippetMb * 1024 * 1024);
+
       let fileBuffer: Buffer | null = null;
       let filename = 'moment.mp4';
       let declaredMime: string | null = null;
@@ -1122,7 +1174,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           const buf = await part.toBuffer();
           if (part.file.truncated || buf.byteLength > maxVideoSnippetBytes) {
             return reply.code(413).send({
-              error: `Video snippet exceeds maximum size (${Math.round(maxVideoSnippetBytes / (1024 * 1024))} MB)`,
+              error: `Video snippet exceeds maximum size (${limits.maxVideoSnippetMb} MB)`,
             });
           }
           fileBuffer = buf;
@@ -1188,6 +1240,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       };
 
       const bytes = new Uint8Array(fileBuffer);
+      await assertMediaStorageQuota(bytes.byteLength, limits);
       const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
       const snippetId = crypto.randomUUID();
       const storageKey = `videos/${user.id}/${snippetId}.${validated.extension}`;

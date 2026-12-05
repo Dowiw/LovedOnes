@@ -857,6 +857,17 @@ export const RedisTelemetrySchema = z.object({
 });
 export type RedisTelemetry = z.infer<typeof RedisTelemetrySchema>;
 
+export const MediaStorageSummarySchema = z.object({
+  totalBytes: z.number(),
+  attachmentCount: z.number().int().nonnegative(),
+  snippetCount: z.number().int().nonnegative(),
+  storageDir: z.string().nullable().optional(),
+  maxMediaStorageBytes: z.number().nonnegative().optional(),
+  maxAttachmentMb: z.number().optional(),
+  maxVideoSnippetMb: z.number().optional(),
+});
+export type MediaStorageSummary = z.infer<typeof MediaStorageSummarySchema>;
+
 export const ResourceLimitsSettingsSchema = z.object({
   maxDatabaseMb: z.number().min(0).max(1_000_000),
   perUserMaxLocationMb: z.number().min(0).max(100_000),
@@ -866,6 +877,9 @@ export const ResourceLimitsSettingsSchema = z.object({
   placeEventRetentionDays: z.number().int().min(0).max(3650),
   resolvedRequestRetentionDays: z.number().int().min(0).max(365),
   maxMapStorageMb: z.number().min(0).max(1_000_000),
+  maxAttachmentMb: z.number().min(1).max(500).default(25),
+  maxVideoSnippetMb: z.number().min(1).max(500).default(35),
+  maxMediaStorageMb: z.number().min(0).max(1_000_000).default(0),
   autoTrimOnQuota: z.boolean().default(true),
   updatedAt: z.string().nullable().optional(),
 });
@@ -880,6 +894,9 @@ export const UpdateResourceLimitsSchema = z.object({
   placeEventRetentionDays: z.number().int().min(0).max(3650).optional(),
   resolvedRequestRetentionDays: z.number().int().min(0).max(365).optional(),
   maxMapStorageMb: z.number().min(0).max(1_000_000).optional(),
+  maxAttachmentMb: z.number().min(1).max(500).optional(),
+  maxVideoSnippetMb: z.number().min(1).max(500).optional(),
+  maxMediaStorageMb: z.number().min(0).max(1_000_000).optional(),
   autoTrimOnQuota: z.boolean().optional(),
 });
 export type UpdateResourceLimitsInput = z.infer<typeof UpdateResourceLimitsSchema>;
@@ -919,14 +936,6 @@ export const ResourcePruneResultSchema = z.object({
   vacuumed: z.boolean(),
 });
 export type ResourcePruneResult = z.infer<typeof ResourcePruneResultSchema>;
-
-export const MediaStorageSummarySchema = z.object({
-  totalBytes: z.number(),
-  attachmentCount: z.number().int().nonnegative(),
-  snippetCount: z.number().int().nonnegative(),
-  storageDir: z.string().nullable().optional(),
-});
-export type MediaStorageSummary = z.infer<typeof MediaStorageSummarySchema>;
 
 export const SystemTelemetrySchema = z.object({
   timestamp: z.string(),

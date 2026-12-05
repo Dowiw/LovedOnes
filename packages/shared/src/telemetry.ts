@@ -139,6 +139,15 @@ export function getEnvResourceLimitsDefaults(
     maxMapStorageMb:
       overrides.maxMapStorageMb ??
       clampNonNegFloat(process.env.MAX_MAP_STORAGE_MB, 0, 1_000_000),
+    maxAttachmentMb:
+      overrides.maxAttachmentMb ??
+      Math.max(1, clampNonNegFloat(process.env.MAX_ATTACHMENT_MB, 25, 500)),
+    maxVideoSnippetMb:
+      overrides.maxVideoSnippetMb ??
+      Math.max(1, clampNonNegFloat(process.env.MAX_VIDEO_SNIPPET_MB, 35, 500)),
+    maxMediaStorageMb:
+      overrides.maxMediaStorageMb ??
+      clampNonNegFloat(process.env.MAX_MEDIA_STORAGE_MB, 0, 1_000_000),
     autoTrimOnQuota:
       overrides.autoTrimOnQuota ?? process.env.AUTO_TRIM_ON_QUOTA !== 'false',
     updatedAt: overrides.updatedAt ?? null,
