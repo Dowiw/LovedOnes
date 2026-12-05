@@ -8,6 +8,7 @@ import {
   Bell,
   BellOff,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -44,24 +45,31 @@ import {
   Sun,
   Trash2,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_FEATURE_POLICIES,
+  DEFAULT_SOUND_PREFERENCES,
   GroupSnapshotCache,
+  UISFX_ATTRIBUTION,
   buildExternalMapsUrls,
   formatCountdownRemaining,
   haversineMeters,
   isPointCoveredByRegions,
   isSafeAvatarUrl,
   isSafeLoginBackgroundUrl,
+  mergeChatReadCursor,
   resolveMemberPresenceStatus,
   resolveFallbackTrailColor,
   resolveInterfaceThemeTokens,
+  resolveMessageDeliveryStatus,
   withMinDelay,
   type AppVersionInfo,
   type ChatMessage,
+  type ClientChatMessage,
   type FeaturePolicies,
+  type GroupChatReadCursor,
   type GroupPlace,
   type LocationBroadcast,
   type LocationRequestItem,
@@ -74,6 +82,10 @@ import {
   type PrivacyMode,
   type PublicLoginConfig,
   type RegistrationRequestItem,
+  type SoundEventId,
+  type SoundLibraryStatus,
+  type SoundPreferences,
+  type SoundSlotId,
   type TileDownloadRequestItem,
   type TimelapseFrame,
   type TrailDisplayMode,
@@ -95,6 +107,7 @@ import {
   type MapProjectionMode,
 } from '@/components/MapCanvas';
 import { QrJoinModal } from '@/components/QrJoinModal';
+import { SoundsVolumeModal } from '@/components/SoundsVolumeModal';
 import {
   TrailsTimelapseOverlay,
   type TrailsTimeRangeState,
@@ -113,8 +126,8 @@ import {
   apiFetchAppVersion,
   apiFetchFeaturePolicies,
   apiFetchForgotPasswordStatus,
+  apiFetchGroupChatWithReceipts,
   apiFetchGroupLocations,
-  apiFetchGroupMessages,
   apiFetchGroups,
   apiFetchGroupTrails,
   apiFetchLocationRequests,
@@ -128,6 +141,7 @@ import {
   apiJoinInvite,
   apiListShareLinks,
   apiLogin,
+  apiMarkGroupChatRead,
   apiRegister,
   apiRequestMapDownload,
   apiRequestPasswordReset,
@@ -149,6 +163,15 @@ import {
   TrackerTokenResponse,
   triggerAccountRemovedNotification,
 } from '@/lib/api';
+import { sharedAudioEngine } from '@/lib/audioEngine';
+import { showSystemNotification } from '@/lib/notifications';
+import {
+  clearAllCustomSoundClips,
+  listCustomSoundClips,
+  readStoredSoundPreferences,
+  type StoredCustomSoundClip,
+  writeStoredSoundPreferences,
+} from '@/lib/soundStorage';
 import {
   type BeforeInstallPromptEvent,
   getExistingPushSubscription,
@@ -170,6 +193,28 @@ import {
 import { readSavedMapViewport, writeSavedMapViewport } from '@/lib/mapViewport';
 
 type InspectorTab = 'people' | 'chat' | 'places' | 'requests';
+
+interface AlertToastItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  body: string;
+  avatarUrl?: string | null;
+  tab: InspectorTab;
+}
+
+const DEFAULT_SOUND_LIBRARY_STATUS: SoundLibraryStatus = {
+  status: 'not_downloaded',
+  enabled: false,
+  downloaded: false,
+  packs: [],
+  totalBytes: 0,
+  fileCount: 0,
+  downloadedAt: null,
+  progressPct: 0,
+  error: null,
+  version: null,
+};
 type MapViewMode = 'live' | 'trails' | 'places';
 const WEB_APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? '0.1.0';
 
@@ -186,42 +231,6 @@ function CompassNorthNeedle({ bearingDeg, className = 'h-4 w-4' }: { bearingDeg:
       <circle cx="12" cy="12" r="1.6" fill="currentColor" />
     </svg>
   );
-}
-
-function playChatChime() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-    gain.connect(ctx.destination);
-
-    const osc1 = ctx.createOscillator();
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(587.33, now);
-    osc1.connect(gain);
-    osc1.start(now);
-    osc1.stop(now + 0.11);
-
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(880, now + 0.09);
-    osc2.connect(gain);
-    osc2.start(now + 0.09);
-    osc2.stop(now + 0.24);
-
-    window.setTimeout(() => {
-      void ctx.close().catch(() => { });
-    }, 350);
-  } catch {
-    // Ignore blocked autoplay or unsupported Web Audio environments
-  }
 }
 
 export default function HomePage() {
@@ -289,9 +298,11 @@ export default function HomePage() {
     ? 'opacity-0 scale-[0.98] pointer-events-none [&_*]:!pointer-events-none'
     : '';
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ClientChatMessage[]>([]);
+  const [readCursors, setReadCursors] = useState<GroupChatReadCursor[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [chatInput, setChatInput] = useState('');
+  const lastMarkedReadRef = useRef<string | null>(null);
 
   const trailMemberOptions = useMemo(() => {
     const byId = new Map<string, string>();
@@ -364,7 +375,8 @@ export default function HomePage() {
   const groupCacheRef = useRef(
     new GroupSnapshotCache<{
       locations?: LocationBroadcast[];
-      messages?: ChatMessage[];
+      messages?: ClientChatMessage[];
+      readCursors?: GroupChatReadCursor[];
       places?: GroupPlace[];
       placeTransitions?: PlaceTransitionEvent[];
       locationRequests?: LocationRequestItem[];
@@ -386,8 +398,16 @@ export default function HomePage() {
   const [rightOpen, setRightOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('people');
   const [unreadChatCount, setUnreadChatCount] = useState(0);
-  const [chatToast, setChatToast] = useState<ChatMessage | null>(null);
+  const [chatToast, setChatToast] = useState<AlertToastItem | null>(null);
   const [chatAlertsEnabled, setChatAlertsEnabled] = useState(true);
+  const [soundsOpen, setSoundsOpen] = useState(false);
+  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(DEFAULT_SOUND_PREFERENCES);
+  const [customSoundClips, setCustomSoundClips] = useState<
+    Partial<Record<SoundSlotId, StoredCustomSoundClip>>
+  >({});
+  const [soundLibraryStatus, setSoundLibraryStatus] = useState<SoundLibraryStatus>(
+    DEFAULT_SOUND_LIBRARY_STATUS,
+  );
   const [browserNotifyPermission, setBrowserNotifyPermission] = useState<
     NotificationPermission | 'unsupported'
   >('unsupported');
@@ -463,6 +483,14 @@ export default function HomePage() {
   inspectorTabRef.current = inspectorTab;
   const chatAlertsEnabledRef = useRef(chatAlertsEnabled);
   chatAlertsEnabledRef.current = chatAlertsEnabled;
+  const soundPrefsRef = useRef(soundPrefs);
+  soundPrefsRef.current = soundPrefs;
+  const customSoundClipsRef = useRef(customSoundClips);
+  customSoundClipsRef.current = customSoundClips;
+  const soundLibraryRef = useRef(soundLibraryStatus);
+  soundLibraryRef.current = soundLibraryStatus;
+  const sessionTokenRef = useRef<string | null>(session?.accessToken ?? null);
+  sessionTokenRef.current = session?.accessToken ?? null;
   const chatToastTimerRef = useRef<number | null>(null);
   const notifiedMessageIdsRef = useRef<Set<string>>(new Set());
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
@@ -668,8 +696,78 @@ export default function HomePage() {
     setZoomAction({ delta, nonce: Date.now() + Math.random() });
   }
 
+  const showInAppAlertToast = useCallback((item: AlertToastItem) => {
+    setChatToast(item);
+    if (chatToastTimerRef.current !== null) {
+      window.clearTimeout(chatToastTimerRef.current);
+    }
+    chatToastTimerRef.current = window.setTimeout(() => {
+      setChatToast((prev) => (prev?.id === item.id ? null : prev));
+    }, 6000);
+  }, []);
+
+  const playSoundCue = useCallback(async (eventId: SoundEventId): Promise<boolean> => {
+    const prefs = soundPrefsRef.current;
+    const effectivePrefs = chatAlertsEnabledRef.current ? prefs : { ...prefs, muted: true };
+    return sharedAudioEngine.playEvent({
+      eventId,
+      preferences: effectivePrefs,
+      soundLibrary: soundLibraryRef.current,
+      accessToken: sessionTokenRef.current,
+      customClips: customSoundClipsRef.current,
+    });
+  }, []);
+
+  useEffect(() => {
+    const handleFirstGesture = () => {
+      void sharedAudioEngine.unlock();
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { once: true, passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, []);
+
+  useEffect(() => {
+    const uid = session?.user.id ?? null;
+    const loaded = readStoredSoundPreferences(uid);
+    setSoundPrefs(loaded);
+    if (loaded.muted) {
+      setChatAlertsEnabled(false);
+    }
+    let cancelled = false;
+    void listCustomSoundClips(uid).then((clips) => {
+      if (!cancelled) {
+        setCustomSoundClips(clips);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user.id]);
+
+  function handleUpdateSoundPrefs(updater: (prev: SoundPreferences) => SoundPreferences) {
+    const next = updater(soundPrefsRef.current);
+    soundPrefsRef.current = next;
+    setSoundPrefs(next);
+    writeStoredSoundPreferences(session?.user.id ?? null, next);
+    setChatAlertsEnabled(!next.muted);
+  }
+
+  function handleResetSoundSettings() {
+    const uid = session?.user.id ?? null;
+    writeStoredSoundPreferences(uid, DEFAULT_SOUND_PREFERENCES);
+    setSoundPrefs(DEFAULT_SOUND_PREFERENCES);
+    setChatAlertsEnabled(true);
+    setCustomSoundClips({});
+    void clearAllCustomSoundClips(uid);
+  }
+
   function handleResetNorth() {
     setResetNorthNonce((n) => n + 1);
+    void playSoundCue('map_snap');
   }
 
   function handleLocateOrShareGps() {
@@ -721,12 +819,22 @@ export default function HomePage() {
   );
 
   function handleToggleChatAlerts() {
+    void sharedAudioEngine.unlock();
     setChatAlertsEnabled((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem('lovedones_chat_alerts_v1', next ? 'on' : 'off');
-      } catch {
-        // ignore storage failures
+      setSoundPrefs((prevPrefs) => {
+        const updatedPrefs = { ...prevPrefs, muted: !next };
+        writeStoredSoundPreferences(session?.user.id ?? null, updatedPrefs);
+        return updatedPrefs;
+      });
+      if (next) {
+        void sharedAudioEngine.playEvent({
+          eventId: 'ui_toggle_on',
+          preferences: { ...soundPrefsRef.current, muted: false },
+          soundLibrary: soundLibraryRef.current,
+          accessToken: sessionTokenRef.current,
+          customClips: customSoundClipsRef.current,
+        });
       }
       return next;
     });
@@ -734,19 +842,33 @@ export default function HomePage() {
 
   async function handleEnableBrowserNotifications() {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
+    await sharedAudioEngine.unlock();
+    let granted = Notification.permission === 'granted';
     try {
       if (pushSupported && session?.accessToken) {
         await subscribeToWebPush(session.accessToken);
         setPushSubscribed(true);
         setBrowserNotifyPermission(Notification.permission);
-        return;
+        granted = Notification.permission === 'granted';
+      } else {
+        const result = await Notification.requestPermission();
+        setBrowserNotifyPermission(result);
+        granted = result === 'granted';
       }
-      const result = await Notification.requestPermission();
-      setBrowserNotifyPermission(result);
     } catch {
       if ('Notification' in window) {
         setBrowserNotifyPermission(Notification.permission);
+        granted = Notification.permission === 'granted';
       }
+    }
+    if (granted) {
+      const playedSound = await playSoundCue('invite_or_approval');
+      await showSystemNotification({
+        title: 'Notification alerts enabled',
+        body: 'You will now receive foreground chat, check-in, and place alerts.',
+        tag: 'lovedones-alerts-enabled',
+        silent: playedSound,
+      });
     }
   }
 
@@ -876,6 +998,9 @@ export default function HomePage() {
       .then((res) => {
         setFeaturePolicies(res.policies);
         setAllowMemberMapDownloads(res.policies.tileDownloadPolicy !== 'disabled');
+        if (res.soundLibrary) {
+          setSoundLibraryStatus(res.soundLibrary);
+        }
       })
       .catch(() => {});
     void apiFetchMyMapDownloadRequest(session.accessToken)
@@ -950,8 +1075,10 @@ export default function HomePage() {
             setMapDownloadError(null);
             setDismissedUncoveredKey(null);
             void refreshMapRegions(true);
+            void playSoundCue('progress_complete');
           } else if (failedNow) {
             setMapDownloadError(failedNow.error ?? 'Failed to download map tiles');
+            void playSoundCue('action_error');
           }
         })
         .catch(() => {});
@@ -1080,6 +1207,34 @@ export default function HomePage() {
     }
   }, [messages.length, rightOpen, inspectorTab]);
 
+  const chatMessagesById = useMemo(
+    () => new Map(messages.map((m) => [m.id, m])),
+    [messages],
+  );
+
+  useEffect(() => {
+    if (!session || !activeGroup || !rightOpen || inspectorTab !== 'chat') return;
+    const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (!isVisible) return;
+    const latestServerMsg = [...messages]
+      .reverse()
+      .find((m) => m.deliveryState !== 'sending' && m.deliveryState !== 'failed');
+    if (!latestServerMsg) return;
+    if (lastMarkedReadRef.current === latestServerMsg.id) return;
+    lastMarkedReadRef.current = latestServerMsg.id;
+
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('chat:read', {
+        groupId: activeGroup.id,
+        lastReadMessageId: latestServerMsg.id,
+      });
+    } else {
+      void apiMarkGroupChatRead(session.accessToken, activeGroup.id, latestServerMsg.id).catch(
+        () => {},
+      );
+    }
+  }, [session, activeGroup, rightOpen, inspectorTab, messages]);
+
   const isPickingPlace =
     rightOpen && inspectorTab === 'places' && activeGroup?.myRole === 'ADMIN';
 
@@ -1203,6 +1358,7 @@ export default function HomePage() {
   function handleCopyText(key: string, value: string) {
     void navigator.clipboard.writeText(value);
     setCopiedField(key);
+    void playSoundCue('invite_or_approval');
     setTimeout(() => setCopiedField((prev) => (prev === key ? null : prev)), 2000);
   }
 
@@ -1253,7 +1409,12 @@ export default function HomePage() {
     });
     socketRef.current = socket;
 
+    let hasConnectedOnce = false;
     socket.on('connect', () => {
+      if (hasConnectedOnce) {
+        void playSoundCue('socket_connect');
+      }
+      hasConnectedOnce = true;
       if (activeGroup) {
         socket.emit('group:join', activeGroup.id);
         void apiFetchGroupLocations(session.accessToken, activeGroup.id)
@@ -1265,6 +1426,12 @@ export default function HomePage() {
           if (info.updateAvailable) setWebVersionInfo(info);
         })
         .catch(() => {});
+    });
+
+    socket.on('disconnect', () => {
+      if (hasConnectedOnce) {
+        void playSoundCue('socket_disconnect');
+      }
     });
 
     socket.on('connect_error', (err) => {
@@ -1336,7 +1503,18 @@ export default function HomePage() {
       setMessages((prev) => {
         if (!isMatchingGroup) return prev;
         if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg];
+        const optIdx = prev.findIndex(
+          (m) =>
+            m.deliveryState === 'sending' &&
+            m.senderId === msg.senderId &&
+            m.content === msg.content,
+        );
+        if (optIdx !== -1) {
+          const next = [...prev];
+          next[optIdx] = { ...msg, deliveryState: 'sent' };
+          return next;
+        }
+        return [...prev, { ...msg, deliveryState: 'sent' }];
       });
 
       if (!isMatchingGroup) return;
@@ -1353,62 +1531,141 @@ export default function HomePage() {
       if (viewingChatRightNow) return;
 
       setUnreadChatCount((c) => c + 1);
-      setChatToast(msg);
-      if (chatToastTimerRef.current !== null) {
-        window.clearTimeout(chatToastTimerRef.current);
-      }
-      chatToastTimerRef.current = window.setTimeout(() => {
-        setChatToast((prev) => (prev?.id === msg.id ? null : prev));
-      }, 6000);
+      showInAppAlertToast({
+        id: `chat-${msg.id}`,
+        title: msg.senderUsername,
+        subtitle: activeGroupNameRef.current || 'Chat',
+        body: msg.content,
+        avatarUrl: msg.senderAvatarUrl ?? null,
+        tab: 'chat',
+      });
 
-      if (chatAlertsEnabledRef.current) {
-        playChatChime();
-        if (
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          try {
-            const note = new Notification(
-              `${msg.senderUsername} · ${activeGroupNameRef.current || 'Group Chat'}`,
-              {
-                body: msg.content,
-                tag: `lovedones-chat-${msg.groupId}`,
-              },
-            );
-            note.onclick = () => {
-              window.focus();
-              openChatTab();
-              note.close();
-            };
-          } catch {
-            // Ignore browser Notification failures
-          }
+      const cueId: SoundEventId =
+        msg.kind === 'system_place_created' ? 'chat_system_place' : 'chat_receive';
+      void playSoundCue(cueId).then((playedSound) => {
+        if (chatAlertsEnabledRef.current) {
+          void showSystemNotification({
+            title: `${msg.senderUsername} · ${activeGroupNameRef.current || 'Group Chat'}`,
+            body: msg.content,
+            tag: `lovedones-chat-${msg.groupId}`,
+            silent: playedSound,
+            groupId: msg.groupId,
+            tab: 'chat',
+            onClick: () => openChatTab(),
+          });
         }
-      }
+      });
+    });
+
+    socket.on('chat:read_updated', (cursor: GroupChatReadCursor) => {
+      if (activeGroup && cursor.groupId !== activeGroup.id) return;
+      setReadCursors((prev) => mergeChatReadCursor(prev, cursor));
     });
 
     socket.on('checkin:request', (req: LocationRequestItem) => {
+      const isMatchingGroup = !activeGroup || req.groupId === activeGroup.id;
       setLocationRequests((prev) => {
-        if (activeGroup && req.groupId !== activeGroup.id) return prev;
+        if (!isMatchingGroup) return prev;
         if (prev.some((r) => r.id === req.id)) return prev;
         return [req, ...prev];
+      });
+      if (!isMatchingGroup || req.requesterId === session.user.id) return;
+      const body = req.message
+        ? `Asked for a check-in: "${req.message}"`
+        : 'Asked for a location check-in';
+      showInAppAlertToast({
+        id: `checkin-req-${req.id}`,
+        title: req.requesterUsername,
+        subtitle: 'Check-in Request',
+        body,
+        tab: 'requests',
+      });
+      void playSoundCue('checkin_request').then((playedSound) => {
+        if (chatAlertsEnabledRef.current) {
+          void showSystemNotification({
+            title: `${req.requesterUsername} requested a check-in`,
+            body,
+            tag: `lovedones-checkin-req-${req.id}`,
+            silent: playedSound,
+            groupId: req.groupId,
+            tab: 'requests',
+            onClick: () => {
+              setRightOpen(true);
+              setInspectorTab('requests');
+            },
+          });
+        }
       });
     });
 
     socket.on('checkin:response', (req: LocationRequestItem) => {
+      const isMatchingGroup = !activeGroup || req.groupId === activeGroup.id;
       setLocationRequests((prev) => {
-        if (activeGroup && req.groupId !== activeGroup.id) return prev;
+        if (!isMatchingGroup) return prev;
         const exists = prev.some((r) => r.id === req.id);
         return exists ? prev.map((r) => (r.id === req.id ? req : r)) : [req, ...prev];
+      });
+      if (!isMatchingGroup || req.targetUserId === session.user.id) return;
+      const actionLabel = req.status === 'accepted' ? 'shared their location' : 'declined check-in';
+      showInAppAlertToast({
+        id: `checkin-res-${req.id}-${req.status}`,
+        title: req.targetUsername,
+        subtitle: 'Check-in Update',
+        body: `${req.targetUsername} ${actionLabel}`,
+        tab: 'requests',
+      });
+      void playSoundCue('checkin_response').then((playedSound) => {
+        if (chatAlertsEnabledRef.current) {
+          void showSystemNotification({
+            title: `${req.targetUsername} ${actionLabel}`,
+            body: activeGroupNameRef.current || 'Check-in update',
+            tag: `lovedones-checkin-res-${req.id}`,
+            silent: playedSound,
+            groupId: req.groupId,
+            tab: 'requests',
+            onClick: () => {
+              setRightOpen(true);
+              setInspectorTab('requests');
+            },
+          });
+        }
       });
     });
 
     socket.on('place:transition', (evt: PlaceTransitionEvent) => {
+      const isMatchingGroup = !activeGroup || evt.groupId === activeGroup.id;
       setPlaceTransitions((prev) => {
-        if (activeGroup && evt.groupId !== activeGroup.id) return prev;
+        if (!isMatchingGroup) return prev;
         if (evt.id && prev.some((e) => e.id === evt.id)) return prev;
         return [evt, ...prev].slice(0, 30);
+      });
+      if (!isMatchingGroup || evt.userId === session.user.id) return;
+      const actionVerb = evt.transition === 'enter' ? 'arrived at' : 'left';
+      const title = `${evt.username} ${actionVerb} ${evt.placeName}`;
+      showInAppAlertToast({
+        id: `place-${evt.id ?? `${evt.placeId}-${evt.userId}-${evt.recordedAt}`}`,
+        title: evt.username,
+        subtitle: evt.placeName,
+        body: title,
+        tab: 'places',
+      });
+      const cueId: SoundEventId =
+        evt.transition === 'enter' ? 'place_arrival' : 'place_departure';
+      void playSoundCue(cueId).then((playedSound) => {
+        if (chatAlertsEnabledRef.current) {
+          void showSystemNotification({
+            title,
+            body: activeGroupNameRef.current || 'Place alert',
+            tag: `lovedones-place-${evt.placeId}-${evt.userId}`,
+            silent: playedSound,
+            groupId: evt.groupId,
+            tab: 'places',
+            onClick: () => {
+              setRightOpen(true);
+              setInspectorTab('places');
+            },
+          });
+        }
       });
     });
 
@@ -1534,11 +1791,14 @@ export default function HomePage() {
 
     if (cached?.messages !== undefined) {
       setMessages(cached.messages);
+      setReadCursors(cached.readCursors ?? []);
       setMessagesLoading(false);
     } else {
       setMessages([]);
+      setReadCursors([]);
       setMessagesLoading(true);
     }
+    lastMarkedReadRef.current = null;
 
     if (cached?.locationRequests !== undefined) {
       setLocationRequests(cached.locationRequests);
@@ -1580,15 +1840,24 @@ export default function HomePage() {
         });
     };
     loadLocations();
-    void apiFetchGroupMessages(session.accessToken, groupId)
-      .then((msgs) => {
+    void apiFetchGroupChatWithReceipts(session.accessToken, groupId)
+      .then(({ messages: msgs, readCursors: cursors }) => {
         if (cancelled) return;
-        groupCacheRef.current.patch(groupId, { messages: msgs });
-        setMessages(msgs);
+        const normalized: ClientChatMessage[] = msgs.map((m) => ({
+          ...m,
+          deliveryState: 'sent',
+        }));
+        groupCacheRef.current.patch(groupId, {
+          messages: normalized,
+          readCursors: cursors,
+        });
+        setMessages(normalized);
+        setReadCursors(cursors);
       })
       .catch(() => {
         if (!cancelled && cached?.messages === undefined) {
           setMessages([]);
+          setReadCursors([]);
         }
       })
       .finally(() => {
@@ -2067,12 +2336,50 @@ export default function HomePage() {
 
   function handleSendChat(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeGroup || !chatInput.trim() || !socketRef.current) return;
-    socketRef.current.emit('chat:send', {
+    if (!activeGroup || !session || !chatInput.trim() || !socketRef.current) return;
+    const text = chatInput.trim();
+    const clientTempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimistic: ClientChatMessage = {
+      id: clientTempId,
+      clientTempId,
       groupId: activeGroup.id,
-      content: chatInput.trim(),
-    });
+      senderId: session.user.id,
+      senderUsername: session.user.username,
+      senderAvatarUrl: session.user.avatarUrl ?? null,
+      content: text,
+      kind: 'text',
+      createdAt: new Date().toISOString(),
+      deliveryState: 'sending',
+    };
+    setMessages((prev) => [...prev, optimistic]);
     setChatInput('');
+    void playSoundCue('chat_send');
+
+    socketRef.current.emit(
+      'chat:send',
+      {
+        groupId: activeGroup.id,
+        content: text,
+      },
+      (ack?: { ok?: boolean; message?: ChatMessage }) => {
+        if (ack?.ok && ack.message) {
+          const persisted = ack.message;
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === persisted.id)) {
+              return prev.filter((m) => m.id !== clientTempId);
+            }
+            return prev.map((m) =>
+              m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
+            );
+          });
+        } else {
+          void playSoundCue('action_error');
+          setMessages((prev) =>
+            prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
+          );
+        }
+      },
+    );
   }
 
   function handleSignOut() {
@@ -2188,8 +2495,10 @@ export default function HomePage() {
       setPlaceFeedback(
         `Saved "${created.name}" (${created.isPrivate ? 'Private' : 'Shared with group'})`,
       );
+      void playSoundCue('place_saved');
     } catch (err) {
       setPlaceError(err instanceof Error ? err.message : 'Failed to create place');
+      void playSoundCue('action_error');
     } finally {
       setPlaceBusy(false);
     }
@@ -2203,8 +2512,9 @@ export default function HomePage() {
       await withMinDelay(apiDeletePlace(session.accessToken, placeId), 500);
       setPlaces((prev) => prev.filter((p) => p.id !== placeId));
       setPlaceFeedback('Place removed');
+      void playSoundCue('action_delete');
     } catch {
-      // ignore
+      void playSoundCue('action_error');
     } finally {
       setDeletingPlaceId(null);
     }
@@ -3023,43 +3333,59 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Incoming Chat Toast Notification */}
+      {/* Incoming Alert Toast Notification */}
       {chatToast && (
         <div className="pointer-events-none fixed left-1/2 top-[calc(0.75rem+var(--lo-safe-top,0px))] z-30 w-[calc(100vw-1.5rem)] max-w-sm -translate-x-1/2 sm:top-[calc(1rem+var(--lo-safe-top,0px))]">
           <div className="lo-float-in pointer-events-auto flex items-start gap-2.5 rounded-xl border border-zinc-200/90 bg-white/95 p-3 shadow-[0_14px_38px_rgba(15,23,42,0.16)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
             <button
               type="button"
-              onClick={openChatTab}
+              onClick={() => {
+                if (chatToast.tab === 'chat') {
+                  openChatTab();
+                } else {
+                  setGroupPopoverOpen(false);
+                  setMenuOpen(false);
+                  setRightOpen(true);
+                  setInspectorTab(chatToast.tab);
+                  setChatToast(null);
+                }
+              }}
               className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
             >
               <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-950 text-xs font-bold text-white dark:bg-zinc-800">
-                {isSafeAvatarUrl(chatToast.senderAvatarUrl) ? (
+                {isSafeAvatarUrl(chatToast.avatarUrl) ? (
                   <img
-                    src={chatToast.senderAvatarUrl}
-                    alt={chatToast.senderUsername}
+                    src={chatToast.avatarUrl}
+                    alt={chatToast.title}
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  chatToast.senderUsername.slice(0, 1).toUpperCase()
+                  chatToast.title.slice(0, 1).toUpperCase()
                 )}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-900 dark:text-zinc-100">
-                  <MessageSquare className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{chatToast.senderUsername}</span>
+                  {chatToast.tab === 'places' ? (
+                    <MapPin className="h-3 w-3 shrink-0" />
+                  ) : chatToast.tab === 'requests' ? (
+                    <Bell className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <MessageSquare className="h-3 w-3 shrink-0" />
+                  )}
+                  <span className="truncate">{chatToast.title}</span>
                   <span className="text-[10px] font-normal text-zinc-400 dark:text-zinc-500">
-                    · {activeGroup?.name ?? 'Chat'}
+                    · {chatToast.subtitle ?? activeGroup?.name ?? 'Alerts'}
                   </span>
                 </div>
                 <p className="mt-0.5 line-clamp-2 text-xs text-zinc-600 dark:text-zinc-300">
-                  {chatToast.content}
+                  {chatToast.body}
                 </p>
               </div>
             </button>
             <button
               type="button"
               onClick={() => setChatToast(null)}
-              aria-label="Dismiss chat notification"
+              aria-label="Dismiss notification"
               className="shrink-0 rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
               <X className="h-3.5 w-3.5" />
@@ -3844,6 +4170,7 @@ export default function HomePage() {
                   setMenuOpen(false);
                   setCustomizeTab('interface');
                   setCustomizeOpen(true);
+                  void playSoundCue('ui_open');
                 }}
                 className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-100 dark:hover:bg-zinc-800"
               >
@@ -3855,6 +4182,25 @@ export default function HomePage() {
                   className="h-3 w-3 rounded-full border border-white/70 shadow-sm dark:border-zinc-700"
                   style={{ backgroundColor: resolvedInterfaceTokens.accentBg }}
                 />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void sharedAudioEngine.unlock();
+                  setMenuOpen(false);
+                  setSoundsOpen(true);
+                  void playSoundCue('ui_open');
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <span className="flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  <Volume2 className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
+                  Sounds &amp; Volume
+                </span>
+                <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
+                  {soundPrefs.muted ? 'Muted' : `${Math.round(soundPrefs.volume * 100)}%`}
+                </span>
               </button>
 
               {session.user.role === 'HOST_ADMIN' && (
@@ -3953,6 +4299,7 @@ export default function HomePage() {
                     key={tab}
                     type="button"
                     onClick={() => {
+                      void playSoundCue('ui_select');
                       if (tab === 'chat') {
                         openChatTab();
                       } else {
@@ -4092,7 +4439,7 @@ export default function HomePage() {
                     type="button"
                     onClick={handleToggleChatAlerts}
                     className="lo-press flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    title={chatAlertsEnabled ? 'Mute chat sound and desktop alerts' : 'Unmute chat alerts'}
+                    title={chatAlertsEnabled ? 'Mute sound and notification alerts' : 'Unmute sound and notification alerts'}
                   >
                     {chatAlertsEnabled ? (
                       <Bell className="h-3 w-3 text-zinc-950 dark:text-zinc-100" />
@@ -4107,24 +4454,62 @@ export default function HomePage() {
                       onClick={() => void handleEnableBrowserNotifications()}
                       className="lo-press rounded-md bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                     >
-                      Enable desktop alerts
+                      Enable notification alerts
                     </button>
                   )}
                   {browserNotifyPermission === 'granted' && (
                     <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                      Desktop alerts ready
+                      Notification alerts ready
                     </span>
                   )}
                   {browserNotifyPermission === 'denied' && (
                     <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                      Desktop blocked
+                      Notifications blocked
                     </span>
                   )}
                 </div>
 
                 <div className="flex-1 space-y-2 overflow-y-auto p-3">
                   {messages.map((m) => {
+                    if (m.kind === 'system_place_created') {
+                      const placeMeta = m.metadata;
+                      return (
+                        <div key={m.id} className="my-1 flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (placeMeta?.placeId) {
+                                setSelectedPlaceId(placeMeta.placeId);
+                              }
+                              if (
+                                typeof placeMeta?.latitude === 'number' &&
+                                typeof placeMeta?.longitude === 'number'
+                              ) {
+                                setFocusCoords({
+                                  latitude: placeMeta.latitude,
+                                  longitude: placeMeta.longitude,
+                                  zoom: 15,
+                                  nonce: Date.now(),
+                                });
+                              }
+                              setInspectorTab('places');
+                            }}
+                            className="lo-press inline-flex max-w-[92%] items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 px-3 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          >
+                            <MapPin className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span className="truncate">{m.content}</span>
+                            <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                              · {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    }
+
                     const mine = m.senderId === session.user.id;
+                    const receipt = mine
+                      ? resolveMessageDeliveryStatus(m, readCursors, session.user.id, chatMessagesById)
+                      : null;
                     return (
                       <div
                         key={m.id}
@@ -4142,6 +4527,42 @@ export default function HomePage() {
                         >
                           {m.content}
                         </div>
+                        {receipt && (
+                          <div
+                            title={
+                              receipt.status === 'read'
+                                ? `Read by ${receipt.readers.map((r) => r.username).join(', ')}`
+                                : receipt.status
+                            }
+                            className="mt-0.5 flex items-center gap-1 text-[10px] text-zinc-400 dark:text-zinc-500"
+                          >
+                            {receipt.status === 'sending' && <span>Sending…</span>}
+                            {receipt.status === 'failed' && (
+                              <span className="text-rose-500">Failed to send</span>
+                            )}
+                            {receipt.status === 'sent' && (
+                              <>
+                                <Check className="h-3 w-3" />
+                                <span>Sent</span>
+                              </>
+                            )}
+                            {receipt.status === 'read' && (
+                              <>
+                                <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                <span>
+                                  Read by{' '}
+                                  {receipt.readers
+                                    .slice(0, 2)
+                                    .map((r) => r.username)
+                                    .join(', ')}
+                                  {receipt.readers.length > 2
+                                    ? ` +${receipt.readers.length - 2}`
+                                    : ''}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -4587,6 +5008,27 @@ export default function HomePage() {
                 (OFL 1.1)
               </p>
               <p>Data: OpenStreetMap · Protomaps</p>
+              <p>
+                Sound effects:{' '}
+                <a
+                  href={UISFX_ATTRIBUTION.homepageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-100 dark:decoration-zinc-600"
+                >
+                  {UISFX_ATTRIBUTION.name}
+                </a>{' '}
+                by {UISFX_ATTRIBUTION.author} ({UISFX_ATTRIBUTION.codeLicense} /{' '}
+                {UISFX_ATTRIBUTION.audioLicense}) ·{' '}
+                <a
+                  href={UISFX_ATTRIBUTION.repoUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-100 dark:decoration-zinc-600"
+                >
+                  GitHub
+                </a>
+              </p>
               <p className="mt-1 border-t border-zinc-100 pt-1 dark:border-zinc-800">
                 App:{' '}
                 <a
@@ -4656,7 +5098,9 @@ export default function HomePage() {
           onOpenCustomizeMapColors={() => {
             setCustomizeTab('map');
             setCustomizeOpen(true);
+            void playSoundCue('ui_open');
           }}
+          onSoundCue={(cue) => void playSoundCue(cue)}
           onRequestCloseOtherPanels={() => {
             setMenuOpen(false);
             setGroupPopoverOpen(false);
@@ -5318,10 +5762,19 @@ export default function HomePage() {
       <AccountSettingsModal
         open={accountSettingsOpen}
         session={session}
-        onClose={() => setAccountSettingsOpen(false)}
+        onClose={() => {
+          setAccountSettingsOpen(false);
+          void playSoundCue('ui_close');
+        }}
         onOpenCustomize={() => {
           setCustomizeTab('interface');
           setCustomizeOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenSounds={() => {
+          void sharedAudioEngine.unlock();
+          setSoundsOpen(true);
+          void playSoundCue('ui_open');
         }}
         onSessionUpdated={(next) => {
           setSession(next);
@@ -5370,7 +5823,37 @@ export default function HomePage() {
         }}
         onUpdate={updateCustomization}
         onResetAll={resetCustomization}
-        onClose={() => setCustomizeOpen(false)}
+        onClose={() => {
+          setCustomizeOpen(false);
+          void playSoundCue('ui_close');
+        }}
+      />
+
+      <SoundsVolumeModal
+        open={soundsOpen}
+        username={session.user.username}
+        userId={session.user.id}
+        accessToken={session.accessToken}
+        soundLibrary={soundLibraryStatus}
+        preferences={soundPrefs}
+        customClips={customSoundClips}
+        onUpdatePreferences={handleUpdateSoundPrefs}
+        onCustomClipChange={(slot, clip) => {
+          setCustomSoundClips((prev) => {
+            const next = { ...prev };
+            if (clip) {
+              next[slot] = clip;
+            } else {
+              delete next[slot];
+            }
+            return next;
+          });
+        }}
+        onResetAll={handleResetSoundSettings}
+        onClose={() => {
+          setSoundsOpen(false);
+          void playSoundCue('ui_close');
+        }}
       />
     </div>
   );

@@ -10,6 +10,7 @@ logs/*.json
 !logs/.gitkeep
 !infra/tiles/.gitkeep
 infra/tiles/regions/
+infra/tiles/sound-library/
 infra/tiles/*.tmp
 coverage/
 .DS_Store

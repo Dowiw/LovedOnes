@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { GroupMemberLocationRow } from '@loved-ones/db';
 import {
   ChatMessage,
+  GroupChatReadCursor,
   GroupPlace,
   GroupRole,
   JwtUserPayload,
@@ -84,6 +85,8 @@ function createInMemoryRealtimeHarness() {
   const locationRemovals: Array<{ groupId: string; userId: string }> = [];
   const presenceBroadcasts: MemberPresenceUpdate[] = [];
   const chatBroadcasts: ChatMessage[] = [];
+  const chatReadBroadcasts: GroupChatReadCursor[] = [];
+  const storedReadCursors = new Map<string, GroupChatReadCursor>();
   const checkinRequestBroadcasts: LocationRequestItem[] = [];
   const checkinResponseBroadcasts: LocationRequestItem[] = [];
   const placeTransitionBroadcasts: PlaceTransitionEvent[] = [];
@@ -203,17 +206,41 @@ function createInMemoryRealtimeHarness() {
     async getGroupMessages(groupId) {
       return storedMessages.filter((m) => m.groupId === groupId);
     },
-    async insertChatMessage(groupId, senderId, senderUsername, content) {
+    async insertChatMessage(groupId, senderId, senderUsername, content, options) {
       const msg: ChatMessage = {
-        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        id: `cccccccc-cccc-4ccc-8ccc-${String(storedMessages.length + 1).padStart(12, '0')}`,
         groupId,
         senderId,
         senderUsername,
         content,
-        createdAt: '2026-11-17T12:00:00.000Z',
+        kind: options?.kind ?? 'text',
+        metadata: options?.metadata ?? null,
+        createdAt: new Date(currentNowMs + storedMessages.length * 1000).toISOString(),
       };
       storedMessages.push(msg);
       return msg;
+    },
+    async upsertChatReadCursor(input) {
+      const msg = storedMessages.find(
+        (m) => m.id === input.lastReadMessageId && m.groupId === input.groupId,
+      );
+      if (!msg) return null;
+      const member = memberships.find(
+        (m) => m.userId === input.userId && m.groupId === input.groupId,
+      );
+      const cursor: GroupChatReadCursor = {
+        groupId: input.groupId,
+        userId: input.userId,
+        username: member?.username ?? 'Member',
+        avatarUrl: null,
+        lastReadMessageId: msg.id,
+        lastReadAt: msg.createdAt,
+      };
+      storedReadCursors.set(`${input.groupId}:${input.userId}`, cursor);
+      return cursor;
+    },
+    async listGroupChatReadCursors(groupId) {
+      return [...storedReadCursors.values()].filter((c) => c.groupId === groupId);
     },
     async createLocationRequest(input) {
       const reqMember = memberships.find(
@@ -382,6 +409,9 @@ function createInMemoryRealtimeHarness() {
     broadcastChatMessage(_groupId, message) {
       chatBroadcasts.push(message);
     },
+    broadcastChatReadUpdated(_groupId, cursor) {
+      chatReadBroadcasts.push(cursor);
+    },
     broadcastLocationRequest(_requesterId, _targetUserId, request) {
       checkinRequestBroadcasts.push(request);
     },
@@ -406,6 +436,7 @@ function createInMemoryRealtimeHarness() {
     locationRemovals,
     presenceBroadcasts,
     chatBroadcasts,
+    chatReadBroadcasts,
     checkinRequestBroadcasts,
     checkinResponseBroadcasts,
     placeTransitionBroadcasts,
@@ -1273,5 +1304,65 @@ describe('RealtimeModule domain interface', () => {
       .at(-1);
     expect(latestExact?.activity).toBe('automotive');
     expect(latestExact?.heading).toBe(0);
+  });
+
+  it('announces shared group places in chat without leaking private places, and tracks read receipts (#50)', async () => {
+    const harness = createInMemoryRealtimeHarness();
+    harness.memberships.push({
+      userId: outsider.id,
+      username: outsider.username,
+      groupId: GROUP_EXACT,
+      role: 'ADMIN',
+      privacy: 'EXACT',
+    });
+
+    // Private place creates zero chat announcements
+    await harness.mod.createPlace(alice, {
+      name: 'Secret Loft',
+      latitude: 52.51,
+      longitude: 13.41,
+      radiusMeters: 100,
+      isPrivate: true,
+    });
+    expect(harness.chatBroadcasts).toHaveLength(0);
+
+    // Shared group place broadcasts structured system announcement into group chat
+    const createdPlace = await harness.mod.createPlace(outsider, {
+      groupId: GROUP_EXACT,
+      name: 'Central Park',
+      latitude: 52.52,
+      longitude: 13.405,
+      radiusMeters: 200,
+      isPrivate: false,
+    });
+    expect(harness.chatBroadcasts).toHaveLength(1);
+    expect(harness.chatBroadcasts[0]?.kind).toBe('system_place_created');
+    expect(harness.chatBroadcasts[0]?.content).toBe('Outsider created Central Park on the map');
+    expect(harness.chatBroadcasts[0]?.metadata).toMatchObject({
+      placeId: createdPlace.id,
+      placeName: 'Central Park',
+    });
+
+    // Normal chat message + read receipt update
+    const sentMsg = await harness.mod.sendChatMessage(alice, {
+      groupId: GROUP_EXACT,
+      content: 'Heading there now',
+    });
+    const cursor = await harness.mod.markMessagesRead(outsider, GROUP_EXACT, {
+      lastReadMessageId: sentMsg.id,
+    });
+    expect(cursor.lastReadMessageId).toBe(sentMsg.id);
+    expect(cursor.username).toBe('Outsider');
+    expect(harness.chatReadBroadcasts).toHaveLength(1);
+
+    const chatWithReceipts = await harness.mod.getGroupChatWithReceipts(alice, GROUP_EXACT);
+    expect(chatWithReceipts.messages).toHaveLength(2);
+    expect(chatWithReceipts.readCursors).toHaveLength(1);
+
+    await expect(
+      harness.mod.markMessagesRead(outsider, GROUP_FUZZED, {
+        lastReadMessageId: sentMsg.id,
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 });

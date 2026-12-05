@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Trash2,
   User,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -35,6 +36,7 @@ interface AccountSettingsModalProps {
   onClose: () => void;
   onSessionUpdated: (next: StoredSession) => void;
   onOpenCustomize?: () => void;
+  onOpenSounds?: () => void;
 }
 
 const AVATAR_SIZE = 192;
@@ -84,6 +86,7 @@ export function AccountSettingsModal({
   onClose,
   onSessionUpdated,
   onOpenCustomize,
+  onOpenSounds,
 }: AccountSettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [securityExpanded, setSecurityExpanded] = useState(false);
@@ -471,23 +474,43 @@ export function AccountSettingsModal({
           </button>
         </form>
 
-        {onOpenCustomize && (
+        {(onOpenCustomize || onOpenSounds) && (
           <>
             <div className="my-4 border-t border-zinc-100 dark:border-zinc-800" />
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenCustomize();
-              }}
-              className="lo-press flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/75 px-3.5 py-2.5 text-left transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800/50 dark:hover:bg-zinc-800"
-            >
-              <span className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                <Palette className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-300" />
-                Personalized Theme &amp; Activity
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
-            </button>
+            <div className="space-y-2">
+              {onOpenCustomize && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCustomize();
+                  }}
+                  className="lo-press flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/75 px-3.5 py-2.5 text-left transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800/50 dark:hover:bg-zinc-800"
+                >
+                  <span className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    <Palette className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-300" />
+                    Personalized Theme &amp; Activity
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                </button>
+              )}
+              {onOpenSounds && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSounds();
+                  }}
+                  className="lo-press flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/75 px-3.5 py-2.5 text-left transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800/50 dark:hover:bg-zinc-800"
+                >
+                  <span className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    <Volume2 className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-300" />
+                    Sounds &amp; Volume
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                </button>
+              )}
+            </div>
           </>
         )}
 

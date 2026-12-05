@@ -4,9 +4,11 @@ export interface GroupDataSnapshot<
   TPlace = unknown,
   TTransition = unknown,
   TReq = unknown,
+  TReadCursor = unknown,
 > {
   locations?: TLoc[];
   messages?: TMsg[];
+  readCursors?: TReadCursor[];
   places?: TPlace[];
   placeTransitions?: TTransition[];
   locationRequests?: TReq[];
