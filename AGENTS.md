@@ -26,6 +26,10 @@ The stack targets Linux, macOS, and Windows (WSL2) workstations as well as `amd6
 - Run `pnpm typecheck`, `pnpm build`, and `pnpm test` before committing changes across packages.
 - Do not bypass Zod validation or privacy mode filtering (`EXACT`, `FUZZED`, `GHOST`) in any client or service layer.
 
+## Responsive UI, Compactness & Layering Discipline
+
+- **Check Compactness & Overlap Across Viewport Sizes:** Whenever adding a new UI element, expanding/resizing an existing component, or introducing controls/modals/drawers, always check layout compactness, safe-area clearance, and z-index layering across **phone, tablet, and desktop** viewports so expanded panels or composers render cleanly on top of background chrome and never get blocked by floating map widgets (e.g., compass/north controls, zoom controls, bottom switchers, or action buttons like Chat Send).
+
 ## Audit Logging Discipline (`/admin` Live Log Terminal)
 
 - **Record Every User & Admin Action:** Every state-changing user action, guest action, and admin action across all services—including `HOST_ADMIN` and Group `ADMIN` actions (auth/onboarding, profile/password/recovery changes, invites, registration approvals/denials, account removals, group/role/privacy changes, tracker tokens, GPS ingestion, chat, check-ins, geofenced places, guest share links, Web Push subscriptions/tests, map downloads/deletions, log retention/pruning, and system updates)—MUST emit a structured `logger.info({ action, userId, username, ... }, humanReadableMessage)` entry through the shared 3-way Pino logger (`@loved-ones/shared/logger`).

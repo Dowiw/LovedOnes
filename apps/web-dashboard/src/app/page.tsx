@@ -4198,7 +4198,9 @@ export default function HomePage() {
       {/* Top-Right Single Inspector Toggle & Floating Tabbed Inspector */}
       <div
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-none absolute bottom-[calc(4.25rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] z-20 flex flex-col items-end gap-2.5 transition-all duration-300 md:bottom-auto md:left-auto md:right-[calc(1rem+var(--lo-safe-right,0px))] md:top-[calc(1rem+var(--lo-safe-top,0px))] md:w-[350px] ${focusFadeClass}`}
+        className={`pointer-events-none absolute bottom-[calc(4.25rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] flex flex-col items-end gap-2.5 transition-all duration-300 md:bottom-auto md:left-auto md:right-[calc(1rem+var(--lo-safe-right,0px))] md:top-[calc(1rem+var(--lo-safe-top,0px))] md:w-[350px] ${
+          rightOpen ? 'z-30' : 'z-20'
+        } ${focusFadeClass}`}
       >
         <div className="lo-float-in pointer-events-auto hidden items-center md:flex">
           <button
@@ -4229,7 +4231,7 @@ export default function HomePage() {
         </div>
 
         {rightOpen && (
-          <div className="lo-float-in pointer-events-auto flex max-h-[min(44dvh,calc(var(--lo-app-height,100dvh)-9.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)))] w-full flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white/95 shadow-[0_16px_44px_rgba(9,9,11,0.1)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 md:max-h-[calc(var(--lo-app-height,100dvh)-8.75rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))]">
+          <div className="lo-float-in pointer-events-auto flex max-h-[min(56dvh,calc(var(--lo-app-height,100dvh)-9.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)))] w-full flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white/95 shadow-[0_16px_44px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 md:max-h-[min(calc(var(--lo-app-height,100dvh)-5.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)),max(18rem,calc(var(--lo-app-height,100dvh)-15.25rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))))]">
             {/* Segmented Pill Tabs */}
             <div className="border-b border-zinc-100 p-2 dark:border-zinc-800">
               <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1 text-[11px] font-semibold dark:bg-zinc-800">
