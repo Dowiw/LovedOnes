@@ -3175,7 +3175,7 @@ export default function HomePage() {
               (featurePolicies.tileDownloadPolicy === 'auto' ||
                 !myTileDownloadRequest.hasRequested ||
                 myTileDownloadRequest.request?.status === 'PENDING'))))) && (
-        <div className="pointer-events-none fixed left-1/2 top-[calc(4rem+var(--lo-safe-top,0px))] z-20 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 md:top-[calc(1rem+var(--lo-safe-top,0px))]">
+        <div className="pointer-events-none fixed left-1/2 top-[calc(4rem+var(--lo-safe-top,0px))] z-20 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 lg:top-[calc(1rem+var(--lo-safe-top,0px))]">
           <div className="lo-float-in pointer-events-auto rounded-xl border border-zinc-200/85 bg-white/95 px-3.5 py-2.5 shadow-[0_12px_32px_rgba(9,9,11,0.1)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
             {activeMapJob ? (
               <div className="space-y-1.5">
@@ -3351,7 +3351,7 @@ export default function HomePage() {
       <div
         ref={leftDockRef}
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-none absolute left-[calc(0.75rem+var(--lo-safe-left,0px))] top-[calc(0.75rem+var(--lo-safe-top,0px))] z-20 flex max-w-[calc(100vw-1.5rem-var(--lo-safe-left,0px)-var(--lo-safe-right,0px))] flex-col gap-2.5 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:top-[calc(1rem+var(--lo-safe-top,0px))] sm:w-[316px] ${focusFadeClass}`}
+        className={`pointer-events-none absolute left-[calc(0.75rem+var(--lo-safe-left,0px))] top-[calc(0.75rem+var(--lo-safe-top,0px))] z-20 flex max-w-[calc(100vw-1.5rem-var(--lo-safe-left,0px)-var(--lo-safe-right,0px))] flex-col gap-2.5 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:top-[calc(1rem+var(--lo-safe-top,0px))] sm:w-[276px] md:w-[304px] lg:w-[316px] ${focusFadeClass}`}
       >
         <div className="lo-float-in pointer-events-auto flex items-center justify-between gap-1.5 rounded-xl border border-zinc-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(9,9,11,0.08)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
           <button
@@ -3363,7 +3363,7 @@ export default function HomePage() {
               setCloseTrailPopoversNonce((n) => n + 1);
               setGroupPopoverOpen((v) => {
                 const next = !v;
-                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
+                if (next && typeof window !== 'undefined' && window.innerWidth < 640) {
                   setRightOpen(false);
                 }
                 return next;
@@ -3423,7 +3423,7 @@ export default function HomePage() {
                 setCloseTrailPopoversNonce((n) => n + 1);
                 setMenuOpen((v) => {
                   const next = !v;
-                  if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
+                  if (next && typeof window !== 'undefined' && window.innerWidth < 640) {
                     setRightOpen(false);
                   }
                   return next;
@@ -3438,33 +3438,6 @@ export default function HomePage() {
               }`}
             >
               <Menu className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setGroupPopoverOpen(false);
-                setMenuOpen(false);
-                setMobileControlsOpen(false);
-                setDesktopMapOptionsOpen(false);
-                setCloseTrailPopoversNonce((n) => n + 1);
-                setRightOpen((v) => !v);
-              }}
-              title="Toggle inspector panel"
-              className={`lo-press relative hidden rounded-lg p-2 transition sm:inline-flex md:hidden ${
-                rightOpen
-                  ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50'
-              }`}
-            >
-              <PanelRight className="h-4 w-4" />
-              {!rightOpen && unreadChatCount + pendingIncomingCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-zinc-950 px-1 text-[9px] font-bold text-white ring-2 ring-white dark:bg-zinc-100 dark:text-zinc-950 dark:ring-zinc-900">
-                  {unreadChatCount + pendingIncomingCount > 9
-                    ? '9+'
-                    : unreadChatCount + pendingIncomingCount}
-                </span>
-              )}
             </button>
           </div>
         </div>
@@ -4198,11 +4171,11 @@ export default function HomePage() {
       {/* Top-Right Single Inspector Toggle & Floating Tabbed Inspector */}
       <div
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-none absolute bottom-[calc(4.25rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] flex flex-col items-end gap-2.5 transition-all duration-300 md:bottom-auto md:left-auto md:right-[calc(1rem+var(--lo-safe-right,0px))] md:top-[calc(1rem+var(--lo-safe-top,0px))] md:w-[350px] ${
+        className={`pointer-events-none absolute bottom-[calc(4.25rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] flex flex-col items-end gap-2.5 transition-all duration-300 sm:bottom-auto sm:left-auto sm:right-[calc(1rem+var(--lo-safe-right,0px))] sm:top-[calc(1rem+var(--lo-safe-top,0px))] sm:w-[316px] md:w-[340px] lg:w-[350px] ${
           rightOpen ? 'z-30' : 'z-20'
         } ${focusFadeClass}`}
       >
-        <div className="lo-float-in pointer-events-auto hidden items-center md:flex">
+        <div className="lo-float-in pointer-events-auto hidden items-center sm:flex">
           <button
             type="button"
             onClick={() => {
@@ -4231,7 +4204,7 @@ export default function HomePage() {
         </div>
 
         {rightOpen && (
-          <div className="lo-float-in pointer-events-auto flex max-h-[min(56dvh,calc(var(--lo-app-height,100dvh)-9.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)))] w-full flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white/95 shadow-[0_16px_44px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 md:max-h-[min(calc(var(--lo-app-height,100dvh)-5.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)),max(18rem,calc(var(--lo-app-height,100dvh)-15.25rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))))]">
+          <div className="lo-float-in pointer-events-auto flex max-h-[min(56dvh,calc(var(--lo-app-height,100dvh)-9.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)))] w-full flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white/95 shadow-[0_16px_44px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:max-h-[min(calc(var(--lo-app-height,100dvh)-5.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)),max(13rem,calc(var(--lo-app-height,100dvh)-18rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))))]">
             {/* Segmented Pill Tabs */}
             <div className="border-b border-zinc-100 p-2 dark:border-zinc-800">
               <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1 text-[11px] font-semibold dark:bg-zinc-800">
@@ -4482,7 +4455,7 @@ export default function HomePage() {
                                         src={url}
                                         alt={att.originalFilename}
                                         loading="lazy"
-                                        className="max-h-48 w-full max-w-[240px] object-cover transition hover:opacity-95"
+                                        className="max-h-40 w-full max-w-[210px] object-cover transition hover:opacity-95 sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
                                       />
                                     </button>
                                   );
@@ -4520,7 +4493,7 @@ export default function HomePage() {
                                       preload="metadata"
                                       playsInline
                                       src={url}
-                                      className="max-h-48 w-full max-w-[240px] rounded-md bg-black"
+                                      className="max-h-40 w-full max-w-[210px] rounded-md bg-black sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
                                     />
                                   );
                                 }
@@ -5192,7 +5165,7 @@ export default function HomePage() {
             setGroupPopoverOpen(false);
             setMobileControlsOpen(false);
             setDesktopMapOptionsOpen(false);
-            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            if (typeof window !== 'undefined' && window.innerWidth < 640) {
               setRightOpen(false);
             }
           }}
@@ -5550,7 +5523,9 @@ export default function HomePage() {
       <div
         ref={desktopControlsRef}
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-none absolute bottom-[calc(1rem+var(--lo-safe-bottom,0px))] right-[calc(1rem+var(--lo-safe-right,0px))] z-20 hidden flex-col items-end gap-2 transition-all duration-300 sm:flex ${focusFadeClass}`}
+        className={`pointer-events-none absolute bottom-[calc(1rem+var(--lo-safe-bottom,0px))] right-[calc(1rem+var(--lo-safe-right,0px))] hidden flex-col items-end gap-2 transition-all duration-300 sm:flex ${
+          desktopMapOptionsOpen ? 'z-30' : 'z-20'
+        } ${focusFadeClass}`}
       >
         {desktopMapOptionsOpen && (
           <div className="lo-float-in pointer-events-auto w-[280px] space-y-3 rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
@@ -5750,7 +5725,7 @@ export default function HomePage() {
               setCloseTrailPopoversNonce((n) => n + 1);
               setDesktopMapOptionsOpen((v) => {
                 const next = !v;
-                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
+                if (next && typeof window !== 'undefined' && window.innerWidth < 640) {
                   setRightOpen(false);
                 }
                 return next;

@@ -475,7 +475,7 @@ export function TrailsTimelapseOverlay({
     <>
       {/* Progressive-Disclosure Top-Center / Top-Left Trails Filter & Trip Explorer (fades out in Focus Mode or when Hamburger/Group popover is open) */}
       <div
-        className={`pointer-events-none fixed left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] top-[calc(4.1rem+var(--lo-safe-top,0px))] z-20 flex flex-col items-start gap-2 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:right-auto sm:top-[calc(4.5rem+var(--lo-safe-top,0px))] sm:w-[316px] ${
+        className={`pointer-events-none fixed left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] top-[calc(4.1rem+var(--lo-safe-top,0px))] z-20 flex flex-col items-start gap-2 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:right-auto sm:top-[calc(4.5rem+var(--lo-safe-top,0px))] sm:w-[276px] md:w-[304px] lg:w-[316px] ${
           topBarHidden ? 'pointer-events-none -translate-y-3 opacity-0 [&_*]:!pointer-events-none' : ''
         }`}
         aria-hidden={topBarHidden}
@@ -853,13 +853,13 @@ export function TrailsTimelapseOverlay({
 
       {/* Bottom-Center Timelapse Player + Clean/Raw/Activity Controls */}
       <div
-        className={`pointer-events-none fixed left-1/2 z-20 flex w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 ${
+        className={`pointer-events-none fixed left-1/2 z-20 flex w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:max-w-[calc(100vw-10rem)] md:max-w-xl ${
           focusMode
             ? 'bottom-[calc(1rem+var(--lo-safe-bottom,0px))] z-30'
             : 'bottom-[calc(4.15rem+var(--lo-safe-bottom,0px))] sm:bottom-[calc(4.5rem+var(--lo-safe-bottom,0px))]'
         } ${
           bottomBarHiddenCompact
-            ? 'max-md:translate-y-3 max-md:opacity-0 max-md:pointer-events-none max-md:[&_*]:!pointer-events-none'
+            ? 'max-sm:translate-y-3 max-sm:opacity-0 max-sm:pointer-events-none max-sm:[&_*]:!pointer-events-none'
             : ''
         } ${
           bottomBarHiddenMedium
