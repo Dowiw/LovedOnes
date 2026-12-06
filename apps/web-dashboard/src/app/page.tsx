@@ -208,6 +208,16 @@ function CompassNorthNeedle({ bearingDeg, className = 'h-4 w-4' }: { bearingDeg:
   );
 }
 
+function formatAudioTimer(durationMs?: number | null): string {
+  const totalSec =
+    typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+      ? Math.max(1, Math.round(durationMs / 1000))
+      : 0;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 function playChatChime() {
   try {
     const AudioCtx =
@@ -319,6 +329,7 @@ export default function HomePage() {
   const [chatDragOver, setChatDragOver] = useState(false);
   const [voiceRecording, setVoiceRecording] = useState(false);
   const [voiceRecordMs, setVoiceRecordMs] = useState(0);
+  const [voiceLevels, setVoiceLevels] = useState<number[]>(() => Array(12).fill(0.08));
   const [lightboxImage, setLightboxImage] = useState<{ url: string; filename: string } | null>(null);
   const chatFileInputRef = useRef<HTMLInputElement | null>(null);
   const voiceRecorderRef = useRef<MediaRecorder | null>(null);
@@ -327,6 +338,9 @@ export default function HomePage() {
   const voiceStartedAtRef = useRef<number>(0);
   const voiceTimerRef = useRef<number | null>(null);
   const voiceCancelOnStopRef = useRef<boolean>(false);
+  const voiceAudioCtxRef = useRef<AudioContext | null>(null);
+  const voiceAnalyserRef = useRef<AnalyserNode | null>(null);
+  const voiceRafRef = useRef<number | null>(null);
 
   const [locationVideos, setLocationVideos] = useState<LocationVideoSnippet[]>([]);
   const [trailsMoments, setTrailsMoments] = useState<LocationVideoSnippet[]>([]);
@@ -2190,6 +2204,15 @@ export default function HomePage() {
   }
 
   function stopVoiceMemoCleanup() {
+    if (voiceRafRef.current !== null) {
+      window.cancelAnimationFrame(voiceRafRef.current);
+      voiceRafRef.current = null;
+    }
+    voiceAnalyserRef.current = null;
+    if (voiceAudioCtxRef.current) {
+      void voiceAudioCtxRef.current.close().catch(() => {});
+      voiceAudioCtxRef.current = null;
+    }
     if (voiceTimerRef.current !== null) {
       window.clearInterval(voiceTimerRef.current);
       voiceTimerRef.current = null;
@@ -2203,6 +2226,7 @@ export default function HomePage() {
     voiceRecorderRef.current = null;
     setVoiceRecording(false);
     setVoiceRecordMs(0);
+    setVoiceLevels(Array(12).fill(0.08));
   }
 
   async function handleStartVoiceMemo() {
@@ -2217,6 +2241,58 @@ export default function HomePage() {
       voiceStreamRef.current = stream;
       voiceChunksRef.current = [];
       voiceCancelOnStopRef.current = false;
+
+      // Live Web Audio amplitude sampler for responsive equalizer feedback bars
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          analyser.smoothingTimeConstant = 0.65;
+          source.connect(analyser);
+          voiceAudioCtxRef.current = ctx;
+          voiceAnalyserRef.current = analyser;
+
+          const freqData = new Uint8Array(analyser.frequencyBinCount);
+          const timeData = new Uint8Array(analyser.fftSize);
+          let lastUiTick = 0;
+
+          const sampleLevels = (now: number) => {
+            if (!voiceAnalyserRef.current) return;
+            if (now - lastUiTick >= 45) {
+              lastUiTick = now;
+              analyser.getByteFrequencyData(freqData);
+              analyser.getByteTimeDomainData(timeData);
+              let sumSq = 0;
+              for (let i = 0; i < timeData.length; i += 1) {
+                const norm = (timeData[i]! - 128) / 128;
+                sumSq += norm * norm;
+              }
+              const rms = Math.sqrt(sumSq / timeData.length);
+              const boost = Math.min(1, rms * 5.2);
+              const nextBars = Array.from({ length: 12 }, (_, idx) => {
+                const bin = freqData[Math.min(freqData.length - 1, idx + 1)] ?? 0;
+                const freqNorm = bin / 255;
+                const centerBias = 1 - Math.abs(idx - 5.5) / 8.5;
+                const combined = Math.max(boost * (0.55 + centerBias * 0.45), freqNorm * 0.9);
+                return Math.max(0.08, Math.min(1, combined));
+              });
+              setVoiceLevels(nextBars);
+            }
+            voiceRafRef.current = window.requestAnimationFrame(sampleLevels);
+          };
+          voiceRafRef.current = window.requestAnimationFrame(sampleLevels);
+        }
+      } catch {
+        // Ignore AudioContext visualizer failures and keep recording working
+      }
       const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
       const mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || '';
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -4503,19 +4579,25 @@ export default function HomePage() {
                                 {bubbleAtts.map((att) => {
                                   const url = getChatAttachmentUrl(m.groupId, att.id);
                                   if (att.kind === 'audio') {
+                                    const isVoiceMemo = att.originalFilename.startsWith('voice-memo-');
+                                    const timerLabel = formatAudioTimer(att.durationMs);
                                     return (
                                       <div
                                         key={att.id}
                                         className="space-y-1 rounded-md bg-black/10 p-1.5 dark:bg-white/10"
                                       >
-                                        <div className="flex items-center justify-between gap-2 text-[10px] opacity-80">
-                                          <span className="truncate font-medium">
-                                            {att.originalFilename}
-                                          </span>
-                                          {typeof att.durationMs === 'number' && att.durationMs > 0 && (
-                                            <span className="font-mono">
-                                              {Math.max(1, Math.round(att.durationMs / 1000))}s
+                                        <div
+                                          className={`flex items-center gap-2 text-[10px] opacity-85 ${
+                                            isVoiceMemo ? 'justify-end' : 'justify-between'
+                                          }`}
+                                        >
+                                          {!isVoiceMemo && (
+                                            <span className="truncate font-medium">
+                                              {att.originalFilename}
                                             </span>
+                                          )}
+                                          {(isVoiceMemo || (typeof att.durationMs === 'number' && att.durationMs > 0)) && (
+                                            <span className="font-mono">{timerLabel}</span>
                                           )}
                                         </div>
                                         <audio
@@ -4590,7 +4672,11 @@ export default function HomePage() {
                           ) : (
                             <FileText className="h-3 w-3 shrink-0" />
                           )}
-                          <span className="truncate">{att.originalFilename}</span>
+                          <span className="truncate">
+                            {att.kind === 'audio' && att.originalFilename.startsWith('voice-memo-')
+                              ? formatAudioTimer(att.durationMs)
+                              : att.originalFilename}
+                          </span>
                           <button
                             type="button"
                             aria-label={`Remove ${att.originalFilename}`}
@@ -4629,77 +4715,100 @@ export default function HomePage() {
                       e.target.value = '';
                     }}
                   />
-                  <button
-                    type="button"
-                    disabled={!activeGroup || voiceRecording}
-                    onClick={() => chatFileInputRef.current?.click()}
-                    title="Attach photo, audio, video, or file"
-                    aria-label="Attach photo or file"
-                    className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-                  >
-                    <Paperclip className="h-3.5 w-3.5" />
-                  </button>
-
                   {!voiceRecording ? (
-                    <button
-                      type="button"
-                      disabled={!activeGroup}
-                      onClick={() => void handleStartVoiceMemo()}
-                      title="Record voice memo"
-                      aria-label="Record voice memo"
-                      className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-                    >
-                      <Mic className="h-3.5 w-3.5" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={!activeGroup}
+                        onClick={() => chatFileInputRef.current?.click()}
+                        title="Attach photo, audio, video, or file"
+                        aria-label="Attach photo or file"
+                        className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                      >
+                        <Paperclip className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!activeGroup}
+                        onClick={() => void handleStartVoiceMemo()}
+                        title="Record voice memo"
+                        aria-label="Record voice memo"
+                        className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                      >
+                        <Mic className="h-3.5 w-3.5" />
+                      </button>
+
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        onPaste={(e) => {
+                          const files = e.clipboardData?.files;
+                          if (files && files.length > 0) {
+                            e.preventDefault();
+                            void uploadFilesToChat(files);
+                          }
+                        }}
+                        disabled={!activeGroup}
+                        placeholder={activeGroup ? 'Message or paste image...' : 'Select a group'}
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-800"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          !activeGroup ||
+                          uploadingAttachmentCount > 0 ||
+                          (!chatInput.trim() && pendingAttachments.length === 0)
+                        }
+                        className="lo-press flex h-8 shrink-0 items-center justify-center rounded-lg bg-zinc-950 px-3 text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   ) : (
-                    <div className="flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300">
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
-                      <span className="font-mono">{Math.floor(voiceRecordMs / 1000)}s</span>
-                      <button
-                        type="button"
-                        onClick={() => handleStopVoiceMemo(false)}
-                        title="Stop and attach voice memo"
-                        className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] text-white hover:bg-rose-500"
+                    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300">
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
+                        <span className="font-mono tabular-nums">{formatAudioTimer(voiceRecordMs)}</span>
+                      </div>
+
+                      <div
+                        aria-hidden="true"
+                        className="flex h-5 min-w-0 flex-1 items-center justify-center gap-[3px] px-1"
                       >
-                        <Square className="inline h-2.5 w-2.5 fill-current" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleStopVoiceMemo(true)}
-                        title="Cancel voice memo"
-                        className="p-0.5 text-rose-500 hover:text-rose-800"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                        {voiceLevels.map((lvl, idx) => (
+                          <span
+                            key={idx}
+                            className="w-[3px] rounded-full bg-rose-500 transition-[height] duration-75 dark:bg-rose-400"
+                            style={{ height: `${Math.max(3, Math.round(lvl * 20))}px` }}
+                          />
+                        ))}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleStopVoiceMemo(false)}
+                          title="Stop and attach voice memo"
+                          aria-label="Stop and attach voice memo"
+                          className="lo-press flex h-6 items-center gap-1 rounded-md bg-rose-600 px-2 text-[10px] font-semibold text-white hover:bg-rose-500"
+                        >
+                          <Square className="h-2.5 w-2.5 fill-current" />
+                          <span>Done</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStopVoiceMemo(true)}
+                          title="Cancel voice memo"
+                          aria-label="Cancel voice memo"
+                          className="rounded-md p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-800 dark:hover:bg-rose-900/50 dark:hover:text-rose-200"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   )}
-
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onPaste={(e) => {
-                      const files = e.clipboardData?.files;
-                      if (files && files.length > 0) {
-                        e.preventDefault();
-                        void uploadFilesToChat(files);
-                      }
-                    }}
-                    disabled={!activeGroup}
-                    placeholder={activeGroup ? 'Message or paste image...' : 'Select a group'}
-                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-800"
-                  />
-                  <button
-                    type="submit"
-                    disabled={
-                      !activeGroup ||
-                      uploadingAttachmentCount > 0 ||
-                      (!chatInput.trim() && pendingAttachments.length === 0)
-                    }
-                    className="lo-press flex h-8 shrink-0 items-center justify-center rounded-lg bg-zinc-950 px-3 text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
                 </form>
               </div>
             )}
