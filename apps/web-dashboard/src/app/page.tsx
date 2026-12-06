@@ -4516,11 +4516,17 @@ export default function HomePage() {
                   {messages.map((m) => {
                     const mine = m.senderId === session.user.id;
                     const atts = m.attachments ?? [];
-                    const visualAtts = atts.filter(
-                      (att) => att.kind === 'image' || att.kind === 'video',
+                    const standaloneAtts = atts.filter(
+                      (att) =>
+                        att.kind === 'image' ||
+                        att.kind === 'video' ||
+                        att.kind === 'audio',
                     );
                     const bubbleAtts = atts.filter(
-                      (att) => att.kind !== 'image' && att.kind !== 'video',
+                      (att) =>
+                        att.kind !== 'image' &&
+                        att.kind !== 'video' &&
+                        att.kind !== 'audio',
                     );
                     return (
                       <div
@@ -4530,9 +4536,9 @@ export default function HomePage() {
                         <div className="text-[10px] text-zinc-400 dark:text-zinc-500">
                           {m.senderUsername} · {new Date(m.createdAt).toLocaleTimeString()}
                         </div>
-                        {visualAtts.length > 0 && (
+                        {standaloneAtts.length > 0 && (
                           <div className={`flex max-w-[88%] flex-col gap-1.5 ${mine ? 'items-end' : 'items-start'}`}>
-                            {visualAtts.map((att) => {
+                            {standaloneAtts.map((att) => {
                               const url = getChatAttachmentUrl(m.groupId, att.id);
                               if (att.kind === 'image') {
                                 return (
@@ -4551,6 +4557,36 @@ export default function HomePage() {
                                       className="block max-h-40 w-full max-w-[210px] rounded-none object-cover transition hover:opacity-95 sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
                                     />
                                   </button>
+                                );
+                              }
+                              if (att.kind === 'audio') {
+                                const isVoiceMemo = att.originalFilename.startsWith('voice-memo-');
+                                const timerLabel = formatAudioTimer(att.durationMs);
+                                return (
+                                  <div
+                                    key={att.id}
+                                    className={`flex flex-col gap-0.5 ${mine ? 'items-end' : 'items-start'}`}
+                                  >
+                                    <div className="flex w-full items-center justify-between gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
+                                      {!isVoiceMemo && (
+                                        <span className="truncate font-medium">
+                                          {att.originalFilename}
+                                        </span>
+                                      )}
+                                      {(isVoiceMemo ||
+                                        (typeof att.durationMs === 'number' && att.durationMs > 0)) && (
+                                        <span className={`font-mono ${isVoiceMemo ? 'ml-auto' : ''}`}>
+                                          {timerLabel}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <audio
+                                      controls
+                                      preload="metadata"
+                                      src={url}
+                                      className="block h-8 w-52 max-w-full"
+                                    />
+                                  </div>
                                 );
                               }
                               return (
@@ -4578,37 +4614,6 @@ export default function HomePage() {
                               <div className="space-y-1.5">
                                 {bubbleAtts.map((att) => {
                                   const url = getChatAttachmentUrl(m.groupId, att.id);
-                                  if (att.kind === 'audio') {
-                                    const isVoiceMemo = att.originalFilename.startsWith('voice-memo-');
-                                    const timerLabel = formatAudioTimer(att.durationMs);
-                                    return (
-                                      <div
-                                        key={att.id}
-                                        className="space-y-1 rounded-md bg-black/10 p-1.5 dark:bg-white/10"
-                                      >
-                                        <div
-                                          className={`flex items-center gap-2 text-[10px] opacity-85 ${
-                                            isVoiceMemo ? 'justify-end' : 'justify-between'
-                                          }`}
-                                        >
-                                          {!isVoiceMemo && (
-                                            <span className="truncate font-medium">
-                                              {att.originalFilename}
-                                            </span>
-                                          )}
-                                          {(isVoiceMemo || (typeof att.durationMs === 'number' && att.durationMs > 0)) && (
-                                            <span className="font-mono">{timerLabel}</span>
-                                          )}
-                                        </div>
-                                        <audio
-                                          controls
-                                          preload="metadata"
-                                          src={url}
-                                          className="h-8 w-52 max-w-full"
-                                        />
-                                      </div>
-                                    );
-                                  }
                                   return (
                                     <a
                                       key={att.id}
