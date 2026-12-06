@@ -734,7 +734,7 @@ export function LocationVideoPlayerModal({
       onClick={onClose}
     >
       <div
-        className="lo-float-in w-full max-w-xl overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+        className="lo-float-in w-full max-w-xl overflow-hidden rounded-none border border-zinc-200/80 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2.5 dark:border-zinc-800">
@@ -867,7 +867,7 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
         src={image.url}
         alt={image.filename}
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[82dvh] max-w-full rounded-xl object-contain shadow-2xl"
+        className="max-h-[82dvh] max-w-full rounded-none object-contain shadow-2xl"
       />
     </div>
   );
