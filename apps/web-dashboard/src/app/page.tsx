@@ -2226,14 +2226,19 @@ export default function HomePage() {
       recorder.onstop = () => {
         const cancelled = voiceCancelOnStopRef.current;
         const durationMs = Math.max(500, Date.now() - voiceStartedAtRef.current);
-        const recMime = recorder.mimeType || 'audio/webm';
+        const recMime = (recorder.mimeType || mimeType || 'audio/webm').split(';')[0]!.trim() || 'audio/webm';
         const ext = recMime.includes('ogg') ? 'ogg' : recMime.includes('mp4') ? 'm4a' : 'webm';
-        const blob = new Blob(voiceChunksRef.current, { type: recMime });
+        const voiceFilename = `voice-memo-${Date.now()}.${ext}`;
+        const voiceFile = new File(voiceChunksRef.current, voiceFilename, { type: recMime });
         stopVoiceMemoCleanup();
-        if (cancelled || blob.size === 0 || !session || !activeGroup) return;
+        if (cancelled || !session || !activeGroup) return;
+        if (voiceFile.size === 0) {
+          setChatAttachmentError('No audio recorded — try recording a little longer.');
+          return;
+        }
         setUploadingAttachmentCount((c) => c + 1);
-        void apiUploadChatAttachment(session.accessToken, activeGroup.id, blob, {
-          filename: `voice-memo-${Date.now()}.${ext}`,
+        void apiUploadChatAttachment(session.accessToken, activeGroup.id, voiceFile, {
+          filename: voiceFilename,
           durationMs,
         })
           .then((att) => {
@@ -4435,103 +4440,116 @@ export default function HomePage() {
                   {messages.map((m) => {
                     const mine = m.senderId === session.user.id;
                     const atts = m.attachments ?? [];
+                    const visualAtts = atts.filter(
+                      (att) => att.kind === 'image' || att.kind === 'video',
+                    );
+                    const bubbleAtts = atts.filter(
+                      (att) => att.kind !== 'image' && att.kind !== 'video',
+                    );
                     return (
                       <div
                         key={m.id}
-                        className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}
+                        className={`flex flex-col gap-1.5 ${mine ? 'items-end' : 'items-start'}`}
                       >
-                        <div className="mb-0.5 text-[10px] text-zinc-400 dark:text-zinc-500">
+                        <div className="text-[10px] text-zinc-400 dark:text-zinc-500">
                           {m.senderUsername} · {new Date(m.createdAt).toLocaleTimeString()}
                         </div>
-                        <div
-                          className={`max-w-[88%] space-y-2 rounded-lg px-3 py-2 text-xs ${
-                            mine
-                              ? 'lo-chat-mine bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                              : 'border border-zinc-200/80 bg-zinc-50 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100'
-                          }`}
-                        >
-                          {atts.length > 0 && (
-                            <div className="space-y-1.5">
-                              {atts.map((att) => {
-                                const url = getChatAttachmentUrl(m.groupId, att.id);
-                                if (att.kind === 'image') {
-                                  return (
-                                    <button
-                                      key={att.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setLightboxImage({ url, filename: att.originalFilename })
-                                      }
-                                      className="block overflow-hidden rounded-md border border-black/10 dark:border-white/10"
-                                    >
-                                      <img
-                                        src={url}
-                                        alt={att.originalFilename}
-                                        loading="lazy"
-                                        className="max-h-40 w-full max-w-[210px] object-cover transition hover:opacity-95 sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
-                                      />
-                                    </button>
-                                  );
-                                }
-                                if (att.kind === 'audio') {
-                                  return (
-                                    <div
-                                      key={att.id}
-                                      className="space-y-1 rounded-md bg-black/10 p-1.5 dark:bg-white/10"
-                                    >
-                                      <div className="flex items-center justify-between gap-2 text-[10px] opacity-80">
-                                        <span className="truncate font-medium">
-                                          {att.originalFilename}
-                                        </span>
-                                        {typeof att.durationMs === 'number' && att.durationMs > 0 && (
-                                          <span className="font-mono">
-                                            {Math.max(1, Math.round(att.durationMs / 1000))}s
-                                          </span>
-                                        )}
-                                      </div>
-                                      <audio
-                                        controls
-                                        preload="metadata"
-                                        src={url}
-                                        className="h-8 w-52 max-w-full"
-                                      />
-                                    </div>
-                                  );
-                                }
-                                if (att.kind === 'video') {
-                                  return (
-                                    <video
-                                      key={att.id}
-                                      controls
-                                      preload="metadata"
-                                      playsInline
-                                      src={url}
-                                      className="max-h-40 w-full max-w-[210px] rounded-md bg-black sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
-                                    />
-                                  );
-                                }
+                        {visualAtts.length > 0 && (
+                          <div className={`flex max-w-[88%] flex-col gap-1.5 ${mine ? 'items-end' : 'items-start'}`}>
+                            {visualAtts.map((att) => {
+                              const url = getChatAttachmentUrl(m.groupId, att.id);
+                              if (att.kind === 'image') {
                                 return (
-                                  <a
+                                  <button
                                     key={att.id}
-                                    href={url}
-                                    download={att.originalFilename}
-                                    className="flex items-center gap-2 rounded-md bg-black/10 px-2.5 py-1.5 text-[11px] hover:bg-black/15 dark:bg-white/10 dark:hover:bg-white/15"
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({ url, filename: att.originalFilename })
+                                    }
+                                    className="block overflow-hidden rounded-none border-0 bg-transparent p-0 focus:outline-none"
                                   >
-                                    <FileText className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="min-w-0 flex-1 truncate font-medium">
-                                      {att.originalFilename}
-                                    </span>
-                                    <span className="shrink-0 font-mono text-[10px] opacity-75">
-                                      {formatBytes(att.byteSize)}
-                                    </span>
-                                    <Download className="h-3 w-3 shrink-0" />
-                                  </a>
+                                    <img
+                                      src={url}
+                                      alt={att.originalFilename}
+                                      loading="lazy"
+                                      className="block max-h-40 w-full max-w-[210px] rounded-none object-cover transition hover:opacity-95 sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
+                                    />
+                                  </button>
                                 );
-                              })}
-                            </div>
-                          )}
-                          {m.content && <div className="whitespace-pre-wrap break-words">{m.content}</div>}
-                        </div>
+                              }
+                              return (
+                                <video
+                                  key={att.id}
+                                  controls
+                                  preload="metadata"
+                                  playsInline
+                                  src={url}
+                                  className="block max-h-40 w-full max-w-[210px] rounded-none bg-transparent sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+                        {(bubbleAtts.length > 0 || m.content) && (
+                          <div
+                            className={`max-w-[88%] space-y-2 rounded-lg px-3 py-2 text-xs ${
+                              mine
+                                ? 'lo-chat-mine bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                                : 'border border-zinc-200/80 bg-zinc-50 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100'
+                            }`}
+                          >
+                            {bubbleAtts.length > 0 && (
+                              <div className="space-y-1.5">
+                                {bubbleAtts.map((att) => {
+                                  const url = getChatAttachmentUrl(m.groupId, att.id);
+                                  if (att.kind === 'audio') {
+                                    return (
+                                      <div
+                                        key={att.id}
+                                        className="space-y-1 rounded-md bg-black/10 p-1.5 dark:bg-white/10"
+                                      >
+                                        <div className="flex items-center justify-between gap-2 text-[10px] opacity-80">
+                                          <span className="truncate font-medium">
+                                            {att.originalFilename}
+                                          </span>
+                                          {typeof att.durationMs === 'number' && att.durationMs > 0 && (
+                                            <span className="font-mono">
+                                              {Math.max(1, Math.round(att.durationMs / 1000))}s
+                                            </span>
+                                          )}
+                                        </div>
+                                        <audio
+                                          controls
+                                          preload="metadata"
+                                          src={url}
+                                          className="h-8 w-52 max-w-full"
+                                        />
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <a
+                                      key={att.id}
+                                      href={url}
+                                      download={att.originalFilename}
+                                      className="flex items-center gap-2 rounded-md bg-black/10 px-2.5 py-1.5 text-[11px] hover:bg-black/15 dark:bg-white/10 dark:hover:bg-white/15"
+                                    >
+                                      <FileText className="h-3.5 w-3.5 shrink-0" />
+                                      <span className="min-w-0 flex-1 truncate font-medium">
+                                        {att.originalFilename}
+                                      </span>
+                                      <span className="shrink-0 font-mono text-[10px] opacity-75">
+                                        {formatBytes(att.byteSize)}
+                                      </span>
+                                      <Download className="h-3 w-3 shrink-0" />
+                                    </a>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {m.content && <div className="whitespace-pre-wrap break-words">{m.content}</div>}
+                          </div>
+                        )}
                       </div>
                     );
                   })}

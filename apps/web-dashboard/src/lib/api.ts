@@ -1426,13 +1426,35 @@ async function requestAuthedFormData<T>(
   accessToken: string,
   formData: FormData,
 ): Promise<T> {
-  const sendWithToken = async (token: string): Promise<Response> =>
-    fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: formData,
-      credentials: 'include',
-    });
+  const sendWithToken = async (token: string): Promise<Response> => {
+    try {
+      return await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+        credentials: 'include',
+      });
+    } catch (firstErr) {
+      // Retry once after brief delay in case a local keep-alive socket or server restarted.
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      try {
+        return await fetch(url, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+          credentials: 'include',
+        });
+      } catch {
+        const msg = firstErr instanceof Error ? firstErr.message : '';
+        if (!msg || /networkerror|failed to fetch|load failed/i.test(msg)) {
+          throw new Error(
+            'Could not reach the server to upload your file. Check your connection and try again.',
+          );
+        }
+        throw firstErr;
+      }
+    }
+  };
 
   const latestStoredToken = loadSession()?.accessToken;
   let res = await sendWithToken(latestStoredToken || accessToken);
@@ -1523,7 +1545,12 @@ export async function apiUploadChatAttachment(
   const { realtimeBase } = getServiceBaseUrls();
   const fd = new FormData();
   const filename = meta?.filename || (file instanceof File ? file.name : 'attachment');
-  fd.append('file', file, filename);
+  const cleanMime = (file.type || '').split(';')[0]?.trim();
+  const uploadPart =
+    file instanceof File && file.type === cleanMime
+      ? file
+      : new File([file], filename, { type: cleanMime || 'application/octet-stream' });
+  fd.append('file', uploadPart, filename);
   if (typeof meta?.width === 'number' && meta.width > 0) {
     fd.append('width', String(Math.round(meta.width)));
   }
