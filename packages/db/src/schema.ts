@@ -5,6 +5,7 @@ import {
   customType,
   doublePrecision,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -125,8 +126,27 @@ export const messages = pgTable('messages', {
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
   content: text('content').notNull(),
+  kind: varchar('kind', { length: 32 }).default('text').notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown> | null>(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const groupChatReadCursors = pgTable(
+  'group_chat_read_cursors',
+  {
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    lastReadMessageId: uuid('last_read_message_id').references(() => messages.id, {
+      onDelete: 'set null',
+    }),
+    lastReadAt: timestamp('last_read_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.groupId, table.userId] })],
+);
 
 export const locationRequests = pgTable('location_requests', {
   id: uuid('id').defaultRandom().primaryKey(),

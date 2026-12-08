@@ -54,11 +54,13 @@ import {
   isPointCoveredByRegions,
   isSafeAvatarUrl,
   isSafeHexColor,
+  mergeChatReadCursor,
   parseInviteInput,
   parseUserCustomization,
   resolveActivityColors,
   resolveFallbackTrailColor,
   resolveInterfaceThemeTokens,
+  resolveMessageDeliveryStatus,
   resolveTrailPointDetails,
   sampleTimelapseFrame,
   sortTrailTrips,
@@ -68,6 +70,8 @@ import {
   WORLD_LAND_GEOJSON,
   type AppVersionInfo,
   type ChatMessage,
+  type ClientChatMessage,
+  type GroupChatReadCursor,
   type GroupPlace,
   type GroupRole,
   type LocationBroadcast,
@@ -265,13 +269,15 @@ export function MobileMapScreen({
   const [activeGroupId, setActiveGroupId] = useState<string>(config.activeGroupId ?? '');
   const [locations, setLocations] = useState<LocationBroadcast[]>([]);
   const [locationsLoading, setLocationsLoading] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ClientChatMessage[]>([]);
+  const [readCursors, setReadCursors] = useState<GroupChatReadCursor[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [chatText, setChatText] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [chatBanner, setChatBanner] = useState<ChatMessage | null>(null);
   const chatOpenRef = useRef(false);
+  const lastMarkedReadRef = useRef<string | null>(null);
   const chatBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notifiedMsgIdsRef = useRef<Set<string>>(new Set());
   chatOpenRef.current = chatOpen;
@@ -360,7 +366,8 @@ export function MobileMapScreen({
   const groupCacheRef = useRef(
     new GroupSnapshotCache<{
       locations?: LocationBroadcast[];
-      messages?: ChatMessage[];
+      messages?: ClientChatMessage[];
+      readCursors?: GroupChatReadCursor[];
       places?: GroupPlace[];
       placeTransitions?: PlaceTransitionEvent[];
     }>(),
@@ -797,6 +804,37 @@ export function MobileMapScreen({
     }, 80);
     return () => clearTimeout(timer);
   }, [chatOpen, messages.length]);
+
+  const chatMessagesById = useMemo(
+    () => new globalThis.Map(messages.map((m) => [m.id, m])),
+    [messages],
+  );
+
+  useEffect(() => {
+    if (!chatOpen || !activeGroup || !serverUrl || !accessToken) return;
+    const latestServerMsg = [...messages]
+      .reverse()
+      .find((m) => m.deliveryState !== 'sending' && m.deliveryState !== 'failed');
+    if (!latestServerMsg) return;
+    if (lastMarkedReadRef.current === latestServerMsg.id) return;
+    lastMarkedReadRef.current = latestServerMsg.id;
+
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('chat:read', {
+        groupId: activeGroup.id,
+        lastReadMessageId: latestServerMsg.id,
+      });
+    } else {
+      void fetch(`${serverUrl}/api/realtime/groups/${activeGroup.id}/messages/read`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ lastReadMessageId: latestServerMsg.id }),
+      }).catch(() => {});
+    }
+  }, [chatOpen, activeGroup, serverUrl, accessToken, messages]);
 
   const chatDisplayItems = useMemo(
     () => groupChatMessagesForDisplay(messages, userProfile?.id),
@@ -1275,7 +1313,18 @@ export function MobileMapScreen({
       setMessages((prev) => {
         if (!isMatchingGroup) return prev;
         if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg];
+        const optIdx = prev.findIndex(
+          (m) =>
+            m.deliveryState === 'sending' &&
+            m.senderId === msg.senderId &&
+            m.content === msg.content,
+        );
+        if (optIdx !== -1) {
+          const next = [...prev];
+          next[optIdx] = { ...msg, deliveryState: 'sent' };
+          return next;
+        }
+        return [...prev, { ...msg, deliveryState: 'sent' }];
       });
 
       if (!isMatchingGroup) return;
@@ -1293,6 +1342,11 @@ export function MobileMapScreen({
           setChatBanner((prev) => (prev?.id === msg.id ? null : prev));
         }, 5500);
       }
+    });
+
+    socket.on('chat:read_updated', (cursor: GroupChatReadCursor) => {
+      if (activeGroup && cursor.groupId !== activeGroup.id) return;
+      setReadCursors((prev) => mergeChatReadCursor(prev, cursor));
     });
 
     socket.on(
@@ -1394,11 +1448,14 @@ export function MobileMapScreen({
 
     if (cached?.messages !== undefined) {
       setMessages(cached.messages);
+      setReadCursors(cached.readCursors ?? []);
       setMessagesLoading(false);
     } else {
       setMessages([]);
+      setReadCursors([]);
       setMessagesLoading(true);
     }
+    lastMarkedReadRef.current = null;
 
     if (cached?.places !== undefined) {
       setPlaces(cached.places);
@@ -1431,11 +1488,16 @@ export function MobileMapScreen({
       headers: { Authorization: `Bearer ${accessToken}` },
     })
       .then((r) => r.json())
-      .then((d: { messages?: ChatMessage[] }) => {
+      .then((d: { messages?: ChatMessage[]; readCursors?: GroupChatReadCursor[] }) => {
         if (cancelled) return;
-        const msgs = d.messages ?? [];
-        groupCacheRef.current.patch(groupId, { messages: msgs });
+        const msgs: ClientChatMessage[] = (d.messages ?? []).map((m) => ({
+          ...m,
+          deliveryState: 'sent',
+        }));
+        const cursors = d.readCursors ?? [];
+        groupCacheRef.current.patch(groupId, { messages: msgs, readCursors: cursors });
         setMessages(msgs);
+        setReadCursors(cursors);
       })
       .catch(() => {})
       .finally(() => {
@@ -2226,9 +2288,28 @@ export function MobileMapScreen({
   async function handleSendChat() {
     if (!activeGroup || !serverUrl || !accessToken) return;
     const trimmed = chatText.trim();
-    const attachmentIds = pendingAttachments.map((a) => a.id);
+    const sentAttachments = pendingAttachments;
+    const attachmentIds = sentAttachments.map((a) => a.id);
     if (!trimmed && attachmentIds.length === 0) return;
     setChatAttachmentError(null);
+
+    const clientTempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimistic: ClientChatMessage = {
+      id: clientTempId,
+      clientTempId,
+      groupId: activeGroup.id,
+      senderId: userProfile?.id ?? '',
+      senderUsername: userProfile?.username ?? 'You',
+      senderAvatarUrl: userProfile?.avatarUrl ?? null,
+      content: trimmed,
+      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
+      kind: 'text',
+      createdAt: new Date().toISOString(),
+      deliveryState: 'sending',
+    };
+    setMessages((prev) => [...prev, optimistic]);
+    setChatText('');
+    setPendingAttachments([]);
 
     if (socketRef.current?.connected) {
       socketRef.current.emit(
@@ -2238,14 +2319,25 @@ export function MobileMapScreen({
           content: trimmed,
           ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
         },
-        (ack?: { ok: boolean; error?: string }) => {
-          if (ack && !ack.ok && ack.error) {
-            setChatAttachmentError(ack.error);
+        (ack?: { ok?: boolean; message?: ChatMessage; error?: string }) => {
+          if (ack?.ok && ack.message) {
+            const persisted = ack.message;
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === persisted.id)) {
+                return prev.filter((m) => m.id !== clientTempId);
+              }
+              return prev.map((m) =>
+                m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
+              );
+            });
+          } else {
+            if (ack?.error) setChatAttachmentError(ack.error);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
+            );
           }
         },
       );
-      setChatText('');
-      setPendingAttachments([]);
       return;
     }
 
@@ -2268,11 +2360,20 @@ export function MobileMapScreen({
       if (!res.ok || !data.message) {
         throw new Error(data.error || `Send failed (HTTP ${res.status})`);
       }
-      setMessages((prev) => (prev.some((m) => m.id === data.message!.id) ? prev : [...prev, data.message!]));
-      setChatText('');
-      setPendingAttachments([]);
+      const persisted = data.message;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === persisted.id)) {
+          return prev.filter((m) => m.id !== clientTempId);
+        }
+        return prev.map((m) =>
+          m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
+        );
+      });
     } catch (err) {
       setChatAttachmentError(err instanceof Error ? err.message : 'Failed to send message');
+      setMessages((prev) =>
+        prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
+      );
     }
   }
 
@@ -5510,9 +5611,74 @@ export function MobileMapScreen({
                   </View>
                 ) : (
                   chatDisplayItems.map((item) => {
+                    if (item.isSystemAnnouncement) {
+                      const placeMeta = item.message.metadata;
+                      return (
+                        <View key={item.message.id}>
+                          {item.showDateSeparator && (
+                            <View style={styles.dateSeparator}>
+                              <Text style={styles.dateSeparatorText}>{item.dateLabel}</Text>
+                            </View>
+                          )}
+                          <View style={styles.dateSeparator}>
+                            <TouchableOpacity
+                              activeOpacity={0.75}
+                              onPress={() => {
+                                if (placeMeta?.placeId) {
+                                  setSelectedPlaceId(placeMeta.placeId);
+                                }
+                                if (
+                                  typeof placeMeta?.latitude === 'number' &&
+                                  typeof placeMeta?.longitude === 'number'
+                                ) {
+                                  programmaticCameraMoveUntilRef.current = Date.now() + 900;
+                                  cameraRef.current?.flyTo({
+                                    center: [placeMeta.longitude, placeMeta.latitude],
+                                    zoom: 15,
+                                    duration: 600,
+                                  });
+                                }
+                                setChatOpen(false);
+                              }}
+                              style={[
+                                styles.dateSeparatorText,
+                                { borderWidth: 1, borderColor: ui.border, paddingVertical: 6 },
+                              ]}
+                            >
+                              <Text style={{ color: ui.ink, fontSize: 12, fontWeight: '600' }}>
+                                📍 {item.message.content}
+                                {item.compactTime ? ` · ${item.compactTime}` : ''}
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      );
+                    }
+
                     const avatarUri = isSafeAvatarUrl(item.message.senderAvatarUrl)
                       ? item.message.senderAvatarUrl
                       : null;
+                    const receipt = item.isMine
+                      ? resolveMessageDeliveryStatus(
+                          item.message,
+                          readCursors,
+                          userProfile?.id,
+                          chatMessagesById,
+                        )
+                      : null;
+                    const receiptLabel =
+                      receipt?.status === 'sending'
+                        ? `${item.compactTime ? `${item.compactTime} · ` : ''}Sending…`
+                        : receipt?.status === 'failed'
+                          ? 'Failed to send'
+                          : receipt?.status === 'read'
+                            ? `${item.compactTime ? `${item.compactTime} · ` : ''}✓✓ Read by ${receipt.readers
+                                .slice(0, 2)
+                                .map((r) => r.username)
+                                .join(', ')}${
+                                receipt.readers.length > 2 ? ` +${receipt.readers.length - 2}` : ''
+                              }`
+                            : `${item.compactTime ? `${item.compactTime} · ` : ''}✓ Sent`;
                     return (
                       <View key={item.message.id}>
                         {item.showDateSeparator && (
@@ -5705,14 +5871,14 @@ export function MobileMapScreen({
                                 </Text>
                               ) : null}
                             </View>
-                            {(item.isMine || !item.showSenderHeader) && item.compactTime ? (
+                            {(item.isMine || (!item.showSenderHeader && item.compactTime)) ? (
                               <Text
                                 style={[
                                   styles.chatTimeFooter,
                                   item.isMine && styles.chatTimeFooterMine,
                                 ]}
                               >
-                                {item.isMine ? `${item.compactTime} · Sent` : item.compactTime}
+                                {item.isMine ? receiptLabel : item.compactTime}
                               </Text>
                             ) : null}
                           </View>

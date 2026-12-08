@@ -19,6 +19,13 @@ import {
   CreateRegistrationRequestSchema,
   DEFAULT_FEATURE_POLICIES,
   DEFAULT_USER_CUSTOMIZATION,
+  DEFAULT_SOUND_PREFERENCES,
+  createCueCooldownTracker,
+  resolveSoundSlotEffectiveSource,
+  SOUND_CUSTOM_MAX_BYTES,
+  SoundPreferencesSchema,
+  UISFX_PACKS,
+  validateCustomSoundUpload,
   detectExternalMapPlatform,
   evaluateClientVersion,
   FeaturePoliciesSchema,
@@ -59,8 +66,10 @@ import {
   resolveFallbackTrailColor,
   resolveInterfaceThemeTokens,
   resolveMemberPresenceStatus,
+  resolveMessageDeliveryStatus,
   resolveSegmentActivityMode,
   resolveTrailPointDetails,
+  mergeChatReadCursor,
   TRAIL_ACTIVITY_META,
   RespondLocationRequestSchema,
   serializeSavedMapViewport,
@@ -1932,27 +1941,31 @@ describe('@loved-ones/shared', () => {
     expect(cache.get('group-b')).toBeUndefined();
   });
 
-  it('validates Host Admin feature policies (#55) and scheduled system updates (#49)', () => {
+  it('validates Host Admin feature policies (#55/#56) and scheduled system updates (#49)', () => {
     expect(DEFAULT_FEATURE_POLICIES).toEqual({
       shareLinksEnabled: true,
       trackerTokensEnabled: true,
       tileDownloadPolicy: 'auto',
+      soundLibraryEnabled: false,
       updatedAt: null,
     });
     expect(FeaturePoliciesSchema.parse({})).toEqual({
       shareLinksEnabled: true,
       trackerTokensEnabled: true,
       tileDownloadPolicy: 'auto',
+      soundLibraryEnabled: false,
     });
     expect(UpdateFeaturePoliciesSchema.safeParse({}).success).toBe(false);
     expect(
       UpdateFeaturePoliciesSchema.parse({
         shareLinksEnabled: false,
         tileDownloadPolicy: 'manual',
+        soundLibraryEnabled: true,
       }),
     ).toEqual({
       shareLinksEnabled: false,
       tileDownloadPolicy: 'manual',
+      soundLibraryEnabled: true,
     });
     expect(
       UpdateFeaturePoliciesSchema.safeParse({ tileDownloadPolicy: 'invalid' }).success,
@@ -1972,5 +1985,85 @@ describe('@loved-ones/shared', () => {
       runAt: '2026-11-28T03:00:00.000Z',
       rebuildEvenIfCurrent: true,
     });
+  });
+
+  it('resolves chat delivery statuses (sending -> sent -> read) and merges read cursors (#50)', () => {
+    const m1 = {
+      id: '11111111-1111-4111-8111-111111111111',
+      senderId: 'user-a',
+      createdAt: '2026-12-02T10:00:00.000Z',
+    };
+    const m2 = {
+      id: '22222222-2222-4222-8222-222222222222',
+      senderId: 'user-a',
+      createdAt: '2026-12-02T10:05:00.000Z',
+    };
+    const byId = new Map([
+      [m1.id, m1],
+      [m2.id, m2],
+    ]);
+
+    expect(
+      resolveMessageDeliveryStatus({ ...m1, deliveryState: 'sending' }, [], 'user-a', byId).status,
+    ).toBe('sending');
+    expect(
+      resolveMessageDeliveryStatus({ ...m1, deliveryState: 'failed' }, [], 'user-a', byId).status,
+    ).toBe('failed');
+    expect(resolveMessageDeliveryStatus(m1, [], 'user-a', byId)).toEqual({
+      status: 'sent',
+      readers: [],
+    });
+
+    const cursors = mergeChatReadCursor([], {
+      groupId: 'g1',
+      userId: 'user-b',
+      username: 'Bob',
+      avatarUrl: null,
+      lastReadMessageId: m1.id,
+      lastReadAt: m1.createdAt,
+    });
+    expect(resolveMessageDeliveryStatus(m1, cursors, 'user-a', byId).status).toBe('read');
+    expect(resolveMessageDeliveryStatus(m2, cursors, 'user-a', byId).status).toBe('sent');
+  });
+
+  it('validates UI SFX packs, sound preferences, slot resolution, uploads, and cooldowns (#56)', () => {
+    expect(UISFX_PACKS).toHaveLength(12);
+    expect(SoundPreferencesSchema.parse({})).toEqual(DEFAULT_SOUND_PREFERENCES);
+
+    expect(resolveSoundSlotEffectiveSource('pack', false, false)).toBe('builtin');
+    expect(resolveSoundSlotEffectiveSource('pack', true, false)).toBe('pack');
+    expect(resolveSoundSlotEffectiveSource('custom', false, false)).toBe('builtin');
+    expect(resolveSoundSlotEffectiveSource('custom', false, true)).toBe('custom');
+    expect(resolveSoundSlotEffectiveSource('mute', true, true)).toBe('mute');
+
+    expect(
+      validateCustomSoundUpload({
+        fileName: 'chime.mp3',
+        mimeType: 'audio/mpeg',
+        sizeBytes: SOUND_CUSTOM_MAX_BYTES,
+        durationSeconds: 3,
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateCustomSoundUpload({
+        fileName: 'big.wav',
+        mimeType: 'audio/wav',
+        sizeBytes: SOUND_CUSTOM_MAX_BYTES + 1,
+        durationSeconds: 1,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateCustomSoundUpload({
+        fileName: 'long.ogg',
+        mimeType: 'audio/ogg',
+        sizeBytes: 1024,
+        durationSeconds: 5.5,
+      }).ok,
+    ).toBe(false);
+
+    const tracker = createCueCooldownTracker();
+    expect(tracker.canPlay('media_seek', 100, 1000)).toBe(true);
+    expect(tracker.canPlay('media_seek', 100, 1050)).toBe(false);
+    expect(tracker.canPlay('media_seek', 100, 1105)).toBe(true);
   });
 });

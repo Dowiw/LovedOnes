@@ -365,6 +365,16 @@ describe('@loved-ones/mobile-app', () => {
     const grouped = groupChatMessagesForDisplay(
       [
         {
+          id: 'm0',
+          groupId: 'g1',
+          senderId: 'u-kb',
+          senderUsername: 'KB',
+          senderAvatarUrl: null,
+          content: 'KB created Studio on the map',
+          kind: 'system_place_created',
+          createdAt: '2026-11-19T20:55:00.000Z',
+        },
+        {
           id: 'm1',
           groupId: 'g1',
           senderId: 'u-kb',
@@ -405,18 +415,23 @@ describe('@loved-ones/mobile-app', () => {
       now,
     );
 
-    expect(grouped).toHaveLength(4);
+    expect(grouped).toHaveLength(5);
+    expect(grouped[0].isSystemAnnouncement).toBe(true);
+    expect(grouped[0].isMine).toBe(false);
     expect(grouped[0].showDateSeparator).toBe(true);
     expect(grouped[0].dateLabel).toBe('Yesterday');
-    expect(grouped[0].showSenderHeader).toBe(true);
-    expect(grouped[0].senderInitials).toBe('KB');
-    expect(grouped[1].showDateSeparator).toBe(true);
-    expect(grouped[1].dateLabel).toBe('Today');
+    expect(grouped[0].showSenderHeader).toBe(false);
+    expect(grouped[1].showDateSeparator).toBe(false);
+    expect(grouped[1].dateLabel).toBe('Yesterday');
     expect(grouped[1].showSenderHeader).toBe(true);
-    expect(grouped[2].showSenderHeader).toBe(false);
-    expect(grouped[3].isMine).toBe(true);
+    expect(grouped[1].senderInitials).toBe('KB');
+    expect(grouped[2].showDateSeparator).toBe(true);
+    expect(grouped[2].dateLabel).toBe('Today');
+    expect(grouped[2].showSenderHeader).toBe(true);
     expect(grouped[3].showSenderHeader).toBe(false);
-    expect(grouped[3].compactTime).toMatch(/^\d{2}:\d{2}$/);
+    expect(grouped[4].isMine).toBe(true);
+    expect(grouped[4].showSenderHeader).toBe(false);
+    expect(grouped[4].compactTime).toMatch(/^\d{2}:\d{2}$/);
   });
 
   it('supports lovedones:// deep links and preserves serverUrl on sign-out', async () => {

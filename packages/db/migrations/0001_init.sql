@@ -381,3 +381,18 @@ CREATE TABLE IF NOT EXISTS location_video_snippet_groups (
 
 CREATE INDEX IF NOT EXISTS idx_location_video_snippet_groups_group
     ON location_video_snippet_groups (group_id, snippet_id);
+
+ALTER TABLE messages
+    ADD COLUMN IF NOT EXISTS kind VARCHAR(32) NOT NULL DEFAULT 'text',
+    ADD COLUMN IF NOT EXISTS metadata JSONB NULL;
+
+CREATE TABLE IF NOT EXISTS group_chat_read_cursors (
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    last_read_message_id UUID NULL REFERENCES messages(id) ON DELETE SET NULL,
+    last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (group_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_chat_read_cursors_group
+    ON group_chat_read_cursors (group_id, last_read_at DESC);

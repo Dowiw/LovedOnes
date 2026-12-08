@@ -10,9 +10,12 @@ import {
   applyPrivacyFuzzing,
   BoundingBox,
   ChatMessage,
+  ChatMessageKind,
+  ChatMessageMetadata,
   CreateGroupPlaceSchema,
   CreateLocationRequestSchema,
   CreateLocationVideoSnippetSchema,
+  GroupChatReadCursor,
   GroupPlace,
   GroupRole,
   haversineMeters,
@@ -24,6 +27,7 @@ import {
   LocationRequestItem,
   LocationSnapshotQuerySchema,
   LocationVideoSnippet,
+  MarkChatReadSchema,
   MatchedUserTrail,
   MemberPresenceUpdate,
   MotionActivity,
@@ -76,7 +80,13 @@ export interface RealtimeStore {
     senderId: string,
     senderUsername: string,
     content: string,
-    attachmentIds?: readonly string[],
+    attachmentIdsOrOptions?:
+      | readonly string[]
+      | {
+          attachmentIds?: readonly string[];
+          kind?: ChatMessageKind;
+          metadata?: ChatMessageMetadata | null;
+        },
   ): Promise<ChatMessage>;
   insertLocationVideoSnippet?(input: {
     id?: string;
@@ -106,6 +116,12 @@ export interface RealtimeStore {
     groupIds: string[];
     userId: string;
   } | null>;
+  upsertChatReadCursor?(input: {
+    groupId: string;
+    userId: string;
+    lastReadMessageId: string;
+  }): Promise<GroupChatReadCursor | null>;
+  listGroupChatReadCursors?(groupId: string): Promise<GroupChatReadCursor[]>;
   createLocationRequest(input: {
     groupId: string;
     requesterId: string;
@@ -162,6 +178,7 @@ export interface RealtimeBroadcaster {
   broadcastLocationRemoved?(groupId: string, userId: string): void;
   broadcastPresenceUpdate?(groupId: string, update: MemberPresenceUpdate): void;
   broadcastChatMessage(groupId: string, message: ChatMessage): void;
+  broadcastChatReadUpdated?(groupId: string, cursor: GroupChatReadCursor): void;
   broadcastLocationRequest(
     requesterId: string,
     targetUserId: string,
@@ -961,6 +978,49 @@ export class RealtimeModule {
     return this.store.getGroupMessages(groupId, 100);
   }
 
+  async getGroupChatWithReceipts(
+    user: JwtUserPayload,
+    groupId: string,
+  ): Promise<{ messages: ChatMessage[]; readCursors: GroupChatReadCursor[] }> {
+    if (!(await this.store.isGroupMember(user.id, groupId))) {
+      throw new DomainError(403, 'Not a member of this group');
+    }
+    const [messages, readCursors] = await Promise.all([
+      this.store.getGroupMessages(groupId, 100),
+      this.store.listGroupChatReadCursors
+        ? this.store.listGroupChatReadCursors(groupId)
+        : Promise.resolve([]),
+    ]);
+    return { messages, readCursors };
+  }
+
+  async markMessagesRead(
+    user: JwtUserPayload,
+    groupId: string,
+    rawInput: unknown,
+  ): Promise<GroupChatReadCursor> {
+    const parsed = MarkChatReadSchema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      throw new DomainError(400, 'Invalid read receipt payload', parsed.error.flatten());
+    }
+    if (!(await this.store.isGroupMember(user.id, groupId))) {
+      throw new DomainError(403, 'Not a member of this group');
+    }
+    if (!this.store.upsertChatReadCursor) {
+      throw new DomainError(501, 'Read receipts not configured on store');
+    }
+    const cursor = await this.store.upsertChatReadCursor({
+      groupId,
+      userId: user.id,
+      lastReadMessageId: parsed.data.lastReadMessageId,
+    });
+    if (!cursor) {
+      throw new DomainError(404, 'Message not found in this group');
+    }
+    this.broadcaster.broadcastChatReadUpdated?.(groupId, cursor);
+    return cursor;
+  }
+
   async sendChatMessage(user: JwtUserPayload, rawInput: unknown): Promise<ChatMessage> {
     const parsed = SendMessageSchema.safeParse(rawInput);
     if (!parsed.success) {
@@ -1150,6 +1210,30 @@ export class RealtimeModule {
     });
     const allPlaces = await this.store.listGroupPlaces(groupId);
     this.broadcaster.broadcastPlacesUpdated(groupId, allPlaces);
+
+    // Announce shared group Place creation automatically in group chat (never for private places)
+    if (!place.isPrivate) {
+      const profile = (await this.store.getUserProfile?.(user.id).catch(() => null)) ?? null;
+      const actorName = profile?.username ?? user.username;
+      const announcement = await this.store.insertChatMessage(
+        groupId,
+        user.id,
+        actorName,
+        `${actorName} created ${place.name} on the map`,
+        {
+          kind: 'system_place_created',
+          metadata: {
+            placeId: place.id,
+            placeName: place.name,
+            latitude: place.latitude,
+            longitude: place.longitude,
+            radiusMeters: place.radiusMeters,
+          },
+        },
+      );
+      this.broadcaster.broadcastChatMessage(groupId, announcement);
+    }
+
     return place;
   }
 

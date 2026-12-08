@@ -11,6 +11,7 @@ import {
   type DatabaseBreakdown,
   type DatabaseTableBreakdown,
   type FeaturePolicies,
+  type GroupChatReadCursor,
   type GroupPlace,
   type GroupRole,
   type LocationPoint,
@@ -2946,4 +2947,102 @@ export async function getMediaDatabaseSummary(
     snippetCount,
     storageDir: storageDir ?? null,
   };
+}
+
+/**
+ * Advances (monotonically) a group member's chat read cursor to `lastReadMessageId`
+ * and returns the persisted cursor with public reader profile fields, or `null` if
+ * the target message does not belong to `groupId`.
+ */
+export async function upsertChatReadCursorRecord(
+  pool: pg.Pool,
+  input: {
+    groupId: string;
+    userId: string;
+    lastReadMessageId: string;
+  },
+): Promise<GroupChatReadCursor | null> {
+  const msgCheck = await pool.query<{ id: string; created_at: Date }>(
+    `SELECT id, created_at
+     FROM messages
+     WHERE id = $1 AND group_id = $2
+     LIMIT 1`,
+    [input.lastReadMessageId, input.groupId],
+  );
+  const target = msgCheck.rows[0];
+  if (!target) return null;
+
+  await pool.query(
+    `INSERT INTO group_chat_read_cursors (group_id, user_id, last_read_message_id, last_read_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (group_id, user_id) DO UPDATE
+     SET last_read_message_id = CASE
+           WHEN COALESCE(
+             (SELECT m.created_at FROM messages m WHERE m.id = group_chat_read_cursors.last_read_message_id),
+             to_timestamp(0)
+           ) <= EXCLUDED.last_read_at
+             THEN EXCLUDED.last_read_message_id
+           ELSE group_chat_read_cursors.last_read_message_id
+         END,
+         last_read_at = GREATEST(group_chat_read_cursors.last_read_at, EXCLUDED.last_read_at)`,
+    [input.groupId, input.userId, target.id, target.created_at],
+  );
+
+  const rowRes = await pool.query<{
+    group_id: string;
+    user_id: string;
+    username: string;
+    avatar_url: string | null;
+    last_read_message_id: string | null;
+    last_read_at: Date;
+  }>(
+    `SELECT c.group_id, c.user_id, u.username, u.avatar_url,
+            c.last_read_message_id, c.last_read_at
+     FROM group_chat_read_cursors c
+     JOIN users u ON u.id = c.user_id
+     WHERE c.group_id = $1 AND c.user_id = $2
+     LIMIT 1`,
+    [input.groupId, input.userId],
+  );
+  const row = rowRes.rows[0];
+  if (!row) return null;
+  return {
+    groupId: row.group_id,
+    userId: row.user_id,
+    username: row.username,
+    avatarUrl: row.avatar_url ?? null,
+    lastReadMessageId: row.last_read_message_id,
+    lastReadAt: row.last_read_at.toISOString(),
+  };
+}
+
+export async function listGroupChatReadCursors(
+  pool: pg.Pool,
+  groupId: string,
+): Promise<GroupChatReadCursor[]> {
+  const res = await pool.query<{
+    group_id: string;
+    user_id: string;
+    username: string;
+    avatar_url: string | null;
+    last_read_message_id: string | null;
+    last_read_at: Date;
+  }>(
+    `SELECT c.group_id, c.user_id, u.username, u.avatar_url,
+            c.last_read_message_id, c.last_read_at
+     FROM group_chat_read_cursors c
+     JOIN users u ON u.id = c.user_id
+     JOIN group_memberships gm ON gm.group_id = c.group_id AND gm.user_id = c.user_id
+     WHERE c.group_id = $1
+     ORDER BY c.last_read_at DESC`,
+    [groupId],
+  );
+  return res.rows.map((row) => ({
+    groupId: row.group_id,
+    userId: row.user_id,
+    username: row.username,
+    avatarUrl: row.avatar_url ?? null,
+    lastReadMessageId: row.last_read_message_id,
+    lastReadAt: row.last_read_at.toISOString(),
+  }));
 }

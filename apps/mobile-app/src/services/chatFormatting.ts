@@ -1,8 +1,9 @@
-import type { ChatMessage } from '@loved-ones/shared';
+import type { ClientChatMessage } from '@loved-ones/shared';
 
 export interface FormattedChatListItem {
-  message: ChatMessage;
+  message: ClientChatMessage;
   isMine: boolean;
+  isSystemAnnouncement: boolean;
   showDateSeparator: boolean;
   dateLabel: string;
   showSenderHeader: boolean;
@@ -48,7 +49,7 @@ function computeInitials(username: string): string {
  * sent vs received flags, and compact local timestamps.
  */
 export function groupChatMessagesForDisplay(
-  messages: readonly ChatMessage[],
+  messages: readonly ClientChatMessage[],
   currentUserId: string | null | undefined,
   now = new Date(),
 ): FormattedChatListItem[] {
@@ -60,12 +61,15 @@ export function groupChatMessagesForDisplay(
     const createdDate = new Date(message.createdAt);
     const currentDay = Number.isNaN(createdDate.getTime()) ? 'invalid' : dayKey(createdDate);
     const showDateSeparator = prevDayKey !== currentDay;
-    const isMine = Boolean(currentUserId && message.senderId === currentUserId);
-    const showSenderHeader = !isMine && (showDateSeparator || prevSenderId !== message.senderId);
+    const isSystemAnnouncement = message.kind === 'system_place_created';
+    const isMine = !isSystemAnnouncement && Boolean(currentUserId && message.senderId === currentUserId);
+    const showSenderHeader =
+      !isSystemAnnouncement && !isMine && (showDateSeparator || prevSenderId !== message.senderId);
 
     items.push({
       message,
       isMine,
+      isSystemAnnouncement,
       showDateSeparator,
       dateLabel: formatDayLabel(createdDate, now),
       showSenderHeader,
@@ -74,7 +78,7 @@ export function groupChatMessagesForDisplay(
     });
 
     prevDayKey = currentDay;
-    prevSenderId = message.senderId;
+    prevSenderId = isSystemAnnouncement ? null : message.senderId;
   }
 
   return items;

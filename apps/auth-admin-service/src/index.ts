@@ -79,6 +79,10 @@ import {
   MapRegionsModule,
   MapRegionsModuleOptions,
 } from './domain/map-regions-module.js';
+import {
+  SoundLibraryModule,
+  SoundLibraryModuleOptions,
+} from './domain/sound-library-module.js';
 import { RegistrationRequestModule } from './domain/registration-request-module.js';
 import {
   SystemUpdateDriver,
@@ -96,6 +100,7 @@ export interface AuthAdminOptions {
   publicServerUrl?: string;
   emailSender?: EmailSender;
   mapRegions?: MapRegionsModuleOptions;
+  soundLibrary?: SoundLibraryModuleOptions;
   systemUpdater?: {
     driver?: SystemUpdateDriver;
     updaterUrl?: string;
@@ -335,6 +340,18 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
     },
   });
   await systemUpdater.initScheduleTimer();
+
+  const soundLibrary = new SoundLibraryModule({
+    soundDir:
+      options.soundLibrary?.soundDir ??
+      process.env.SOUND_LIBRARY_DIR ??
+      path.join(mapRegions.tilesDir, 'sound-library'),
+    tarballUrl: options.soundLibrary?.tarballUrl,
+    downloader: options.soundLibrary?.downloader,
+    onLog: (level, msg, meta) => {
+      loggerHandle.logger[level](meta ?? {}, msg);
+    },
+  });
 
   const app = Fastify({ logger: false, bodyLimit: 3 * 1024 * 1024, trustProxy: true });
   await app.register(cors, () =>
@@ -1383,10 +1400,102 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         getFeaturePolicies(pool),
         systemUpdater.getScheduledUpdate(),
       ]);
+      const soundStatus = soundLibrary.getStatus(policies.soundLibraryEnabled);
       return {
         policies,
+        soundLibrary: soundStatus,
         scheduledUpdateFor: scheduled?.scheduledFor ?? null,
       };
+    },
+  );
+
+  app.get(
+    '/api/auth/sound-library/status',
+    { preHandler: [requireAuth] },
+    async () => {
+      const policies = await getFeaturePolicies(pool);
+      return {
+        status: soundLibrary.getStatus(policies.soundLibraryEnabled),
+      };
+    },
+  );
+
+  app.get(
+    '/api/auth/sound-library/sounds/:pack/:fileName',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const policies = await getFeaturePolicies(pool);
+      if (!policies.soundLibraryEnabled) {
+        return reply.code(403).send({ error: 'UI SFX sound library is disabled by Host Admin' });
+      }
+      const { pack, fileName } = request.params as { pack: string; fileName: string };
+      const asset = await soundLibrary.readSoundAsset(pack, fileName);
+      if (!asset) {
+        return reply.code(404).send({ error: 'Sound cue asset not found' });
+      }
+      reply.header('Content-Type', asset.contentType);
+      reply.header('Cache-Control', 'private, max-age=86400');
+      return reply.send(asset.buffer);
+    },
+  );
+
+  app.get(
+    '/api/admin/sound-library',
+    { preHandler: [requireHostAdmin] },
+    async () => {
+      const policies = await getFeaturePolicies(pool);
+      return {
+        status: soundLibrary.getStatus(policies.soundLibraryEnabled),
+      };
+    },
+  );
+
+  app.post(
+    '/api/admin/sound-library/download',
+    { preHandler: [requireHostAdmin] },
+    async (request: AuthenticatedRequest, reply) => {
+      const actor = request.authUser!;
+      const policies = await getFeaturePolicies(pool);
+      const status = await soundLibrary.startDownload(policies.soundLibraryEnabled);
+      loggerHandle.logger.info(
+        {
+          action: 'admin.sound_library_download_started',
+          userId: actor.id,
+          username: actor.username,
+          status: status.status,
+        },
+        `${actor.username} initiated UI SFX sound pack download`,
+      );
+      return reply.code(202).send({ status });
+    },
+  );
+
+  app.delete(
+    '/api/admin/sound-library',
+    { preHandler: [requireHostAdmin] },
+    async (request: AuthenticatedRequest) => {
+      const actor = request.authUser!;
+      let policies = await getFeaturePolicies(pool);
+      if (policies.soundLibraryEnabled) {
+        policies = await setFeaturePolicies(
+          pool,
+          {
+            ...policies,
+            soundLibraryEnabled: false,
+          },
+          actor.id,
+        );
+      }
+      const status = await soundLibrary.deletePacks(policies.soundLibraryEnabled);
+      loggerHandle.logger.info(
+        {
+          action: 'admin.sound_library_deleted',
+          userId: actor.id,
+          username: actor.username,
+        },
+        `${actor.username} removed downloaded UI SFX sound packs`,
+      );
+      return { status, policies };
     },
   );
 
@@ -1415,6 +1524,7 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
           shareLinksEnabled: parsed.data.shareLinksEnabled ?? current.shareLinksEnabled,
           trackerTokensEnabled: parsed.data.trackerTokensEnabled ?? current.trackerTokensEnabled,
           tileDownloadPolicy: parsed.data.tileDownloadPolicy ?? current.tileDownloadPolicy,
+          soundLibraryEnabled: parsed.data.soundLibraryEnabled ?? current.soundLibraryEnabled,
         },
         actor.id,
       );
@@ -1426,8 +1536,9 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
           shareLinksEnabled: next.shareLinksEnabled,
           trackerTokensEnabled: next.trackerTokensEnabled,
           tileDownloadPolicy: next.tileDownloadPolicy,
+          soundLibraryEnabled: next.soundLibraryEnabled,
         },
-        `${actor.username} updated Host Admin feature policies (shareLinks=${next.shareLinksEnabled ? 'on' : 'off'}, trackerTokens=${next.trackerTokensEnabled ? 'on' : 'off'}, tileDownload=${next.tileDownloadPolicy})`,
+        `${actor.username} updated Host Admin feature policies (shareLinks=${next.shareLinksEnabled ? 'on' : 'off'}, trackerTokens=${next.trackerTokensEnabled ? 'on' : 'off'}, tileDownload=${next.tileDownloadPolicy}, soundLibrary=${next.soundLibraryEnabled ? 'on' : 'off'})`,
       );
       return { policies: next };
     },

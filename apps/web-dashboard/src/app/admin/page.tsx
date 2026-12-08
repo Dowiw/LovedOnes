@@ -27,6 +27,7 @@ import {
   Trash2,
   Upload,
   UserPlus,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -40,10 +41,12 @@ import {
   type MapDownloadJob,
   type MapRegion,
   type RegistrationRequestItem,
+  type SoundLibraryStatus,
   type SystemTelemetry,
   type SystemUpdateStatus,
   type TileDownloadPolicy,
   type TileDownloadRequestItem,
+  UISFX_ATTRIBUTION,
   WORLD_OVERVIEW_REGION_ID,
 } from '@loved-ones/shared';
 import {
@@ -59,13 +62,16 @@ import {
   apiApproveAdminMapRequest,
   apiApproveRegistrationRequest,
   apiCancelScheduledSystemUpdate,
+  apiDeleteAdminSoundLibrary,
   apiDeleteMapRegion,
   apiDeleteUserAccount,
   apiDenyAdminMapRequest,
   apiDenyRegistrationRequest,
   apiDismissSystemUpdateError,
+  apiDownloadAdminSoundLibrary,
   apiFetchAdminFeaturePolicies,
   apiFetchAdminMapRequests,
+  apiFetchAdminSoundLibrary,
   apiFetchGroups,
   apiFetchLoginAppearance,
   apiFetchMapJobs,
@@ -159,6 +165,8 @@ export default function AdminDashboardPage() {
   const [scheduleRebuildEvenIfCurrent, setScheduleRebuildEvenIfCurrent] = useState(false);
   const [schedulingUpdate, setSchedulingUpdate] = useState(false);
   const [featurePolicies, setFeaturePolicies] = useState<FeaturePolicies>(DEFAULT_FEATURE_POLICIES);
+  const [soundLibraryStatus, setSoundLibraryStatus] = useState<SoundLibraryStatus | null>(null);
+  const [soundLibraryBusy, setSoundLibraryBusy] = useState(false);
   const [savingPolicyKey, setSavingPolicyKey] = useState<string | null>(null);
   const [policyFeedback, setPolicyFeedback] = useState<string | null>(null);
   const [mapRequests, setMapRequests] = useState<TileDownloadRequestItem[]>([]);
@@ -187,18 +195,29 @@ export default function AdminDashboardPage() {
   const refreshData = useCallback(async (token: string, isManual = false) => {
     if (isManual) setManualRefreshing(true);
     try {
-      const [stats, grpList, regionsData, jobs, sysUpdate, regReqs, appearance, policies, tileReqs] =
-        await Promise.all([
-          apiFetchTelemetry(token),
-          apiFetchGroups(token),
-          apiFetchMapRegions(),
-          apiFetchMapJobs(token),
-          apiFetchSystemUpdateStatus(token, false).catch(() => null),
-          apiFetchRegistrationRequests(token).catch(() => null),
-          apiFetchLoginAppearance(token).catch(() => null),
-          apiFetchAdminFeaturePolicies(token).catch(() => null),
-          apiFetchAdminMapRequests(token).catch(() => null),
-        ]);
+      const [
+        stats,
+        grpList,
+        regionsData,
+        jobs,
+        sysUpdate,
+        regReqs,
+        appearance,
+        policies,
+        soundLib,
+        tileReqs,
+      ] = await Promise.all([
+        apiFetchTelemetry(token),
+        apiFetchGroups(token),
+        apiFetchMapRegions(),
+        apiFetchMapJobs(token),
+        apiFetchSystemUpdateStatus(token, false).catch(() => null),
+        apiFetchRegistrationRequests(token).catch(() => null),
+        apiFetchLoginAppearance(token).catch(() => null),
+        apiFetchAdminFeaturePolicies(token).catch(() => null),
+        apiFetchAdminSoundLibrary(token).catch(() => null),
+        apiFetchAdminMapRequests(token).catch(() => null),
+      ]);
       setTelemetry(stats);
       setGroups(grpList);
       setMapRegions(regionsData.regions);
@@ -215,6 +234,9 @@ export default function AdminDashboardPage() {
       }
       if (policies) {
         setFeaturePolicies(policies);
+      }
+      if (soundLib) {
+        setSoundLibraryStatus(soundLib);
       }
       if (tileReqs) {
         setMapRequests(tileReqs);
@@ -422,7 +444,12 @@ export default function AdminDashboardPage() {
   const handleUpdateFeaturePolicy = useCallback(
     async (
       key: string,
-      patch: Partial<Pick<FeaturePolicies, 'shareLinksEnabled' | 'trackerTokensEnabled' | 'tileDownloadPolicy'>>,
+      patch: Partial<
+        Pick<
+          FeaturePolicies,
+          'shareLinksEnabled' | 'trackerTokensEnabled' | 'tileDownloadPolicy' | 'soundLibraryEnabled'
+        >
+      >,
     ) => {
       if (!session) return;
       setSavingPolicyKey(key);
@@ -430,6 +457,9 @@ export default function AdminDashboardPage() {
       try {
         const updated = await apiUpdateAdminFeaturePolicies(session.accessToken, patch);
         setFeaturePolicies(updated);
+        setSoundLibraryStatus((prev) =>
+          prev ? { ...prev, enabled: updated.soundLibraryEnabled } : prev,
+        );
         setPolicyFeedback('Feature access policy saved.');
         setError(null);
       } catch (err) {
@@ -440,6 +470,49 @@ export default function AdminDashboardPage() {
     },
     [session],
   );
+
+  const handleDownloadSoundLibrary = useCallback(async () => {
+    if (!session) return;
+    setSoundLibraryBusy(true);
+    try {
+      const nextStatus = await apiDownloadAdminSoundLibrary(session.accessToken);
+      setSoundLibraryStatus(nextStatus);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start UI SFX download');
+    } finally {
+      setSoundLibraryBusy(false);
+    }
+  }, [session]);
+
+  const handleDeleteSoundLibrary = useCallback(async () => {
+    if (!session) return;
+    setSoundLibraryBusy(true);
+    try {
+      const res = await apiDeleteAdminSoundLibrary(session.accessToken);
+      setSoundLibraryStatus(res.status);
+      setFeaturePolicies(res.policies);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete UI SFX packs');
+    } finally {
+      setSoundLibraryBusy(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || soundLibraryStatus?.status !== 'downloading') return;
+    const token = session.accessToken;
+    const timer = setInterval(async () => {
+      try {
+        const latest = await apiFetchAdminSoundLibrary(token);
+        setSoundLibraryStatus(latest);
+      } catch {
+        // ignore transient errors during download polling
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [session, soundLibraryStatus?.status]);
 
   const handleReviewMapRequest = useCallback(
     async (requestId: string, action: 'approve' | 'deny') => {
@@ -924,6 +997,158 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           </div>
+        </section>
+
+        <section className="rounded-xl border border-zinc-200/80 bg-white/95 p-5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Volume2 className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                  Sound Library (UI SFX)
+                </h2>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    soundLibraryStatus?.downloaded
+                      ? featurePolicies.soundLibraryEnabled
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                      : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                  }`}
+                >
+                  {soundLibraryStatus?.status === 'downloading'
+                    ? `Downloading ${soundLibraryStatus.progressPct}%`
+                    : soundLibraryStatus?.downloaded
+                      ? featurePolicies.soundLibraryEnabled
+                        ? 'Enabled & Ready'
+                        : 'Downloaded (Disabled)'
+                      : 'Not Downloaded'}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Download &amp; enable the 12 curated UI SFX sound packs for Web Dashboard users. Built-in synthesized chimes &amp; custom local uploads remain available even when disabled.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 p-1 dark:border-zinc-800 dark:bg-zinc-950/40">
+                {([true, false] as const).map((val) => {
+                  const active = featurePolicies.soundLibraryEnabled === val;
+                  return (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      disabled={savingPolicyKey !== null}
+                      onClick={() =>
+                        void handleUpdateFeaturePolicy('soundLibraryEnabled', {
+                          soundLibraryEnabled: val,
+                        })
+                      }
+                      className={`lo-press rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-60 ${
+                        active
+                          ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                          : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      {val ? 'Policy: On' : 'Policy: Off'}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={soundLibraryBusy || soundLibraryStatus?.status === 'downloading'}
+                onClick={() => void handleDownloadSoundLibrary()}
+                className="lo-press inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              >
+                {soundLibraryStatus?.status === 'downloading' || soundLibraryBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CloudDownload className="h-3.5 w-3.5" />
+                )}
+                {soundLibraryStatus?.downloaded ? 'Re-download Packs' : 'Download UI SFX Packs'}
+              </button>
+              {soundLibraryStatus?.downloaded && (
+                <button
+                  type="button"
+                  disabled={soundLibraryBusy || soundLibraryStatus?.status === 'downloading'}
+                  onClick={() => void handleDeleteSoundLibrary()}
+                  className="lo-press inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60 dark:border-red-900/50 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remove Packs
+                </button>
+              )}
+            </div>
+          </div>
+
+          {soundLibraryStatus?.status === 'downloading' && (
+            <div className="mt-3 space-y-1">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+                <div
+                  className="h-full bg-zinc-950 transition-all dark:bg-zinc-100"
+                  style={{ width: `${soundLibraryStatus.progressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {soundLibraryStatus?.error && (
+            <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
+              {soundLibraryStatus.error}
+            </div>
+          )}
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Packs: <strong className="text-zinc-800 dark:text-zinc-200">{soundLibraryStatus?.packs.length ?? 0}/12</strong>
+              </span>
+              <span>
+                Disk: <strong className="text-zinc-800 dark:text-zinc-200">{formatBytes(soundLibraryStatus?.totalBytes ?? 0)}</strong>
+              </span>
+              {soundLibraryStatus?.downloadedAt && (
+                <span>
+                  Downloaded:{' '}
+                  <strong className="text-zinc-800 dark:text-zinc-200">
+                    {new Date(soundLibraryStatus.downloadedAt).toLocaleString()}
+                  </strong>
+                </span>
+              )}
+            </div>
+            <div>
+              <span>{UISFX_ATTRIBUTION.name} by {UISFX_ATTRIBUTION.author} ({UISFX_ATTRIBUTION.codeLicense} / {UISFX_ATTRIBUTION.audioLicense}) · </span>
+              <a
+                href={UISFX_ATTRIBUTION.homepageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-zinc-800 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-200 dark:decoration-zinc-600"
+              >
+                uisfx.com
+              </a>
+              {' · '}
+              <a
+                href={UISFX_ATTRIBUTION.repoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-zinc-800 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-200 dark:decoration-zinc-600"
+              >
+                GitHub
+              </a>
+            </div>
+          </div>
+
+          {soundLibraryStatus && soundLibraryStatus.packs.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {soundLibraryStatus.packs.map((pack) => (
+                <span
+                  key={pack}
+                  className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-300"
+                >
+                  {pack}
+                </span>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="rounded-xl border border-zinc-200/80 bg-white/95 p-5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">

@@ -4,6 +4,7 @@ import {
   type CachedVideoShareGroupsPreference,
   type ChatMessage,
   type FeaturePolicies,
+  type GroupChatReadCursor,
   type GroupPlace,
   type GroupRole,
   type LocationBroadcast,
@@ -26,6 +27,7 @@ import {
   type ResourceLimitsSettings,
   type ResourcePruneResult,
   type ScheduleSystemUpdateInput,
+  type SoundLibraryStatus,
   type SystemRole,
   type SystemTelemetry,
   type SystemUpdateStatus,
@@ -712,6 +714,38 @@ export async function apiFetchGroupMessages(
   return res.messages;
 }
 
+export async function apiFetchGroupChatWithReceipts(
+  accessToken: string,
+  groupId: string,
+): Promise<{ messages: ChatMessage[]; readCursors: GroupChatReadCursor[] }> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{
+    messages: ChatMessage[];
+    readCursors?: GroupChatReadCursor[];
+  }>(`${realtimeBase}/api/realtime/groups/${groupId}/messages`, accessToken);
+  return {
+    messages: res.messages ?? [],
+    readCursors: res.readCursors ?? [],
+  };
+}
+
+export async function apiMarkGroupChatRead(
+  accessToken: string,
+  groupId: string,
+  lastReadMessageId: string,
+): Promise<GroupChatReadCursor> {
+  const { realtimeBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ cursor: GroupChatReadCursor }>(
+    `${realtimeBase}/api/realtime/groups/${groupId}/messages/read`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ lastReadMessageId }),
+    },
+  );
+  return res.cursor;
+}
+
 export async function apiSendLocationBatch(
   accessToken: string,
   points: LocationPoint[],
@@ -993,13 +1027,69 @@ export async function apiRequestMapDownload(
 
 export async function apiFetchFeaturePolicies(accessToken: string): Promise<{
   policies: FeaturePolicies;
+  soundLibrary?: SoundLibraryStatus;
   scheduledUpdateFor: string | null;
 }> {
   const { authBase } = getServiceBaseUrls();
   return requestAuthedJson<{
     policies: FeaturePolicies;
+    soundLibrary?: SoundLibraryStatus;
     scheduledUpdateFor: string | null;
   }>(`${authBase}/api/auth/feature-policies`, accessToken);
+}
+
+export async function apiFetchSoundLibraryStatus(
+  accessToken: string,
+): Promise<SoundLibraryStatus> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ status: SoundLibraryStatus }>(
+    `${authBase}/api/auth/sound-library/status`,
+    accessToken,
+  );
+  return res.status;
+}
+
+export function getSoundAssetUrl(pack: string, fileName: string): string {
+  const { authBase } = getServiceBaseUrls();
+  return `${authBase}/api/auth/sound-library/sounds/${encodeURIComponent(pack)}/${encodeURIComponent(fileName)}`;
+}
+
+export async function apiFetchAdminSoundLibrary(
+  accessToken: string,
+): Promise<SoundLibraryStatus> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ status: SoundLibraryStatus }>(
+    `${authBase}/api/admin/sound-library`,
+    accessToken,
+  );
+  return res.status;
+}
+
+export async function apiDownloadAdminSoundLibrary(
+  accessToken: string,
+): Promise<SoundLibraryStatus> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ status: SoundLibraryStatus }>(
+    `${authBase}/api/admin/sound-library/download`,
+    accessToken,
+    {
+      method: 'POST',
+    },
+  );
+  return res.status;
+}
+
+export async function apiDeleteAdminSoundLibrary(
+  accessToken: string,
+): Promise<{ status: SoundLibraryStatus; policies: FeaturePolicies }> {
+  const { authBase } = getServiceBaseUrls();
+  return requestAuthedJson<{ status: SoundLibraryStatus; policies: FeaturePolicies }>(
+    `${authBase}/api/admin/sound-library`,
+    accessToken,
+    {
+      method: 'DELETE',
+    },
+  );
 }
 
 export async function apiFetchAdminFeaturePolicies(
