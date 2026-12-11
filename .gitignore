@@ -12,6 +12,7 @@ logs/*.json
 infra/tiles/regions/
 infra/tiles/sound-library/
 infra/tiles/*.tmp
+infra/attachments/
 coverage/
 .DS_Store
 apps/mobile-app/android/

@@ -8,6 +8,7 @@ import {
   Clock,
   Crosshair,
   Eye,
+  Film,
   Filter,
   ListFilter,
   Loader2,
@@ -23,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  alignMomentsToTimelapse,
   buildTimelapseTimeline,
   buildTrailTrips,
   formatStayDuration,
@@ -35,6 +37,7 @@ import {
   type ActivityColorsMap,
   type GroupPlace,
   type LocationBroadcast,
+  type LocationVideoSnippet,
   type MatchedUserTrail,
   type TimelapseFrame,
   type TimelapseSpeedOption,
@@ -84,6 +87,12 @@ interface TrailsTimelapseOverlayProps {
   onRequestCloseOtherPanels?: () => void;
   activityColors?: ActivityColorsMap;
   onOpenCustomizeMapColors?: () => void;
+  moments?: LocationVideoSnippet[];
+  storyMode?: boolean;
+  onChangeStoryMode?: (enabled: boolean) => void;
+  storyModalOpen?: boolean;
+  onOpenMoment?: (snippet: LocationVideoSnippet, opts?: { fromStory?: boolean }) => void;
+  onActiveMomentChange?: (snippet: LocationVideoSnippet | null) => void;
   onSoundCue?: (cue: 'media_play' | 'media_pause' | 'media_seek') => void;
 }
 
@@ -221,6 +230,12 @@ export function TrailsTimelapseOverlay({
   onRequestCloseOtherPanels,
   activityColors,
   onOpenCustomizeMapColors,
+  moments = [],
+  storyMode = false,
+  onChangeStoryMode,
+  storyModalOpen = false,
+  onOpenMoment,
+  onActiveMomentChange,
   onSoundCue,
 }: TrailsTimelapseOverlayProps) {
   const [controlsExpanded, setControlsExpanded] = useState(false);
@@ -277,11 +292,16 @@ export function TrailsTimelapseOverlay({
   );
 
   // Reset scrubber smoothly when dataset/focus changes
+  const triggeredStoryIdsRef = useRef<Set<string>>(new Set());
+  const storyAutoPausedRef = useRef(false);
+  const prevStoryModalOpenRef = useRef(storyModalOpen);
   const prevTimelineSigRef = useRef<string>('');
   useEffect(() => {
     const sig = `${timeline.realStartMs}:${timeline.realEndMs}:${timeline.tracks.length}:${focusedTrip?.id ?? 'all'}`;
     if (sig !== prevTimelineSigRef.current) {
       prevTimelineSigRef.current = sig;
+      triggeredStoryIdsRef.current.clear();
+      storyAutoPausedRef.current = false;
       setPlaying(false);
       setVirtualMs(timeline.virtualDurationMs);
       if (!focusedTrip) {
@@ -296,6 +316,51 @@ export function TrailsTimelapseOverlay({
     () => virtualToRealMs(timeline, virtualMs),
     [timeline, virtualMs],
   );
+
+  const alignedMoments = useMemo(
+    () => alignMomentsToTimelapse(timeline, moments, currentRealMs),
+    [timeline, moments, currentRealMs],
+  );
+
+  const primaryActiveMoment = useMemo(() => {
+    const active = alignedMoments.find((m) => m.isActive);
+    return active?.snippet ?? null;
+  }, [alignedMoments]);
+
+  useEffect(() => {
+    if (!timelapseEngaged && !playing && !focusMode) {
+      onActiveMomentChange?.(null);
+      return;
+    }
+    onActiveMomentChange?.(primaryActiveMoment);
+  }, [primaryActiveMoment, timelapseEngaged, playing, focusMode, onActiveMomentChange]);
+
+  useEffect(() => () => onActiveMomentChange?.(null), [onActiveMomentChange]);
+
+  // Story Mode: auto-pause and open the moment card when playback crosses an unviewed moment
+  useEffect(() => {
+    if (!playing || !storyMode || storyModalOpen || !onOpenMoment) return;
+    const nextMoment = alignedMoments.find(
+      (m) => m.isActive && !triggeredStoryIdsRef.current.has(m.snippet.id),
+    );
+    if (!nextMoment) return;
+    triggeredStoryIdsRef.current.add(nextMoment.snippet.id);
+    storyAutoPausedRef.current = true;
+    setPlaying(false);
+    onOpenMoment(nextMoment.snippet, { fromStory: true });
+  }, [alignedMoments, playing, storyMode, storyModalOpen, onOpenMoment]);
+
+  // Resume Story Mode playback cleanly when the user closes the auto-opened moment card
+  useEffect(() => {
+    const wasOpen = prevStoryModalOpenRef.current;
+    prevStoryModalOpenRef.current = storyModalOpen;
+    if (wasOpen && !storyModalOpen && storyAutoPausedRef.current) {
+      storyAutoPausedRef.current = false;
+      if (storyMode && virtualMsRef.current < timeline.virtualDurationMs - 50) {
+        setPlaying(true);
+      }
+    }
+  }, [storyModalOpen, storyMode, timeline.virtualDurationMs]);
 
   useEffect(() => {
     if (timeline.isEmpty || (!timelapseEngaged && !playing && !focusMode)) {
@@ -332,6 +397,7 @@ export function TrailsTimelapseOverlay({
       const nextV = virtualMsRef.current + dtMs * speed;
       if (nextV >= timeline.virtualDurationMs) {
         if (loop) {
+          triggeredStoryIdsRef.current.clear();
           virtualMsRef.current = 0;
           setVirtualMs(0);
         } else {
@@ -369,6 +435,7 @@ export function TrailsTimelapseOverlay({
     setTimelapseEngaged(true);
     onChangeFocusMode(true);
     if (virtualMs >= timeline.virtualDurationMs - 50) {
+      triggeredStoryIdsRef.current.clear();
       setVirtualMs(0);
       virtualMsRef.current = 0;
     }
@@ -412,7 +479,7 @@ export function TrailsTimelapseOverlay({
     <>
       {/* Progressive-Disclosure Top-Center / Top-Left Trails Filter & Trip Explorer (fades out in Focus Mode or when Hamburger/Group popover is open) */}
       <div
-        className={`pointer-events-none fixed left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] top-[calc(4.1rem+var(--lo-safe-top,0px))] z-20 flex flex-col items-start gap-2 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:right-auto sm:top-[calc(4.5rem+var(--lo-safe-top,0px))] sm:w-[316px] ${
+        className={`pointer-events-none fixed left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] top-[calc(4.1rem+var(--lo-safe-top,0px))] z-20 flex flex-col items-start gap-2 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:right-auto sm:top-[calc(4.5rem+var(--lo-safe-top,0px))] sm:w-[276px] md:w-[304px] lg:w-[316px] ${
           topBarHidden ? 'pointer-events-none -translate-y-3 opacity-0 [&_*]:!pointer-events-none' : ''
         }`}
         aria-hidden={topBarHidden}
@@ -790,13 +857,13 @@ export function TrailsTimelapseOverlay({
 
       {/* Bottom-Center Timelapse Player + Clean/Raw/Activity Controls */}
       <div
-        className={`pointer-events-none fixed left-1/2 z-20 flex w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 ${
+        className={`pointer-events-none fixed left-1/2 z-20 flex w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:max-w-[calc(100vw-10rem)] md:max-w-xl ${
           focusMode
             ? 'bottom-[calc(1rem+var(--lo-safe-bottom,0px))] z-30'
             : 'bottom-[calc(4.15rem+var(--lo-safe-bottom,0px))] sm:bottom-[calc(4.5rem+var(--lo-safe-bottom,0px))]'
         } ${
           bottomBarHiddenCompact
-            ? 'max-md:translate-y-3 max-md:opacity-0 max-md:pointer-events-none max-md:[&_*]:!pointer-events-none'
+            ? 'max-sm:translate-y-3 max-sm:opacity-0 max-sm:pointer-events-none max-sm:[&_*]:!pointer-events-none'
             : ''
         } ${
           bottomBarHiddenMedium
@@ -927,6 +994,28 @@ export function TrailsTimelapseOverlay({
                     aria-label="Timelapse scrubber"
                     className="relative z-10 h-4 w-full cursor-pointer appearance-none bg-transparent accent-zinc-950 dark:accent-zinc-100"
                   />
+                  {alignedMoments.map((m) => (
+                    <button
+                      key={m.snippet.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPlaying(false);
+                        setTimelapseEngaged(true);
+                        setVirtualMs(m.virtualMs);
+                        virtualMsRef.current = m.virtualMs;
+                        onOpenMoment?.(m.snippet, { fromStory: false });
+                      }}
+                      title={`${m.snippet.username} · ${m.contextLabel}${m.snippet.caption ? ` — "${m.snippet.caption}"` : ''}`}
+                      aria-label={`Open video moment by ${m.snippet.username} (${m.contextLabel})`}
+                      style={{ left: `${m.percent}%` }}
+                      className={`absolute top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform hover:scale-125 ${
+                        m.isActive
+                          ? 'h-3.5 w-3.5 border-white bg-emerald-500 ring-2 ring-emerald-400/60 shadow-md'
+                          : 'h-2.5 w-2.5 border-white bg-zinc-950 shadow dark:border-zinc-900 dark:bg-emerald-400'
+                      }`}
+                    />
+                  ))}
                 </div>
                 <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
                   <span>{formatClockTime(timeline.realStartMs)}</span>
@@ -968,6 +1057,30 @@ export function TrailsTimelapseOverlay({
                   <Repeat className="h-3 w-3" />
                   Loop
                 </button>
+
+                {onChangeStoryMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggeredStoryIdsRef.current.clear();
+                      storyAutoPausedRef.current = false;
+                      onChangeStoryMode(!storyMode);
+                    }}
+                    title={
+                      alignedMoments.length > 0
+                        ? `Story Mode (${alignedMoments.length} video moment${alignedMoments.length === 1 ? '' : 's'}): auto-pause and play moments along the trail`
+                        : 'Story Mode: auto-pause and open video moments during playback'
+                    }
+                    className={`lo-press flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold transition ${
+                      storyMode
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-zinc-100 text-zinc-600 hover:text-zinc-950 dark:bg-zinc-800 dark:text-zinc-400'
+                    }`}
+                  >
+                    <Film className="h-3 w-3" />
+                    Story{alignedMoments.length > 0 ? ` (${alignedMoments.length})` : ''}
+                  </button>
+                )}
 
                 {canFollowMember ? (
                   <button

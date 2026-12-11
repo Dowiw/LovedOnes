@@ -1,6 +1,7 @@
 import {
   buildGeodesicCircleRing,
   FUZZED_AREA_RADIUS_METERS,
+  LocationVideoSnippet,
   TrailActivityMode,
 } from './schemas.js';
 import {
@@ -947,4 +948,61 @@ export function sampleTimelapseFrame(
   }
 
   return { realMs: clampedRealMs, markers, features };
+}
+
+export interface TimelapseAlignedMoment {
+  snippet: LocationVideoSnippet;
+  realMs: number;
+  virtualMs: number;
+  percent: number;
+  contextLabel: string;
+  isActive: boolean;
+}
+
+/**
+ * Aligns group-visible location video snippets onto the Timelapse timeline scrubber (#43)
+ * and marks snippets active when the playback head passes near their recorded timestamp.
+ */
+export function alignMomentsToTimelapse(
+  timeline: TimelapseTimeline,
+  snippets: readonly LocationVideoSnippet[],
+  currentRealMs?: number | null,
+  activeWindowMs = 90_000,
+): TimelapseAlignedMoment[] {
+  if (timeline.isEmpty || snippets.length === 0) {
+    return [];
+  }
+  const results: TimelapseAlignedMoment[] = [];
+  for (const snippet of snippets) {
+    const realMs = Date.parse(snippet.recordedAt);
+    if (!Number.isFinite(realMs)) continue;
+    if (realMs < timeline.realStartMs - 60_000 || realMs > timeline.realEndMs + 60_000) {
+      continue;
+    }
+    const clampedReal = Math.max(timeline.realStartMs, Math.min(timeline.realEndMs, realMs));
+    const virtualMs = realToVirtualMs(timeline, clampedReal);
+    const percent =
+      timeline.virtualDurationMs > 0
+        ? Math.max(0, Math.min(100, (virtualMs / timeline.virtualDurationMs) * 100))
+        : 0;
+    const contextLabel = snippet.isFuzzed
+      ? '~1 km zone'
+      : snippet.placeName
+        ? `At ${snippet.placeName}`
+        : snippet.locationLabel || 'Along trail';
+    const isActive =
+      typeof currentRealMs === 'number' &&
+      Number.isFinite(currentRealMs) &&
+      Math.abs(currentRealMs - realMs) <= activeWindowMs;
+    results.push({
+      snippet,
+      realMs,
+      virtualMs,
+      percent,
+      contextLabel,
+      isActive,
+    });
+  }
+  results.sort((a, b) => a.realMs - b.realMs);
+  return results;
 }

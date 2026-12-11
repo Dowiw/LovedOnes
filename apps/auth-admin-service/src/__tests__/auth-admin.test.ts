@@ -657,6 +657,9 @@ describe('@loved-ones/auth-admin-service integration', () => {
         perUserMaxPoints: 5000,
         perUserMaxLocationMb: 25,
         maxMapStorageMb: 2048,
+        maxAttachmentMb: 15,
+        maxVideoSnippetMb: 60,
+        maxMediaStorageMb: 5120,
         autoTrimOnQuota: true,
       },
     });
@@ -666,6 +669,9 @@ describe('@loved-ones/auth-admin-service integration', () => {
       perUserMaxPoints: 5000,
       perUserMaxLocationMb: 25,
       maxMapStorageMb: 2048,
+      maxAttachmentMb: 15,
+      maxVideoSnippetMb: 60,
+      maxMediaStorageMb: 5120,
       autoTrimOnQuota: true,
     });
 

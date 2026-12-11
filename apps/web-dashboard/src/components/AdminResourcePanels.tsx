@@ -157,6 +157,9 @@ export function ResourceAllocationPanels({
   const [placeDays, setPlaceDays] = useState('0');
   const [reqDays, setReqDays] = useState('30');
   const [mapCapMb, setMapCapMb] = useState('0');
+  const [maxAttachmentMb, setMaxAttachmentMb] = useState('25');
+  const [maxVideoSnippetMb, setMaxVideoSnippetMb] = useState('35');
+  const [maxMediaStorageMb, setMaxMediaStorageMb] = useState('0');
   const [autoTrim, setAutoTrim] = useState(true);
   const [savingLimits, setSavingLimits] = useState(false);
   const [pruningDb, setPruningDb] = useState<'prune' | 'vacuum' | null>(null);
@@ -172,6 +175,9 @@ export function ResourceAllocationPanels({
     setPlaceDays(String(s.placeEventRetentionDays));
     setReqDays(String(s.resolvedRequestRetentionDays));
     setMapCapMb(String(s.maxMapStorageMb));
+    setMaxAttachmentMb(String(s.maxAttachmentMb ?? 25));
+    setMaxVideoSnippetMb(String(s.maxVideoSnippetMb ?? 35));
+    setMaxMediaStorageMb(String(s.maxMediaStorageMb ?? 0));
     setAutoTrim(s.autoTrimOnQuota);
   };
 
@@ -202,6 +208,9 @@ export function ResourceAllocationPanels({
         placeEventRetentionDays: Math.max(0, Math.round(Number(placeDays) || 0)),
         resolvedRequestRetentionDays: Math.max(0, Math.round(Number(reqDays) || 0)),
         maxMapStorageMb: Math.max(0, Number(mapCapMb) || 0),
+        maxAttachmentMb: Math.min(500, Math.max(1, Number(maxAttachmentMb) || 25)),
+        maxVideoSnippetMb: Math.min(500, Math.max(1, Number(maxVideoSnippetMb) || 35)),
+        maxMediaStorageMb: Math.max(0, Number(maxMediaStorageMb) || 0),
         autoTrimOnQuota: autoTrim,
       };
       const res = await apiUpdateResourceLimits(accessToken, payload);
@@ -256,14 +265,25 @@ export function ResourceAllocationPanels({
               <HardDrive className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
               Host Disk &amp; Volume Allocation
             </div>
-            {telemetry?.mapStorage && (
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                Maps: {formatBytes(telemetry.mapStorage.totalBytes)}
-                {telemetry.mapStorage.maxMapStorageBytes > 0
-                  ? ` / ${formatBytes(telemetry.mapStorage.maxMapStorageBytes)} cap`
-                  : ''}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400">
+              {telemetry?.mediaStorage && (
+                <span title={telemetry.mediaStorage.storageDir ?? 'Persistent attachment volume'}>
+                  Media: {formatBytes(telemetry.mediaStorage.totalBytes)}
+                  {(telemetry.mediaStorage.maxMediaStorageBytes ?? 0) > 0
+                    ? ` / ${formatBytes(telemetry.mediaStorage.maxMediaStorageBytes!)} cap`
+                    : ''}{' '}
+                  ({telemetry.mediaStorage.attachmentCount} files · {telemetry.mediaStorage.snippetCount} videos)
+                </span>
+              )}
+              {telemetry?.mapStorage && (
+                <span>
+                  Maps: {formatBytes(telemetry.mapStorage.totalBytes)}
+                  {telemetry.mapStorage.maxMapStorageBytes > 0
+                    ? ` / ${formatBytes(telemetry.mapStorage.maxMapStorageBytes)} cap`
+                    : ''}
+                </span>
+              )}
+            </div>
           </div>
 
           {volumes.length === 0 ? (
@@ -656,6 +676,41 @@ export function ResourceAllocationPanels({
                   step="any"
                   value={mapCapMb}
                   onChange={(e) => setMapCapMb(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">Media Storage Cap (MB)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={maxMediaStorageMb}
+                  onChange={(e) => setMaxMediaStorageMb(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">Max Photo/File Upload (MB)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  step="any"
+                  value={maxAttachmentMb}
+                  onChange={(e) => setMaxAttachmentMb(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">Max Video Snippet (MB)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  step="any"
+                  value={maxVideoSnippetMb}
+                  onChange={(e) => setMaxVideoSnippetMb(e.target.value)}
                   className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
               </label>

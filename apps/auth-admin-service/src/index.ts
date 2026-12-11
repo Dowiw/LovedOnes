@@ -12,10 +12,12 @@ import {
   createPool,
   getFeaturePolicies,
   getMapDownloadRequestById,
+  getMediaDatabaseSummary,
   getScheduledSystemUpdate,
   getServerSetting,
   getUserMapDownloadRequests,
   listMapDownloadRequests,
+  listMediaStorageKeysForUser,
   pruneExpiredShareLinks,
   pruneResourceTables,
   resolveAuditContext,
@@ -59,6 +61,7 @@ import {
   dismissAdminNotice,
   dismissAllAdminNotices,
   loadResourceLimitsSettings,
+  MEDIA_CLEANUP_CHANNEL,
   recordAdminNotice,
   recordUserTelemetry,
   REMOVED_USER_PREFIX,
@@ -227,6 +230,8 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
     getLogRetention: () => loadLogRetentionSettings(redis, { maxStorageMb: maxLogStorageMb }),
     getResourceLimits: () => loadResourceLimitsSettings(redis, resourceLimitsDefaults),
     getMapStorageSummary: () => mapRegions.getMapStorageSummary(),
+    getMediaStorageSummary: () =>
+      getMediaDatabaseSummary(pool, process.env.ATTACHMENTS_DIR ?? null),
   });
 
   // Periodic automatic cleanup of expired log files, Redis buffers, expired share links, and retention policies
@@ -257,6 +262,14 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         }),
       )
       .then(async (res) => {
+        if (res.deletedAttachmentStorageKeys.length > 0) {
+          await redis
+            .publish(
+              MEDIA_CLEANUP_CHANNEL,
+              JSON.stringify({ storageKeys: res.deletedAttachmentStorageKeys }),
+            )
+            .catch(() => {});
+        }
         for (const trim of res.locationTrims) {
           await recordAdminNotice(redis, {
             kind: 'quota_trim',
@@ -1053,11 +1066,12 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
       if (userId === actor.id) {
         throw new DomainError(400, 'You cannot remove your own active host admin profile');
       }
+      const mediaStorageKeys = await listMediaStorageKeysForUser(pool, userId).catch(() => []);
       const removed = await authGroupStore.deleteAccountById(userId);
       if (!removed) {
         throw new DomainError(404, 'Account not found');
       }
-      await sessionStore.markAccountRemoved(removed.id, removed.email);
+      await sessionStore.markAccountRemoved(removed.id, removed.email, mediaStorageKeys);
       loggerHandle.logger.info(
         {
           action: 'account.deleted_by_admin',
@@ -1227,9 +1241,12 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
           placeEventRetentionDays: settings.placeEventRetentionDays,
           resolvedRequestRetentionDays: settings.resolvedRequestRetentionDays,
           maxMapStorageMb: settings.maxMapStorageMb,
+          maxAttachmentMb: settings.maxAttachmentMb,
+          maxVideoSnippetMb: settings.maxVideoSnippetMb,
+          maxMediaStorageMb: settings.maxMediaStorageMb,
           autoTrimOnQuota: settings.autoTrimOnQuota,
         },
-        `${actor.username} updated resource allocation limits (DB cap ${settings.maxDatabaseMb || 'unlimited'} MB, per-user ${settings.perUserMaxPoints || 'unlimited'} pts / ${settings.perUserMaxLocationMb || 'unlimited'} MB, map cap ${settings.maxMapStorageMb || 'unlimited'} MB)`,
+        `${actor.username} updated resource allocation limits (DB cap ${settings.maxDatabaseMb || 'unlimited'} MB, per-user ${settings.perUserMaxPoints || 'unlimited'} pts / ${settings.perUserMaxLocationMb || 'unlimited'} MB, map cap ${settings.maxMapStorageMb || 'unlimited'} MB, media cap ${settings.maxMediaStorageMb || 'unlimited'} MB, max photo/file ${settings.maxAttachmentMb} MB, max video ${settings.maxVideoSnippetMb} MB)`,
       );
       return { settings };
     },
@@ -1250,6 +1267,14 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         resolvedRequestRetentionDays: settings.resolvedRequestRetentionDays,
         vacuum,
       });
+      if (result.deletedAttachmentStorageKeys.length > 0) {
+        await redis
+          .publish(
+            MEDIA_CLEANUP_CHANNEL,
+            JSON.stringify({ storageKeys: result.deletedAttachmentStorageKeys }),
+          )
+          .catch(() => {});
+      }
       for (const trim of result.locationTrims) {
         await recordAdminNotice(redis, {
           kind: 'quota_trim',

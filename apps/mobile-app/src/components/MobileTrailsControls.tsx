@@ -10,10 +10,12 @@ import {
   View,
 } from 'react-native';
 import {
+  alignMomentsToTimelapse,
   formatStayDuration,
   TIMELAPSE_SPEED_OPTIONS,
   TRAIL_ACTIVITY_META,
   type ActivityColorsMap,
+  type LocationVideoSnippet,
   type TimelapseFrame,
   type TimelapseSpeedOption,
   type TimelapseTimeline,
@@ -463,6 +465,10 @@ interface MobileTimelapseBarProps {
   focusMode: boolean;
   canFollow: boolean;
   following: boolean;
+  moments?: LocationVideoSnippet[];
+  storyMode?: boolean;
+  onToggleStoryMode?: () => void;
+  onOpenMoment?: (snippet: LocationVideoSnippet) => void;
   onTogglePlay: () => void;
   onSeekVirtualMs: (vMs: number) => void;
   onCycleSpeed: (nextSpeed: TimelapseSpeedOption) => void;
@@ -486,6 +492,10 @@ export function MobileTimelapseBar({
   focusMode,
   canFollow,
   following,
+  moments = [],
+  storyMode = false,
+  onToggleStoryMode,
+  onOpenMoment,
   onTogglePlay,
   onSeekVirtualMs,
   onCycleSpeed,
@@ -497,6 +507,11 @@ export function MobileTimelapseBar({
 }: MobileTimelapseBarProps) {
   const s = useMemo(() => createStyles(ui, isDark), [ui, isDark]);
   const trackWidthRef = useRef(200);
+
+  const alignedMoments = useMemo(
+    () => alignMomentsToTimelapse(timeline, moments, currentRealMs),
+    [timeline, moments, currentRealMs],
+  );
 
   if (timeline.isEmpty) return null;
 
@@ -556,6 +571,21 @@ export function MobileTimelapseBar({
                 )}
               <View style={[s.scrubFill, { width: `${pct}%` }]} />
             </View>
+            {alignedMoments.map((m) => (
+              <TouchableOpacity
+                key={m.snippet.id}
+                onPress={() => {
+                  onSeekVirtualMs(m.virtualMs);
+                  onOpenMoment?.(m.snippet);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={[
+                  s.momentDot,
+                  m.isActive && s.momentDotActive,
+                  { left: `${m.percent}%` },
+                ]}
+              />
+            ))}
             <View style={[s.scrubThumb, { left: `${pct}%` }]} />
           </View>
           <View style={s.clockRow}>
@@ -590,6 +620,17 @@ export function MobileTimelapseBar({
         >
           <Text style={[s.smallPillText, loop && s.smallPillTextActive]}>Loop</Text>
         </TouchableOpacity>
+
+        {onToggleStoryMode && (
+          <TouchableOpacity
+            style={[s.smallPill, storyMode && s.storyPillActive]}
+            onPress={onToggleStoryMode}
+          >
+            <Text style={[s.smallPillText, storyMode && s.storyPillTextActive]}>
+              Story{alignedMoments.length > 0 ? ` (${alignedMoments.length})` : ''}
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {canFollow ? (
           <TouchableOpacity
@@ -882,6 +923,31 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       borderWidth: 2,
       borderColor: ui.surface,
       marginLeft: -7,
+    },
+    momentDot: {
+      position: 'absolute',
+      width: 10,
+      height: 10,
+      borderRadius: 999,
+      backgroundColor: '#10b981',
+      borderWidth: 1.5,
+      borderColor: ui.surface,
+      marginLeft: -5,
+      zIndex: 4,
+    },
+    momentDotActive: {
+      width: 13,
+      height: 13,
+      marginLeft: -6.5,
+      backgroundColor: '#059669',
+      borderWidth: 2,
+    },
+    storyPillActive: {
+      backgroundColor: '#059669',
+      borderColor: '#059669',
+    },
+    storyPillTextActive: {
+      color: '#ffffff',
     },
     clockRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     clockEdge: { color: ui.inkMuted, fontSize: 9, fontFamily: mono },

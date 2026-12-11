@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  apiEnsureMediaSession,
   apiFetchForgotPasswordStatus,
+  apiFetchGroupLocationVideos,
   apiUpdateProfile,
   formatBytes,
+  getChatAttachmentUrl,
+  getLocationVideoStreamUrl,
   getLogsWsUrl,
   getServiceBaseUrls,
+  loadWebCachedVideoShareGroups,
+  saveWebCachedVideoShareGroups,
 } from '../lib/api';
 
 describe('@loved-ones/web-dashboard helpers', () => {
@@ -145,5 +151,58 @@ describe('@loved-ones/web-dashboard helpers', () => {
     );
     expect(fallback.shouldUpload).toBe(true);
     expect(fallback.pointToUpload?.accuracy).toBe(250);
+  });
+
+  it('builds media attachment/video URLs, mints media-session cookie, and caches video share groups', async () => {
+    expect(getChatAttachmentUrl('g1', 'a1')).toBe('/api/realtime/groups/g1/attachments/a1');
+    expect(getLocationVideoStreamUrl('g1', 's1')).toBe(
+      '/api/realtime/groups/g1/location-videos/s1/stream',
+    );
+
+    const storage = new Map<string, string>();
+    vi.stubGlobal('window', {
+      location: { port: '8080', protocol: 'http:', hostname: 'localhost', host: 'localhost:8080' },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v);
+        },
+        removeItem: (k: string) => {
+          storage.delete(k);
+        },
+      },
+      dispatchEvent: vi.fn(),
+    });
+
+    saveWebCachedVideoShareGroups({ mode: 'custom', groupIds: ['g2', 'old-group'] });
+    expect(loadWebCachedVideoShareGroups(['g1', 'g2', 'g3'], 'g1')).toEqual({
+      mode: 'custom',
+      groupIds: ['g2'],
+    });
+    saveWebCachedVideoShareGroups({ mode: 'all', groupIds: ['g1', 'g2'] });
+    expect(loadWebCachedVideoShareGroups(['g1', 'g2', 'g3'], 'g1')).toEqual({
+      mode: 'all',
+      groupIds: ['g1', 'g2', 'g3'],
+    });
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/realtime/media-session' && init?.method === 'POST') {
+        expect(init.credentials).toBe('include');
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.startsWith('/api/realtime/groups/g1/location-videos')) {
+        return new Response(JSON.stringify({ snippets: [] }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await apiEnsureMediaSession('media-jwt-1');
+    const snippets = await apiFetchGroupLocationVideos('media-jwt-1', 'g1', {
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-02T00:00:00.000Z',
+    });
+    expect(snippets).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

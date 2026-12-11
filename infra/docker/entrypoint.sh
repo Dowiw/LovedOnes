@@ -30,6 +30,9 @@ fi
 if [ -n "${LOG_DIR:-}" ]; then
   mkdir -p "$LOG_DIR" 2>/dev/null || true
 fi
+if [ -n "${ATTACHMENTS_DIR:-}" ]; then
+  mkdir -p "$ATTACHMENTS_DIR" 2>/dev/null || true
+fi
 
 if [ "$(id -u)" -eq 0 ] && command -v su-exec >/dev/null 2>&1; then
   if [ -n "${LOG_DIR:-}" ] && [ -d "$LOG_DIR" ]; then
@@ -37,6 +40,9 @@ if [ "$(id -u)" -eq 0 ] && command -v su-exec >/dev/null 2>&1; then
   fi
   if [ -n "${TILES_DIR:-}" ] && [ -d "$TILES_DIR" ]; then
     chown -R node:node "$TILES_DIR" 2>/dev/null || true
+  fi
+  if [ -n "${ATTACHMENTS_DIR:-}" ] && [ -d "$ATTACHMENTS_DIR" ]; then
+    chown -R node:node "$ATTACHMENTS_DIR" 2>/dev/null || true
   fi
   exec su-exec node "$@"
 fi

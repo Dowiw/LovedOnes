@@ -841,6 +841,69 @@ describe('TelemetryQueryModule domain interface', () => {
     expect(logs.logs).toEqual(['line-1', 'line-2']);
   });
 
+  it('includes mediaStorage summary in getSystemTelemetry when provided by store', async () => {
+    const store: TelemetryQueryStore = {
+      async computeLogStorageBytes() {
+        return 1024;
+      },
+      async getDatabaseTelemetry() {
+        return { databaseBytes: 4096, users: [] };
+      },
+      async getUserTelemetry() {
+        return {
+          cpuMsTotal: 0,
+          cpuMsPerMin: 0,
+          eventsCount: 0,
+          pingsPerMin: 0,
+          activeSockets: 0,
+          redisMemoryBytes: 0,
+        };
+      },
+      async getRecentLogLines() {
+        return [];
+      },
+    };
+
+    const mod = new TelemetryQueryModule({
+      store,
+      logDir: '/var/log/app',
+      maxLogStorageMb: 100,
+      getResourceLimits: async () => ({
+        maxDatabaseMb: 0,
+        perUserMaxLocationMb: 0,
+        perUserMaxPoints: 0,
+        locationRetentionDays: 0,
+        messageRetentionDays: 0,
+        placeEventRetentionDays: 0,
+        resolvedRequestRetentionDays: 30,
+        maxMapStorageMb: 0,
+        maxAttachmentMb: 12,
+        maxVideoSnippetMb: 40,
+        maxMediaStorageMb: 500,
+        autoTrimOnQuota: true,
+        updatedAt: null,
+      }),
+      getMediaStorageSummary: async () => ({
+        totalBytes: 2_620_000,
+        attachmentCount: 3,
+        snippetCount: 2,
+        storageDir: '/srv/attachments',
+      }),
+      now: () => new Date('2026-11-17T12:00:00Z'),
+    });
+
+    const snapshot = await mod.getSystemTelemetry();
+    expect(snapshot.mediaStorage).toEqual({
+      totalBytes: 2_620_000,
+      attachmentCount: 3,
+      snippetCount: 2,
+      storageDir: '/srv/attachments',
+      maxMediaStorageBytes: 500 * 1024 * 1024,
+      maxAttachmentMb: 12,
+      maxVideoSnippetMb: 40,
+    });
+  });
+
   it('enforces maxMapStorageMb cap in MapRegionsModule without touching primary region', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lovedones-mapcap-'));
     try {

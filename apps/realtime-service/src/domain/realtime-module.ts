@@ -14,6 +14,7 @@ import {
   ChatMessageMetadata,
   CreateGroupPlaceSchema,
   CreateLocationRequestSchema,
+  CreateLocationVideoSnippetSchema,
   GroupChatReadCursor,
   GroupPlace,
   GroupRole,
@@ -25,6 +26,7 @@ import {
   LocationPoint,
   LocationRequestItem,
   LocationSnapshotQuerySchema,
+  LocationVideoSnippet,
   MarkChatReadSchema,
   MatchedUserTrail,
   MemberPresenceUpdate,
@@ -38,6 +40,7 @@ import {
   SendMessageSchema,
   simplifyTrailPings,
   STATIONARY_COALESCE_RADIUS_METERS,
+  TimelapseMomentsQuerySchema,
   TrackingState,
   TrailQuerySchema,
   TrailsResponseMeta,
@@ -77,8 +80,42 @@ export interface RealtimeStore {
     senderId: string,
     senderUsername: string,
     content: string,
-    options?: { kind?: ChatMessageKind; metadata?: ChatMessageMetadata | null },
+    attachmentIdsOrOptions?:
+      | readonly string[]
+      | {
+          attachmentIds?: readonly string[];
+          kind?: ChatMessageKind;
+          metadata?: ChatMessageMetadata | null;
+        },
   ): Promise<ChatMessage>;
+  insertLocationVideoSnippet?(input: {
+    id?: string;
+    userId: string;
+    latitude: number;
+    longitude: number;
+    placeId?: string | null;
+    locationLabel?: string | null;
+    caption?: string | null;
+    storageKey: string;
+    mimeType: string;
+    byteSize: number;
+    durationMs: number;
+    sha256: string;
+    recordedAt: Date;
+    groupIds: readonly string[];
+  }): Promise<LocationVideoSnippet>;
+  listGroupLocationVideoSnippets?(options: {
+    groupId: string;
+    userId?: string;
+    from?: Date;
+    to?: Date;
+    limit?: number;
+  }): Promise<LocationVideoSnippet[]>;
+  deleteLocationVideoSnippet?(snippetId: string): Promise<{
+    storageKey: string;
+    groupIds: string[];
+    userId: string;
+  } | null>;
   upsertChatReadCursor?(input: {
     groupId: string;
     userId: string;
@@ -155,6 +192,8 @@ export interface RealtimeBroadcaster {
   broadcastPlaceTransition(groupId: string, event: PlaceTransitionEvent): void;
   broadcastPlacesUpdated(groupId: string, places: GroupPlace[]): void;
   broadcastPrivatePlacesUpdated?(userId: string, places: GroupPlace[]): void;
+  broadcastLocationVideoCreated?(groupId: string, snippet: LocationVideoSnippet): void;
+  broadcastLocationVideoDeleted?(groupId: string, snippetId: string): void;
 }
 
 const DEFAULT_MAX_ACCURACY_METERS = 1000;
@@ -987,7 +1026,7 @@ export class RealtimeModule {
     if (!parsed.success) {
       throw new DomainError(400, 'Invalid chat message', parsed.error.flatten());
     }
-    const { groupId, content } = parsed.data;
+    const { groupId, content, attachmentIds } = parsed.data;
 
     if (!(await this.store.isGroupMember(user.id, groupId))) {
       throw new DomainError(403, 'Not a member of this group');
@@ -999,6 +1038,7 @@ export class RealtimeModule {
       user.id,
       profile?.username ?? user.username,
       content,
+      attachmentIds,
     );
     this.broadcaster.broadcastChatMessage(groupId, message);
     return message;
@@ -1272,6 +1312,192 @@ export class RealtimeModule {
       return;
     }
     await this.deleteGroupPlace(user, place.groupId, placeId);
+  }
+
+  private applySnippetPrivacy(
+    snippet: LocationVideoSnippet,
+    privacy: PrivacyMode,
+    viewerIsOwner: boolean,
+  ): LocationVideoSnippet | null {
+    if (!viewerIsOwner && privacy === 'GHOST') {
+      return null;
+    }
+    if (!viewerIsOwner && privacy === 'FUZZED') {
+      const fuzzed = applyPrivacyFuzzing(
+        snippet.latitude,
+        snippet.longitude,
+        'FUZZED',
+        snippet.userId,
+        Date.parse(snippet.recordedAt) || this.now(),
+      );
+      return {
+        ...snippet,
+        latitude: fuzzed.latitude,
+        longitude: fuzzed.longitude,
+        isFuzzed: true,
+        placeId: null,
+        placeName: null,
+        locationLabel: '~1 km zone',
+      };
+    }
+    return {
+      ...snippet,
+      isFuzzed: false,
+    };
+  }
+
+  async createLocationVideoSnippet(
+    user: JwtUserPayload,
+    rawMeta: unknown,
+    blob: {
+      id?: string;
+      storageKey: string;
+      mimeType: string;
+      byteSize: number;
+      sha256: string;
+    },
+  ): Promise<LocationVideoSnippet> {
+    if (!this.store.insertLocationVideoSnippet) {
+      throw new DomainError(501, 'Location video snippets store not configured');
+    }
+    const parsed = CreateLocationVideoSnippetSchema.safeParse(rawMeta);
+    if (!parsed.success) {
+      throw new DomainError(400, 'Invalid location video snippet metadata', parsed.error.flatten());
+    }
+    const data = parsed.data;
+    if (isNullIsland(data.latitude, data.longitude)) {
+      throw new DomainError(400, 'Location coordinates cannot be Null Island (0, 0)');
+    }
+
+    const uniqueGroupIds = [...new Set(data.groupIds)];
+    const memberships = new Map<string, GroupMembershipPrivacyInfo>();
+    for (const gid of uniqueGroupIds) {
+      const m = await this.requireMembership(user.id, gid);
+      if (m.role === 'SPECTATOR') {
+        throw new DomainError(403, 'Spectators cannot share location video snippets');
+      }
+      memberships.set(gid, m);
+    }
+
+    const recordedAtDate = data.recordedAt ? new Date(data.recordedAt) : new Date(this.now());
+    const saved = await this.store.insertLocationVideoSnippet({
+      id: blob.id,
+      userId: user.id,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      placeId: data.placeId ?? null,
+      locationLabel: data.locationLabel ?? null,
+      caption: data.caption ?? null,
+      storageKey: blob.storageKey,
+      mimeType: blob.mimeType,
+      byteSize: blob.byteSize,
+      durationMs: data.durationMs,
+      sha256: blob.sha256,
+      recordedAt: recordedAtDate,
+      groupIds: uniqueGroupIds,
+    });
+
+    for (const gid of uniqueGroupIds) {
+      const m = memberships.get(gid)!;
+      const scopedView = this.applySnippetPrivacy(saved, m.effectivePrivacy, false);
+      if (scopedView) {
+        this.broadcaster.broadcastLocationVideoCreated?.(gid, scopedView);
+      }
+    }
+
+    return saved;
+  }
+
+  async listGroupLocationVideoSnippets(
+    user: JwtUserPayload,
+    groupId: string,
+    rawQuery: unknown = {},
+  ): Promise<LocationVideoSnippet[]> {
+    if (!this.store.listGroupLocationVideoSnippets) {
+      return [];
+    }
+    if (!(await this.store.isGroupMember(user.id, groupId))) {
+      throw new DomainError(403, 'Not a member of this group');
+    }
+    const parsedQuery = TimelapseMomentsQuerySchema.safeParse(rawQuery ?? {});
+    if (!parsedQuery.success) {
+      throw new DomainError(400, 'Invalid moments query', parsedQuery.error.flatten());
+    }
+    const nowDate = new Date(this.now());
+    const rows = await this.store.listGroupLocationVideoSnippets({
+      groupId,
+      userId: parsedQuery.data.userId,
+      from: parsedQuery.data.from ? new Date(parsedQuery.data.from) : undefined,
+      to: parsedQuery.data.to ? new Date(parsedQuery.data.to) : undefined,
+      limit: 200,
+    });
+
+    const privacyCache = new Map<string, PrivacyMode>();
+    const filtered: LocationVideoSnippet[] = [];
+    for (const row of rows) {
+      const isOwner = row.userId === user.id;
+      let privacy = privacyCache.get(row.userId);
+      if (!privacy) {
+        const info = await this.store.getGroupMembershipPrivacyInfo(
+          row.userId,
+          groupId,
+          nowDate,
+        );
+        privacy = info?.effectivePrivacy ?? 'EXACT';
+        privacyCache.set(row.userId, privacy);
+      }
+      const view = this.applySnippetPrivacy(row, privacy, isOwner);
+      if (view) {
+        filtered.push(view);
+      }
+    }
+    return filtered;
+  }
+
+  async canStreamSnippetInGroup(
+    user: JwtUserPayload,
+    groupId: string,
+    snippetUploaderId: string,
+  ): Promise<boolean> {
+    if (!(await this.store.isGroupMember(user.id, groupId))) {
+      return false;
+    }
+    if (snippetUploaderId === user.id) {
+      return true;
+    }
+    const info = await this.store.getGroupMembershipPrivacyInfo(
+      snippetUploaderId,
+      groupId,
+      new Date(this.now()),
+    );
+    if (!info || info.effectivePrivacy === 'GHOST') {
+      return false;
+    }
+    return true;
+  }
+
+  async deleteLocationVideoSnippet(
+    user: JwtUserPayload,
+    snippetId: string,
+    existingOwnerId: string,
+  ): Promise<{ storageKey: string; groupIds: string[] }> {
+    if (!this.store.deleteLocationVideoSnippet) {
+      throw new DomainError(501, 'Location video deletion not supported');
+    }
+    if (existingOwnerId !== user.id && user.role !== 'HOST_ADMIN') {
+      throw new DomainError(403, 'You can only delete your own video snippets');
+    }
+    const deleted = await this.store.deleteLocationVideoSnippet(snippetId);
+    if (!deleted) {
+      throw new DomainError(404, 'Video snippet not found');
+    }
+    for (const gid of deleted.groupIds) {
+      this.broadcaster.broadcastLocationVideoDeleted?.(gid, snippetId);
+    }
+    return {
+      storageKey: deleted.storageKey,
+      groupIds: deleted.groupIds,
+    };
   }
 
   async handleMemberPrivacyUpdated(userId: string, groupId: string): Promise<void> {

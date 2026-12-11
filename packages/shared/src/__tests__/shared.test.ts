@@ -1104,15 +1104,24 @@ describe('@loved-ones/shared', () => {
     const defaults = await loadResourceLimitsSettings(fakeRedis);
     expect(defaults.autoTrimOnQuota).toBe(true);
     expect(defaults.maxDatabaseMb).toBe(0);
+    expect(defaults.maxAttachmentMb).toBe(25);
+    expect(defaults.maxVideoSnippetMb).toBe(35);
+    expect(defaults.maxMediaStorageMb).toBe(0);
 
     const saved = await saveResourceLimitsSettings(fakeRedis, {
       maxDatabaseMb: 512,
       perUserMaxPoints: 5000,
       maxMapStorageMb: 1024,
+      maxAttachmentMb: 10,
+      maxVideoSnippetMb: 60,
+      maxMediaStorageMb: 2048,
     });
     expect(saved.maxDatabaseMb).toBe(512);
     expect(saved.perUserMaxPoints).toBe(5000);
     expect(saved.maxMapStorageMb).toBe(1024);
+    expect(saved.maxAttachmentMb).toBe(10);
+    expect(saved.maxVideoSnippetMb).toBe(60);
+    expect(saved.maxMediaStorageMb).toBe(2048);
 
     const userId = '11111111-1111-4111-8111-111111111111';
     const first = await recordAdminNotice(fakeRedis, {

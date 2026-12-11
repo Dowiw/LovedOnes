@@ -22,6 +22,7 @@ import {
   type ActivityColorsMap,
   type GroupPlace,
   type LocationBroadcast,
+  type LocationVideoSnippet,
   type MapRegion,
   type MatchedUserTrail,
   type SavedMapViewport,
@@ -823,6 +824,10 @@ interface MapCanvasProps {
   resetNorthNonce?: number;
   draftPlace?: DraftPlaceCoords | null;
   pickingPlace?: boolean;
+  pickingVideoCoords?: boolean;
+  locationVideos?: LocationVideoSnippet[];
+  activeMomentSnippetId?: string | null;
+  onSelectLocationVideo?: (snippet: LocationVideoSnippet) => void;
   labelLanguage?: MapLabelLanguage;
   mapTheme?: ResolvedMapTheme;
   projection?: MapProjectionMode;
@@ -873,6 +878,10 @@ export function MapCanvas({
   resetNorthNonce = 0,
   draftPlace = null,
   pickingPlace = false,
+  pickingVideoCoords = false,
+  locationVideos = [],
+  activeMomentSnippetId = null,
+  onSelectLocationVideo,
   labelLanguage = 'en',
   mapTheme = 'light',
   projection = 'globe',
@@ -896,6 +905,11 @@ export function MapCanvas({
   const markerAnimFramesRef = useRef<Map<string, number>>(new Map());
   const placeMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const draftPlaceMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const videoMarkersRef = useRef<Map<string, { marker: maplibregl.Marker; signature: string }>>(
+    new Map(),
+  );
+  const onSelectLocationVideoRef = useRef(onSelectLocationVideo);
+  onSelectLocationVideoRef.current = onSelectLocationVideo;
   const selfMarkerRef = useRef<maplibregl.Marker | null>(null);
   const timelapseMarkersRef = useRef<
     Map<string, { marker: maplibregl.Marker; badgeEl: HTMLSpanElement; dotEl: HTMLSpanElement; signature: string }>
@@ -1272,6 +1286,10 @@ export function MapCanvas({
         entry.marker.remove();
       }
       timelapseMarkersRef.current.clear();
+      for (const entry of videoMarkersRef.current.values()) {
+        entry.marker.remove();
+      }
+      videoMarkersRef.current.clear();
       trailPopupRef.current?.remove();
       trailPopupRef.current = null;
       selfMarkerRef.current?.remove();
@@ -1723,8 +1741,90 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.getCanvas().style.cursor = pickingPlace ? 'crosshair' : '';
-  }, [pickingPlace]);
+    map.getCanvas().style.cursor = pickingPlace || pickingVideoCoords ? 'crosshair' : '';
+  }, [pickingPlace, pickingVideoCoords]);
+
+  // Synchronize clickable Location Video Snippet pins (#36, #43)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const visibleSnippets =
+      showTrails && filterTrailUserId
+        ? locationVideos.filter((v) => v.userId === filterTrailUserId)
+        : locationVideos;
+
+    const activeIds = new Set<string>();
+    for (const snippet of visibleSnippets) {
+      activeIds.add(snippet.id);
+      const isActiveMoment = Boolean(showTrails && activeMomentSnippetId === snippet.id);
+      const contextText = snippet.isFuzzed
+        ? '~1 km zone'
+        : snippet.placeName || snippet.locationLabel || 'Video moment';
+      const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
+      const sig = `${snippet.latitude.toFixed(6)}|${snippet.longitude.toFixed(6)}|${snippet.isFuzzed ? '1' : '0'}|${isActiveMoment ? '1' : '0'}|${contextText}|${snippet.caption ?? ''}|${durSec}`;
+      const existing = videoMarkersRef.current.get(snippet.id);
+      if (existing) {
+        existing.marker.setLngLat([snippet.longitude, snippet.latitude]);
+        if (existing.signature === sig) continue;
+        existing.marker.remove();
+        videoMarkersRef.current.delete(snippet.id);
+      }
+
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `${snippet.username} · ${contextText} (${durSec}s)`;
+      el.className = 'group relative flex flex-col items-center cursor-pointer select-none focus:outline-none';
+      el.style.zIndex = isActiveMoment ? '30' : '15';
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSelectLocationVideoRef.current?.(snippet);
+      });
+
+      if (isActiveMoment) {
+        const callout = document.createElement('div');
+        callout.className =
+          'lo-float-in mb-1.5 max-w-[190px] rounded-xl border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 text-left shadow-[0_10px_28px_rgba(9,9,11,0.22)] backdrop-blur-xl dark:border-zinc-700 dark:bg-zinc-900/95';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'truncate text-[10px] font-bold text-zinc-950 dark:text-zinc-50';
+        titleEl.textContent = `${snippet.username} · ${durSec}s`;
+        const subEl = document.createElement('div');
+        subEl.className = 'truncate text-[9px] font-medium text-zinc-500 dark:text-zinc-400';
+        subEl.textContent = snippet.caption?.trim() ? snippet.caption.trim() : contextText;
+        callout.append(titleEl, subEl);
+        el.appendChild(callout);
+      }
+
+      const pin = document.createElement('div');
+      pin.className = `relative flex h-8 w-8 items-center justify-center rounded-full border-2 shadow-[0_4px_14px_rgba(9,9,11,0.3)] transition-transform duration-150 group-hover:scale-110 ${
+        isActiveMoment
+          ? 'scale-115 border-white bg-emerald-600 text-white ring-4 ring-emerald-400/45'
+          : snippet.isFuzzed
+            ? 'border-amber-200 bg-amber-500 text-white'
+            : 'border-white bg-zinc-950 text-white dark:border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950'
+      }`;
+      pin.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>`;
+      el.appendChild(pin);
+
+      const badge = document.createElement('span');
+      badge.className =
+        'mt-0.5 rounded-full bg-zinc-950/85 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white shadow dark:bg-zinc-100/90 dark:text-zinc-950';
+      badge.textContent = snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`;
+      el.appendChild(badge);
+
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([snippet.longitude, snippet.latitude])
+        .addTo(map);
+      videoMarkersRef.current.set(snippet.id, { marker, signature: sig });
+    }
+
+    for (const [vid, entry] of videoMarkersRef.current.entries()) {
+      if (!activeIds.has(vid)) {
+        entry.marker.remove();
+        videoMarkersRef.current.delete(vid);
+      }
+    }
+  }, [locationVideos, showTrails, filterTrailUserId, activeMomentSnippetId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -2165,6 +2265,10 @@ export function MapCanvas({
         entry.marker.remove();
       }
       timelapseMarkersRef.current.clear();
+      for (const entry of videoMarkersRef.current.values()) {
+        entry.marker.remove();
+      }
+      videoMarkersRef.current.clear();
       trailPopupRef.current?.remove();
         trailPopupRef.current = new maplibregl.Popup({ offset: 12 })
           .setLngLat([lon, lat])

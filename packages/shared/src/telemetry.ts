@@ -30,6 +30,7 @@ export const PRESENCE_USER_PREFIX = 'presence:user:';
 export const USER_PROFILE_UPDATED_CHANNEL = 'user:profile:updated';
 export const USER_ACCOUNT_REMOVED_CHANNEL = 'user:account:removed';
 export const USER_PRIVACY_UPDATED_CHANNEL = 'user:privacy:updated';
+export const MEDIA_CLEANUP_CHANNEL = 'media:cleanup';
 
 const PRESENCE_TTL_SECONDS = 86_400;
 const VALID_TRACKING_STATES = new Set<TrackingState>([
@@ -138,6 +139,15 @@ export function getEnvResourceLimitsDefaults(
     maxMapStorageMb:
       overrides.maxMapStorageMb ??
       clampNonNegFloat(process.env.MAX_MAP_STORAGE_MB, 0, 1_000_000),
+    maxAttachmentMb:
+      overrides.maxAttachmentMb ??
+      Math.max(1, clampNonNegFloat(process.env.MAX_ATTACHMENT_MB, 25, 500)),
+    maxVideoSnippetMb:
+      overrides.maxVideoSnippetMb ??
+      Math.max(1, clampNonNegFloat(process.env.MAX_VIDEO_SNIPPET_MB, 35, 500)),
+    maxMediaStorageMb:
+      overrides.maxMediaStorageMb ??
+      clampNonNegFloat(process.env.MAX_MEDIA_STORAGE_MB, 0, 1_000_000),
     autoTrimOnQuota:
       overrides.autoTrimOnQuota ?? process.env.AUTO_TRIM_ON_QUOTA !== 'false',
     updatedAt: overrides.updatedAt ?? null,
