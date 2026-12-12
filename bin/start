@@ -713,8 +713,42 @@ maybe_download_base_tiles() {
   echo "Downloaded base tiles to ${tiles_file} (${new_mb} MB)."
 }
 
+check_host_dependencies() {
+  missing_tools=""
+  for tool in awk sed grep tr wc uname; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      missing_tools="${missing_tools} ${tool}"
+    fi
+  done
+
+  if [ -n "$missing_tools" ]; then
+    echo "ERROR: Missing required host utilities:${missing_tools}" >&2
+    exit 1
+  fi
+
+  docker_issue=""
+  if ! command -v docker >/dev/null 2>&1; then
+    docker_issue="docker CLI not found on PATH (install Docker Engine / Docker Desktop)."
+  elif ! docker compose version >/dev/null 2>&1; then
+    docker_issue="'docker compose' (Compose v2 plugin) is not available."
+  elif ! docker info >/dev/null 2>&1; then
+    docker_issue="Docker daemon is not reachable (is the Docker service/desktop running, and do you have permission to access the Docker socket?)."
+  fi
+
+  if [ -n "$docker_issue" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "WARNING: ${docker_issue} Continuing because --dry-run is set." >&2
+    else
+      echo "ERROR: ${docker_issue}" >&2
+      echo "See README.md (Quick Start) for Docker & Compose setup." >&2
+      exit 1
+    fi
+  fi
+}
+
 # ---- Execution ----
 
+check_host_dependencies
 check_and_update_repo "$@"
 configure_env
 maybe_download_base_tiles
