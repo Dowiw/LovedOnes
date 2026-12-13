@@ -4,14 +4,196 @@ set -e
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+RUN_SEED=0
+SEED_ARGS=""
+NON_INTERACTIVE=0
+EXPLICIT_WEB_PORT=""
+
+print_usage() {
+  cat <<'EOF'
+Usage: ./bin/dev [--web-port <port>] [--seed [seed options...]]
+
+Starts backing Postgres/Redis/Caddy containers via docker-compose.dev.yml,
+enables Developer Mode & the Prod User-Perspective Switcher (dev-only),
+prompts for the web-dashboard port when interactive (especially if 3000 is occupied),
+and runs `pnpm dev`.
+
+Options:
+  --web-port, -p <port>
+                    Run web-dashboard on <port> (defaults to WEB_PORT or 3000 when free).
+  --seed            Run pnpm db:seed after backing containers are healthy.
+  --reset           When paired with --seed, reset previously seeded demo rows/assets.
+  -y, --yes, --non-interactive
+                    Forwarded to pnpm db:seed and skips interactive port prompt.
+  --assets-dir <p>  Forwarded to pnpm db:seed when --seed is set.
+  --demo-password <p>
+                    Forwarded to pnpm db:seed when --seed is set.
+  --admin-username <u>, --admin-email <e>, --admin-password <p>
+                    Forwarded to pnpm db:seed when --seed is set.
+  -h, --help        Show this help text.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --seed)
+      RUN_SEED=1
+      shift
+      ;;
+    --web-port|-p)
+      if [ "$#" -lt 2 ]; then
+        echo "Missing value for $1" >&2
+        exit 1
+      fi
+      EXPLICIT_WEB_PORT="$2"
+      shift 2
+      ;;
+    --web-port=*)
+      EXPLICIT_WEB_PORT="${1#--web-port=}"
+      shift
+      ;;
+    --reset)
+      SEED_ARGS="${SEED_ARGS} '--reset'"
+      shift
+      ;;
+    -y|--yes|--non-interactive)
+      NON_INTERACTIVE=1
+      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      SEED_ARGS="${SEED_ARGS} '${escaped_arg}'"
+      shift
+      ;;
+    --assets-dir|--demo-password|--admin-username|--admin-email|--admin-password)
+      if [ "$#" -lt 2 ]; then
+        echo "Missing value for $1" >&2
+        exit 1
+      fi
+      k="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      v="$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+      SEED_ARGS="${SEED_ARGS} '${k}' '${v}'"
+      shift 2
+      ;;
+    --assets-dir=*|--demo-password=*|--admin-username=*|--admin-email=*|--admin-password=*)
+      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      SEED_ARGS="${SEED_ARGS} '${escaped_arg}'"
+      shift
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option for ./bin/dev: $1" >&2
+      print_usage >&2
+      exit 1
+      ;;
+  esac
+done
+
 if [ ! -f .env ]; then
   cp .env.example .env
 fi
-
-docker compose -f docker-compose.dev.yml up -d --wait
 
 set -a
 . ./.env
 set +a
 
+is_port_free() {
+  node -e "
+    const net = require('net');
+    const port = Number(process.argv[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(2);
+    const srv = net.createServer();
+    srv.once('error', () => process.exit(1));
+    srv.once('listening', () => srv.close(() => process.exit(0)));
+    srv.listen(port);
+  " "$1"
+}
+
+find_next_free_port() {
+  candidate="$1"
+  limit=$((candidate + 40))
+  while [ "$candidate" -le "$limit" ]; do
+    if is_port_free "$candidate"; then
+      echo "$candidate"
+      return 0
+    fi
+    candidate=$((candidate + 1))
+  done
+  return 1
+}
+
+RESOLVED_WEB_PORT="${EXPLICIT_WEB_PORT:-${WEB_PORT:-3000}}"
+
+if [ -n "$EXPLICIT_WEB_PORT" ]; then
+  if ! is_port_free "$RESOLVED_WEB_PORT"; then
+    echo "ERROR: Requested --web-port ${RESOLVED_WEB_PORT} is invalid or already in use." >&2
+    exit 1
+  fi
+elif [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  if is_port_free "$RESOLVED_WEB_PORT"; then
+    default_port="$RESOLVED_WEB_PORT"
+    prompt_msg="Web dashboard dev port [${default_port}]: "
+  else
+    suggested_port="$(find_next_free_port $((RESOLVED_WEB_PORT + 1)) || echo 3001)"
+    echo ""
+    echo "Notice: Port ${RESOLVED_WEB_PORT} is already in use by another service (e.g. nginx)."
+    default_port="$suggested_port"
+    prompt_msg="Which port should web-dashboard run on? [${default_port}]: "
+  fi
+
+  while true; do
+    printf '%s' "$prompt_msg"
+    IFS= read -r chosen_port || true
+    chosen_port="$(printf '%s' "$chosen_port" | tr -d '[:space:]')"
+    if [ -z "$chosen_port" ]; then
+      chosen_port="$default_port"
+    fi
+    case "$chosen_port" in
+      ''|*[!0-9]*)
+        echo "Please enter a valid port number (1024-65535)."
+        continue
+        ;;
+    esac
+    if [ "$chosen_port" -lt 1024 ] || [ "$chosen_port" -gt 65535 ]; then
+      echo "Please choose an unprivileged port between 1024 and 65535."
+      continue
+    fi
+    if ! is_port_free "$chosen_port"; then
+      next_free="$(find_next_free_port $((chosen_port + 1)) || echo '')"
+      echo "Port ${chosen_port} is also in use.${next_free:+ Try ${next_free}.}"
+      continue
+    fi
+    RESOLVED_WEB_PORT="$chosen_port"
+    break
+  done
+else
+  if ! is_port_free "$RESOLVED_WEB_PORT"; then
+    fallback_port="$(find_next_free_port $((RESOLVED_WEB_PORT + 1)) || true)"
+    if [ -z "$fallback_port" ]; then
+      echo "ERROR: Port ${RESOLVED_WEB_PORT} is in use and no fallback port was found." >&2
+      exit 1
+    fi
+    echo "Notice: Port ${RESOLVED_WEB_PORT} is in use; using free port ${fallback_port}."
+    RESOLVED_WEB_PORT="$fallback_port"
+  fi
+fi
+
+export WEB_PORT="$RESOLVED_WEB_PORT"
+export NEXT_PUBLIC_WEB_PORT="$RESOLVED_WEB_PORT"
+
+# Enable Dev User-Perspective Switcher & Prod preview toggle exclusively in ./bin/dev
+export NODE_ENV="development"
+export ALLOW_DEV_IMPERSONATION="true"
+export NEXT_PUBLIC_DEV_TOOLS="true"
+export ATTACHMENTS_DIR="${ATTACHMENTS_DIR:-${ROOT_DIR}/infra/attachments}"
+export TILES_DIR="${TILES_DIR:-${ROOT_DIR}/infra/tiles}"
+
+docker compose -f docker-compose.dev.yml up -d --wait --remove-orphans
+
+if [ "$RUN_SEED" -eq 1 ]; then
+  eval "set -- ${SEED_ARGS}"
+  pnpm --filter @loved-ones/db seed "$@"
+fi
+
+echo "Starting LovedOnes dev stack (web-dashboard on :${WEB_PORT}, gateway on :${GATEWAY_PORT:-8080})..."
 exec pnpm dev

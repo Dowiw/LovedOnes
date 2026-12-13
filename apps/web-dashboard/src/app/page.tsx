@@ -265,6 +265,10 @@ function formatAudioTimer(durationMs?: number | null): string {
 
 export default function HomePage() {
   const [session, setSession] = useState<StoredSession | null>(null);
+  const sessionRef = useRef<StoredSession | null>(null);
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -568,7 +572,9 @@ export default function HomePage() {
   const [groupsLoaded, setGroupsLoaded] = useState(false);
 
   useEffect(() => {
-    setSession(loadSession());
+    const initialSession = loadSession();
+    sessionRef.current = initialSession;
+    setSession(initialSession);
     setSessionChecked(true);
     try {
       const savedLang = window.localStorage.getItem('lovedones_map_lang_v1');
@@ -657,13 +663,13 @@ export default function HomePage() {
 
     const onSessionSync = (event: Event) => {
       const custom = event as CustomEvent<StoredSession | null>;
-      setSession((prev) => {
-        if (!custom.detail && prev) {
-          setAccountSettingsOpen(false);
-          setAuthError('Session expired — please sign in again.');
-        }
-        return custom.detail ?? null;
-      });
+      const next = custom.detail ?? null;
+      if (!next && sessionRef.current) {
+        setAccountSettingsOpen(false);
+        setAuthError('Session expired — please sign in again.');
+      }
+      sessionRef.current = next;
+      setSession(next);
     };
     const onAccountRemoved = (ev: Event) => {
       const reason =
@@ -1405,12 +1411,12 @@ export default function HomePage() {
     void refreshGroups(token).catch(() => { });
     void apiGetMe(token)
       .then((res) => {
-        setSession((prev) => {
-          if (!prev || prev.accessToken !== token) return prev;
-          const next: StoredSession = { ...prev, user: res.user };
-          saveSession(next);
-          return next;
-        });
+        const prev = sessionRef.current ?? loadSession();
+        if (!prev || prev.accessToken !== token) return;
+        const next: StoredSession = { ...prev, user: res.user };
+        sessionRef.current = next;
+        saveSession(next);
+        setSession(next);
       })
       .catch(() => { });
     void apiGetTrackerTokenStatus(token)
@@ -1811,8 +1817,8 @@ export default function HomePage() {
               : m,
           ),
         );
-        setSession((prev) => {
-          if (!prev || prev.user.id !== evt.userId) return prev;
+        const prev = sessionRef.current ?? loadSession();
+        if (prev && prev.user.id === evt.userId) {
           const next: StoredSession = {
             ...prev,
             user: {
@@ -1823,9 +1829,10 @@ export default function HomePage() {
               fuzzCircleColor: evt.fuzzCircleColor ?? null,
             },
           };
+          sessionRef.current = next;
           saveSession(next);
-          return next;
-        });
+          setSession(next);
+        }
       },
     );
 

@@ -5,6 +5,7 @@ import {
   CreateGroupSchema,
   CreateInviteSchema,
   CreateTrackerTokenSchema,
+  DevImpersonateSchema,
   ForgotPasswordRequestSchema,
   ForgotPasswordResetSchema,
   GroupRole,
@@ -545,6 +546,26 @@ export class AuthGroupModule {
 
     const tokens = await this.issueAndPersistSession(account);
     return { tokens, userId: account.id };
+  }
+
+  /**
+   * Issues a real access/refresh session for a target Account when dev-only
+   * perspective impersonation is explicitly enabled outside production.
+   */
+  async impersonateByUserId(rawInput: unknown): Promise<AuthSuccessResult> {
+    const parsed = DevImpersonateSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new DomainError(400, 'Invalid dev impersonation payload', parsed.error.flatten());
+    }
+    const account = await this.store.findAccountById(parsed.data.userId);
+    if (!account) {
+      throw new DomainError(404, 'Target account not found');
+    }
+    const tokens = await this.issueAndPersistSession(account);
+    return {
+      ...tokens,
+      user: this.formatPublicUser(account),
+    };
   }
 
   async getMe(userId: string) {

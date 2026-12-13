@@ -1,0 +1,110 @@
+#!/bin/sh
+set -eu
+
+ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+MODE="auto"
+PASS_ARGS=""
+
+print_usage() {
+  cat <<'EOF'
+Usage: ./bin/seed [--compose | --dev] [seed options...]
+
+Modes:
+  --compose, --prod   Run seeding against the docker-compose.yml stack (Postgres/Redis on internal_net)
+  --dev               Run seeding against the local bin/dev stack (docker-compose.dev.yml + pnpm)
+
+Seed options (forwarded to packages/db/src/seed.ts):
+  --reset             Clear previously seeded demo rows/assets while preserving any existing HOST_ADMIN
+  -y, --yes, --non-interactive
+                      Run non-interactively (uses --admin-* / SEED_ADMIN_* if no HOST_ADMIN exists)
+  --assets-dir <dir>  Override bundled offline fixtures with custom media files
+  --demo-password <p> Shared password for seeded demo Accounts (default: dev-password-123)
+  -h, --help          Show this help text
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --compose|--prod)
+      MODE="compose"
+      shift
+      ;;
+    --dev)
+      MODE="dev"
+      shift
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      PASS_ARGS="${PASS_ARGS} '${escaped_arg}'"
+      shift
+      ;;
+  esac
+done
+
+if [ ! -f .env ] && [ -f .env.example ]; then
+  cp .env.example .env
+fi
+
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+
+if [ "$MODE" = "auto" ]; then
+  if command -v docker >/dev/null 2>&1 && [ -n "$(docker compose ps -q postgres 2>/dev/null || true)" ]; then
+    MODE="compose"
+  elif command -v docker >/dev/null 2>&1 && [ -n "$(docker compose -f docker-compose.dev.yml ps -q postgres 2>/dev/null || true)" ]; then
+    MODE="dev"
+  elif command -v pnpm >/dev/null 2>&1; then
+    MODE="dev"
+  else
+    MODE="compose"
+  fi
+fi
+
+if [ "$MODE" = "dev" ]; then
+  if command -v docker >/dev/null 2>&1 && [ -f docker-compose.dev.yml ]; then
+    docker compose -f docker-compose.dev.yml up -d --wait postgres redis
+  fi
+  eval "set -- ${PASS_ARGS}"
+  exec pnpm --filter @loved-ones/db seed "$@"
+fi
+
+# Compose (docker-compose.yml) mode
+docker compose up -d --wait postgres redis
+
+mkdir -p "$ROOT_DIR/infra/attachments" "$ROOT_DIR/infra/tiles"
+
+if [ -z "$(docker compose images -q auth-admin-service 2>/dev/null || true)" ]; then
+  echo "Building auth-admin-service image for database seeding..."
+  docker compose build auth-admin-service
+fi
+
+TTY_FLAG=""
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+  TTY_FLAG="-T"
+fi
+
+# Note: entrypoint.sh checks JWT secrets in NODE_ENV=production; seeding does not sign JWTs,
+# so passing ALLOW_INSECURE_DEFAULTS here lets `./bin/seed` work even before `./bin/start`.
+eval "set -- ${PASS_ARGS}"
+exec docker compose run --rm --no-deps ${TTY_FLAG} \
+  -v "${ROOT_DIR}/infra/attachments:/srv/attachments" \
+  -v "${ROOT_DIR}/infra/tiles:/srv/tiles:ro" \
+  -e ATTACHMENTS_DIR=/srv/attachments \
+  -e TILES_DIR=/srv/tiles \
+  -e ALLOW_INSECURE_DEFAULTS=true \
+  -e ALLOW_SEED_RESET="${ALLOW_SEED_RESET:-false}" \
+  -e SEED_DEMO_PASSWORD="${SEED_DEMO_PASSWORD:-}" \
+  -e SEED_ADMIN_USERNAME="${SEED_ADMIN_USERNAME:-}" \
+  -e SEED_ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-}" \
+  -e SEED_ADMIN_PASSWORD="${SEED_ADMIN_PASSWORD:-}" \
+  auth-admin-service \
+  node packages/db/dist/seed.js "$@"

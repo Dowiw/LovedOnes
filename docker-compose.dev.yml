@@ -31,6 +31,8 @@ services:
   gateway:
     image: caddy:2-alpine
     container_name: lovedones-gateway-dev
+    environment:
+      WEB_PORT: ${WEB_PORT:-3000}
     ports:
       - "8080:80"
     extra_hosts:

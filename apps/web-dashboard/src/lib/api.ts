@@ -3,6 +3,7 @@ import {
   type AppVersionInfo,
   type CachedVideoShareGroupsPreference,
   type ChatMessage,
+  type DevAccountsResponse,
   type FeaturePolicies,
   type GroupChatReadCursor,
   type GroupPlace,
@@ -144,7 +145,11 @@ export function getServiceBaseUrls(): {
     return { authBase: clean, realtimeBase: clean, tilesBase: clean };
   }
 
-  if (typeof window !== 'undefined' && window.location.port === '3000') {
+  const devWebPort = process.env.NEXT_PUBLIC_WEB_PORT || '3000';
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.port === '3000' || window.location.port === devWebPort)
+  ) {
     const proto = window.location.protocol;
     const host = window.location.hostname;
     return {
@@ -1766,4 +1771,26 @@ export function saveWebCachedVideoShareGroups(pref: CachedVideoShareGroupsPrefer
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export const DEV_PREVIEW_MODE_STORAGE_KEY = 'lovedones_dev_preview_mode_v1';
+
+export function isDevToolsEnabled(
+  envVal: string | undefined = process.env.NEXT_PUBLIC_DEV_TOOLS,
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+): boolean {
+  return nodeEnv !== 'production' && envVal === 'true';
+}
+
+export async function apiFetchDevAccounts(): Promise<DevAccountsResponse> {
+  const { authBase } = getServiceBaseUrls();
+  return requestJson<DevAccountsResponse>(`${authBase}/api/auth/dev/accounts`);
+}
+
+export async function apiDevImpersonate(userId: string): Promise<StoredSession> {
+  const { authBase } = getServiceBaseUrls();
+  return requestJson<StoredSession>(`${authBase}/api/auth/dev/impersonate`, {
+    method: 'POST',
+    body: JSON.stringify({ userId }),
+  });
 }
