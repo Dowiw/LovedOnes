@@ -14,6 +14,10 @@
     "./schema": {
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.js"
+    },
+    "./seed": {
+      "types": "./dist/seed-core.d.ts",
+      "import": "./dist/seed-core.js"
     }
   },
   "scripts": {
@@ -26,8 +30,11 @@
   },
   "dependencies": {
     "@loved-ones/shared": "workspace:*",
+    "argon2": "^0.41.1",
     "drizzle-orm": "^0.38.3",
-    "pg": "^8.13.1"
+    "ioredis": "^5.4.1",
+    "pg": "^8.13.1",
+    "pmtiles": "^4.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

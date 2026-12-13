@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { DevPerspectiveBar } from '@/components/DevPerspectiveBar';
 import { MobileViewportSync } from '@/components/MobileViewportSync';
 import { ThemeSync } from '@/components/ThemeSync';
 import './globals.css';
@@ -117,6 +118,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-dvh bg-[#f4f4f5] font-sans text-zinc-900 antialiased selection:bg-zinc-950 selection:text-white dark:bg-zinc-950 dark:text-zinc-100 dark:selection:bg-zinc-100 dark:selection:text-zinc-950">
         <ThemeSync />
         <MobileViewportSync />
+        {process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_DEV_TOOLS === 'true' && (
+          <DevPerspectiveBar />
+        )}
         {children}
       </body>
     </html>

@@ -32,6 +32,8 @@ import {
   evaluateClientVersion,
   isSafeLoginBackgroundUrl,
   MOBILE_DEFAULT_DOWNLOAD_URL,
+  type DevAccountSummary,
+  type DevShareLinkSummary,
   UpdateFeaturePoliciesSchema,
   UpdateLoginAppearanceSchema,
   UpdateLogRetentionSchema,
@@ -122,6 +124,15 @@ export interface AuthAdminOptions {
   locationRetentionDays?: number;
   disableFileLog?: boolean;
   disableRedisLog?: boolean;
+  allowDevImpersonation?: boolean;
+  nodeEnv?: string;
+}
+
+export function isDevImpersonationActive(params: {
+  allowDevImpersonation?: boolean;
+  nodeEnv?: string;
+}): boolean {
+  return params.allowDevImpersonation === true && params.nodeEnv !== 'production';
 }
 
 function readJsonVersionFile(candidates: string[], extractor: (parsed: unknown) => unknown): string | null {
@@ -193,6 +204,19 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
   const locationRetentionDays =
     options.locationRetentionDays ??
     (Number.parseInt(process.env.LOCATION_RETENTION_DAYS ?? '0', 10) || 0);
+  const requestedDevImpersonation =
+    options.allowDevImpersonation ?? process.env.ALLOW_DEV_IMPERSONATION === 'true';
+  const effectiveNodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+  const devImpersonationEnabled = isDevImpersonationActive({
+    allowDevImpersonation: requestedDevImpersonation,
+    nodeEnv: effectiveNodeEnv,
+  });
+  if (requestedDevImpersonation && effectiveNodeEnv === 'production') {
+    loggerHandle.logger.warn(
+      { action: 'dev.impersonation_blocked' },
+      'Refusing ALLOW_DEV_IMPERSONATION while NODE_ENV=production',
+    );
+  }
   const resourceLimitsDefaults =
     locationRetentionDays > 0 ? { locationRetentionDays } : {};
 
@@ -665,6 +689,100 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
       return tokens;
     },
   );
+
+  if (devImpersonationEnabled) {
+    app.get('/api/auth/dev/accounts', async (request: AuthenticatedRequest) => {
+      request.skipTelemetry = true;
+      const [usersRes, membershipsRes, shareLinksRes] = await Promise.all([
+        pool.query<{
+          id: string;
+          username: string;
+          email: string;
+          role: 'HOST_ADMIN' | 'USER';
+          avatar_url: string | null;
+          halo_color: string | null;
+          fuzz_circle_color: string | null;
+        }>(
+          `SELECT id, username, email, role, avatar_url, halo_color, fuzz_circle_color
+           FROM users
+           ORDER BY CASE WHEN role = 'HOST_ADMIN' THEN 0 ELSE 1 END, LOWER(username) ASC`,
+        ),
+        pool.query<{
+          user_id: string;
+          group_id: string;
+          group_name: string;
+          role: 'ADMIN' | 'MEMBER' | 'SPECTATOR';
+          privacy: 'EXACT' | 'FUZZED' | 'GHOST';
+        }>(
+          `SELECT gm.user_id, gm.group_id, g.name AS group_name, gm.role, gm.privacy
+           FROM group_memberships gm
+           JOIN groups g ON g.id = gm.group_id
+           ORDER BY g.created_at ASC`,
+        ),
+        pool.query<{
+          token: string;
+          label: string | null;
+          group_id: string;
+          owner_username: string;
+        }>(
+          `SELECT s.token, s.label, s.group_id, u.username AS owner_username
+           FROM location_share_links s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.revoked_at IS NULL AND s.expires_at > NOW()
+           ORDER BY s.created_at DESC
+           LIMIT 10`,
+        ),
+      ]);
+
+      const groupsByUser = new Map<string, DevAccountSummary['groups']>();
+      for (const row of membershipsRes.rows) {
+        const arr = groupsByUser.get(row.user_id) ?? [];
+        arr.push({
+          groupId: row.group_id,
+          groupName: row.group_name,
+          role: row.role,
+          privacy: row.privacy,
+        });
+        groupsByUser.set(row.user_id, arr);
+      }
+
+      const accounts: DevAccountSummary[] = usersRes.rows.map((u) => ({
+        id: u.id,
+        username: u.username,
+        email: u.email,
+        role: u.role,
+        avatarUrl: u.avatar_url,
+        haloColor: u.halo_color,
+        fuzzCircleColor: u.fuzz_circle_color,
+        groups: groupsByUser.get(u.id) ?? [],
+      }));
+
+      const shareLinks: DevShareLinkSummary[] = shareLinksRes.rows.map((s) => ({
+        token: s.token,
+        label: s.label,
+        groupId: s.group_id,
+        ownerUsername: s.owner_username,
+      }));
+
+      return { accounts, shareLinks };
+    });
+
+    app.post('/api/auth/dev/impersonate', async (request: AuthenticatedRequest) => {
+      request.skipTelemetry = true;
+      const result = await authGroup.impersonateByUserId(request.body);
+      loggerHandle.logger.info(
+        {
+          action: 'dev.impersonate',
+          userId: result.user.id,
+          username: result.user.username,
+          email: result.user.email,
+          role: result.user.role,
+        },
+        `Dev perspective switched to ${result.user.username} (${result.user.role})`,
+      );
+      return result;
+    });
+  }
 
   app.get('/api/auth/me', { preHandler: [requireAuth] }, async (request: AuthenticatedRequest) => {
     return authGroup.getMe(request.authUser!.id);

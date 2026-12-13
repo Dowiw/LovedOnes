@@ -4,6 +4,69 @@ set -e
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+RUN_SEED=0
+SEED_ARGS=""
+
+print_usage() {
+  cat <<'EOF'
+Usage: ./bin/dev [--seed [seed options...]]
+
+Starts backing Postgres/Redis/Caddy containers via docker-compose.dev.yml,
+enables Developer Mode & the Prod User-Perspective Switcher (dev-only),
+and runs `pnpm dev`.
+
+Options:
+  --seed            Run pnpm db:seed after backing containers are healthy.
+  --reset           When paired with --seed, reset previously seeded demo rows/assets.
+  -y, --yes, --non-interactive
+                    Forwarded to pnpm db:seed when --seed is set.
+  --assets-dir <p>  Forwarded to pnpm db:seed when --seed is set.
+  --demo-password <p>
+                    Forwarded to pnpm db:seed when --seed is set.
+  --admin-username <u>, --admin-email <e>, --admin-password <p>
+                    Forwarded to pnpm db:seed when --seed is set.
+  -h, --help        Show this help text.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --seed)
+      RUN_SEED=1
+      shift
+      ;;
+    --reset|-y|--yes|--non-interactive)
+      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      SEED_ARGS="${SEED_ARGS} '${escaped_arg}'"
+      shift
+      ;;
+    --assets-dir|--demo-password|--admin-username|--admin-email|--admin-password)
+      if [ "$#" -lt 2 ]; then
+        echo "Missing value for $1" >&2
+        exit 1
+      fi
+      k="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      v="$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+      SEED_ARGS="${SEED_ARGS} '${k}' '${v}'"
+      shift 2
+      ;;
+    --assets-dir=*|--demo-password=*|--admin-username=*|--admin-email=*|--admin-password=*)
+      escaped_arg="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      SEED_ARGS="${SEED_ARGS} '${escaped_arg}'"
+      shift
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option for ./bin/dev: $1" >&2
+      print_usage >&2
+      exit 1
+      ;;
+  esac
+done
+
 if [ ! -f .env ]; then
   cp .env.example .env
 fi
@@ -13,5 +76,15 @@ docker compose -f docker-compose.dev.yml up -d --wait
 set -a
 . ./.env
 set +a
+
+# Enable Dev User-Perspective Switcher & Prod preview toggle exclusively in ./bin/dev
+export NODE_ENV="development"
+export ALLOW_DEV_IMPERSONATION="true"
+export NEXT_PUBLIC_DEV_TOOLS="true"
+
+if [ "$RUN_SEED" -eq 1 ]; then
+  eval "set -- ${SEED_ARGS}"
+  pnpm --filter @loved-ones/db seed -- "$@"
+fi
 
 exec pnpm dev

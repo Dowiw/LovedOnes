@@ -14,6 +14,7 @@ AUTO_MODE=0
 CONFIGURE_MODE=0
 SKIP_UPDATE_CHECK=0
 DRY_RUN=0
+RUN_SEED=0
 COMPOSE_ARGS=""
 
 print_usage() {
@@ -27,6 +28,8 @@ Options:
   --configure, --reconfigure     Prompt through all .env and tile setup questions
                                  even when .env already exists.
   --skip-update                  Skip the git upstream version check.
+  --seed                         Populate Postgres, Redis defaults, and ./infra/attachments
+                                 via ./bin/seed after starting services.
   --dry-run                      Run setup/update prompts without modifying Compose state.
   -h, --help                     Show this help message.
 
@@ -47,6 +50,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --skip-update)
       SKIP_UPDATE_CHECK=1
+      shift
+      ;;
+    --seed)
+      RUN_SEED=1
       shift
       ;;
     --dry-run)
@@ -745,6 +752,14 @@ fi
 
 eval "set -- ${profile_args} up -d --build ${COMPOSE_ARGS}"
 DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 docker compose "$@"
+
+if [ "$RUN_SEED" -eq 1 ]; then
+  if [ "$AUTO_MODE" -eq 1 ]; then
+    "$ROOT_DIR/bin/seed" --compose --non-interactive
+  else
+    "$ROOT_DIR/bin/seed" --compose
+  fi
+fi
 
 echo ""
 if [ "$GATEWAY_BIND_HOST" = "0.0.0.0" ] || [ "$GATEWAY_BIND_HOST" = "::" ]; then

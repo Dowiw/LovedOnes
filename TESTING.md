@@ -205,3 +205,48 @@ Because the mobile client bundles native map rendering (`@maplibre/maplibre-reac
    - Scan the QR code from `/admin/invites` on `QrOnboardingScreen` and verify `serverUrl` binds automatically.
    - Verify map tiles load from `/tiles/region.pmtiles` (swap [`infra/tiles/region.pmtiles`](infra/tiles/region.pmtiles) with a regional vector extract for street-level detail).
    - Enable background tracking, toggle offline/airplane mode for 1–2 minutes to buffer points locally, then reconnect and confirm queued points flush to `POST /api/realtime/locations`.
+
+---
+
+## 5. Populated Dev Database Seeding & `./bin/dev` Perspective Switcher
+
+### Seeding Demo Data & Bundled Offline Assets
+
+Populate Postgres/PostGIS, Redis telemetry defaults, and `./infra/attachments` with multi-role Accounts, Groups, multi-modal `Trail`s + `Timelapse` video snippets, saved `Place`s, Group chat media (photo, voice memo, PDF), `CheckInRequest`s, active `Invite` + `ShareLink`, and `/admin` moderation queues:
+
+```bash
+# Option A: Start dev stack and seed in one command
+./bin/dev --seed
+
+# Option B: Seed an already-running dev stack directly
+pnpm db:seed
+
+# Option C: Seed the Docker Compose stack (or run ./bin/start --seed)
+./bin/seed --compose
+```
+
+Common options (for both `pnpm db:seed -- ...` and `./bin/seed ...`):
+- `--reset`: Removes only previously seeded demo records and demo media files while preserving any existing `HOST_ADMIN` Account and user-created data (refuses `NODE_ENV=production` or remote DB hosts unless `ALLOW_SEED_RESET=true`).
+- `--assets-dir <path>`: Substitute custom local image/audio/PDF/MP4 files over the bundled fixtures in `packages/db/fixtures/`.
+- `--demo-password <password>`: Override the shared dev password (`dev-password-123` by default).
+- `--admin-username`, `--admin-email`, `--admin-password` (or `-y` / `--non-interactive` with `SEED_ADMIN_*`): Create the initial `HOST_ADMIN` non-interactively if the database does not already have one; existing `HOST_ADMIN` credentials are never overwritten.
+
+Default seeded demo Accounts (shared password `dev-password-123` unless overridden):
+
+| Username | Email | Roles & Groups | Default Privacy |
+| :--- | :--- | :--- | :--- |
+| `alice` | `alice@demo.lovedones.local` | `Family Circle` (`ADMIN`), `Weekend Escape` (`MEMBER`) | `EXACT` |
+| `ben` | `ben@demo.lovedones.local` | `Family Circle` (`MEMBER`), `Weekend Escape` (`ADMIN`) | `FUZZED` |
+| `clara` | `clara@demo.lovedones.local` | `Family Circle` (`MEMBER`), `Weekend Escape` (`MEMBER`) | `EXACT` |
+| `david` | `david@demo.lovedones.local` | `Family Circle` (`SPECTATOR`) | `GHOST` |
+| `elena` | `elena@demo.lovedones.local` | `Weekend Escape` (`MEMBER`) | `EXACT` |
+
+Active seeded invite code: `DEV-FAMILY-INVITE-2026` · Active ShareLink: `/share/DEV-WEEKEND-SHARE-2026`
+
+### Using the `./bin/dev` Dev/Prod User-Perspective Switcher
+
+1. Start the local dev stack with `./bin/dev` (which exports `ALLOW_DEV_IMPERSONATION=true` and `NEXT_PUBLIC_DEV_TOOLS=true` exclusively in development).
+2. Use the floating **Dev** bar to switch instantaneously to any seeded Account (`HOST_ADMIN`, Group `ADMIN`, `MEMBER`, `SPECTATOR`, `EXACT`/`FUZZED`/`GHOST`), `Guest (ShareLink)`, or **Logged-out** view via dev-only JWT impersonation.
+3. Click **Prod** on the Dev bar (or press `Alt+Shift+D`) to hide all Developer chrome and view the exact `./bin/start` UI and RBAC/`PrivacyMode` perspective for that selected user. Click the discreet top-edge **Dev** tab (or press `Alt+Shift+D`) to return to Developer mode.
+4. In `./bin/start` (`NODE_ENV=production`), `/api/auth/dev/*` endpoints are unmounted and the Dev bar is excluded from the build.
+

@@ -1595,3 +1595,42 @@ export interface PublicLocationShareSnapshot {
   creator: PublicLocationShareCreatorPin;
   guests: PublicLocationShareGuest[];
 }
+
+export const DevImpersonateSchema = z.object({
+  userId: z.string().uuid(),
+});
+export type DevImpersonateInput = z.infer<typeof DevImpersonateSchema>;
+
+export const DevAccountMembershipSchema = z.object({
+  groupId: z.string().uuid(),
+  groupName: z.string(),
+  role: GroupRoleSchema,
+  privacy: PrivacyModeSchema,
+});
+export type DevAccountMembership = z.infer<typeof DevAccountMembershipSchema>;
+
+export const DevAccountSummarySchema = z.object({
+  id: z.string().uuid(),
+  username: z.string(),
+  email: z.string().email(),
+  role: SystemRoleSchema,
+  avatarUrl: z.string().nullable().optional(),
+  haloColor: z.string().nullable().optional(),
+  fuzzCircleColor: z.string().nullable().optional(),
+  groups: z.array(DevAccountMembershipSchema),
+});
+export type DevAccountSummary = z.infer<typeof DevAccountSummarySchema>;
+
+export const DevShareLinkSummarySchema = z.object({
+  token: z.string(),
+  label: z.string().nullable(),
+  groupId: z.string().uuid(),
+  ownerUsername: z.string(),
+});
+export type DevShareLinkSummary = z.infer<typeof DevShareLinkSummarySchema>;
+
+export const DevAccountsResponseSchema = z.object({
+  accounts: z.array(DevAccountSummarySchema),
+  shareLinks: z.array(DevShareLinkSummarySchema),
+});
+export type DevAccountsResponse = z.infer<typeof DevAccountsResponseSchema>;

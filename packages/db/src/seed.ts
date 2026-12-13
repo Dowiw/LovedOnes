@@ -1,18 +1,15 @@
-import { createPool, runMigrations } from './index.js';
+import { getSeedHelpText, parseSeedCliArgs, seedDatabase } from './seed-core.js';
 
 async function main() {
-  const dbUrl =
-    process.env.DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/lovedones';
-  const pool = createPool(dbUrl);
-  try {
-    await runMigrations(pool);
-    console.log('Database ready for seeding.');
-  } finally {
-    await pool.end();
+  const cli = parseSeedCliArgs(process.argv.slice(2), process.env);
+  if (cli.help) {
+    process.stdout.write(`${getSeedHelpText()}\n`);
+    return;
   }
+  await seedDatabase({ cli });
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error('Seed failed:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

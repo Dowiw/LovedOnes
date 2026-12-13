@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  apiDevImpersonate,
   apiEnsureMediaSession,
+  apiFetchDevAccounts,
   apiFetchForgotPasswordStatus,
   apiFetchGroupLocationVideos,
   apiUpdateProfile,
@@ -9,6 +11,7 @@ import {
   getLocationVideoStreamUrl,
   getLogsWsUrl,
   getServiceBaseUrls,
+  isDevToolsEnabled,
   loadWebCachedVideoShareGroups,
   saveWebCachedVideoShareGroups,
 } from '../lib/api';
@@ -204,5 +207,52 @@ describe('@loved-ones/web-dashboard helpers', () => {
     });
     expect(snippets).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('gates dev tools to non-production NEXT_PUBLIC_DEV_TOOLS=true and calls dev endpoints', async () => {
+    expect(isDevToolsEnabled('true', 'production')).toBe(false);
+    expect(isDevToolsEnabled('false', 'development')).toBe(false);
+    expect(isDevToolsEnabled(undefined, 'development')).toBe(false);
+    expect(isDevToolsEnabled('true', 'development')).toBe(true);
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/auth/dev/accounts') {
+        return new Response(
+          JSON.stringify({
+            accounts: [
+              {
+                id: 'u1',
+                username: 'alice',
+                email: 'alice@demo.lovedones.local',
+                role: 'USER',
+                groups: [{ groupId: 'g1', groupName: 'Family Circle', role: 'ADMIN', privacy: 'EXACT' }],
+              },
+            ],
+            shareLinks: [{ token: 'DEV-SHARE', label: 'Trail', groupId: 'g1', ownerUsername: 'alice' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/auth/dev/impersonate' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            accessToken: 'dev-access',
+            refreshToken: 'dev-refresh',
+            user: { id: 'u1', email: 'alice@demo.lovedones.local', username: 'alice', role: 'USER' },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const list = await apiFetchDevAccounts();
+    expect(list.accounts).toHaveLength(1);
+    expect(list.shareLinks).toHaveLength(1);
+
+    const session = await apiDevImpersonate('u1');
+    expect(session.user.username).toBe('alice');
+    expect(session.accessToken).toBe('dev-access');
   });
 });
