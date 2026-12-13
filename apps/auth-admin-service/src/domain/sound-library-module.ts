@@ -183,8 +183,10 @@ export class SoundLibraryModule {
   private lastError: string | null = null;
 
   constructor(options: SoundLibraryModuleOptions = {}) {
+    const cwdTilesDir = path.resolve(process.cwd(), 'infra', 'tiles');
+    const repoRootTilesDir = path.resolve(process.cwd(), '..', '..', 'infra', 'tiles');
     const defaultTilesDir =
-      process.env.TILES_DIR ?? path.resolve(process.cwd(), 'infra', 'tiles');
+      process.env.TILES_DIR ?? (fs.existsSync(cwdTilesDir) ? cwdTilesDir : repoRootTilesDir);
     this.soundDir =
       options.soundDir ??
       process.env.SOUND_LIBRARY_DIR ??

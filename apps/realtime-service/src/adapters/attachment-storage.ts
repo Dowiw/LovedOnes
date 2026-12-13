@@ -25,6 +25,18 @@ function sanitizeStorageKey(key: string): string {
   return normalized;
 }
 
+function resolveDefaultAttachmentsDir(): string {
+  const cwdCandidate = path.resolve(process.cwd(), 'infra', 'attachments');
+  if (fs.existsSync(cwdCandidate)) {
+    return cwdCandidate;
+  }
+  const repoRootCandidate = path.resolve(process.cwd(), '..', '..', 'infra', 'attachments');
+  if (fs.existsSync(repoRootCandidate)) {
+    return repoRootCandidate;
+  }
+  return cwdCandidate;
+}
+
 /**
  * Default self-hosted persistent volume media storage (`ATTACHMENTS_DIR`).
  */
@@ -32,10 +44,7 @@ export class LocalDiskMediaStorage implements MediaBlobStorage {
   readonly baseDir: string;
 
   constructor(baseDir?: string) {
-    this.baseDir =
-      baseDir ??
-      process.env.ATTACHMENTS_DIR ??
-      path.resolve(process.cwd(), 'infra', 'attachments');
+    this.baseDir = baseDir ?? (process.env.ATTACHMENTS_DIR || resolveDefaultAttachmentsDir());
     fs.mkdirSync(this.baseDir, { recursive: true });
   }
 

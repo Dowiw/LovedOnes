@@ -185,6 +185,8 @@ export NEXT_PUBLIC_WEB_PORT="$RESOLVED_WEB_PORT"
 export NODE_ENV="development"
 export ALLOW_DEV_IMPERSONATION="true"
 export NEXT_PUBLIC_DEV_TOOLS="true"
+export ATTACHMENTS_DIR="${ATTACHMENTS_DIR:-${ROOT_DIR}/infra/attachments}"
+export TILES_DIR="${TILES_DIR:-${ROOT_DIR}/infra/tiles}"
 
 docker compose -f docker-compose.dev.yml up -d --wait --remove-orphans
 
