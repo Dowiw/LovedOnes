@@ -95,20 +95,18 @@ export function DevPerspectiveBar() {
 
     const onSessionSync = (ev: Event) => {
       const custom = ev as CustomEvent<StoredSession | null>;
-      setSession(custom.detail ?? loadSession());
+      setSession(custom.detail === undefined ? loadSession() : custom.detail);
     };
     window.addEventListener(SESSION_UPDATED_EVENT, onSessionSync);
     return () => window.removeEventListener(SESSION_UPDATED_EVENT, onSessionSync);
   }, [devFlagEnabled, loadDevAccounts]);
 
   const toggleMode = useCallback(() => {
-    setMode((prev) => {
-      const next: PreviewMode = prev === 'dev' ? 'prod' : 'dev';
-      writeStoredPreviewMode(next);
-      if (next === 'prod') setOpen(false);
-      return next;
-    });
-  }, []);
+    const next: PreviewMode = mode === 'dev' ? 'prod' : 'dev';
+    writeStoredPreviewMode(next);
+    setMode(next);
+    if (next === 'prod') setOpen(false);
+  }, [mode]);
 
   useEffect(() => {
     if (!devFlagEnabled || !serverReady) return;
