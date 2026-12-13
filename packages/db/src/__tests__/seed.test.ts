@@ -137,6 +137,7 @@ describe('seed-core unit tests', () => {
   it('parses CLI flags and environment fallbacks accurately', () => {
     const opts = parseSeedCliArgs(
       [
+        '--',
         '--reset',
         '-y',
         '--demo-password',

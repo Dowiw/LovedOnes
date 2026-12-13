@@ -268,7 +268,9 @@ export function parseSeedCliArgs(
       return val;
     };
 
-    if (arg === '-h' || arg === '--help') {
+    if (arg === '--') {
+      continue;
+    } else if (arg === '-h' || arg === '--help') {
       opts.help = true;
     } else if (arg === '--reset') {
       opts.reset = true;

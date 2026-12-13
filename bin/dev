@@ -190,7 +190,7 @@ docker compose -f docker-compose.dev.yml up -d --wait --remove-orphans
 
 if [ "$RUN_SEED" -eq 1 ]; then
   eval "set -- ${SEED_ARGS}"
-  pnpm --filter @loved-ones/db seed -- "$@"
+  pnpm --filter @loved-ones/db seed "$@"
 fi
 
 echo "Starting LovedOnes dev stack (web-dashboard on :${WEB_PORT}, gateway on :${GATEWAY_PORT:-8080})..."

@@ -74,7 +74,7 @@ if [ "$MODE" = "dev" ]; then
     docker compose -f docker-compose.dev.yml up -d --wait postgres redis
   fi
   eval "set -- ${PASS_ARGS}"
-  exec pnpm --filter @loved-ones/db seed -- "$@"
+  exec pnpm --filter @loved-ones/db seed "$@"
 fi
 
 # Compose (docker-compose.yml) mode
