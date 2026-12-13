@@ -1269,7 +1269,16 @@ export async function seedDatabase(options: {
       );
     }
 
-    // Multi-modal LocationPings & Trails
+    // Multi-modal LocationPings & Trails (replace only demo accounts' trail points so re-runs stay idempotent)
+    await pool.query('DELETE FROM location_history WHERE user_id = ANY($1::uuid[])', [
+      [
+        DEMO_ACCOUNT_IDS.alice,
+        DEMO_ACCOUNT_IDS.ben,
+        DEMO_ACCOUNT_IDS.clara,
+        DEMO_ACCOUNT_IDS.david,
+        DEMO_ACCOUNT_IDS.elena,
+      ],
+    ]);
     const trails = buildDemoTrailPoints(mapCenter, nowMs);
     let locationPointsCount = 0;
     for (const userTrail of trails) {
@@ -1478,26 +1487,37 @@ export async function seedDatabase(options: {
       );
     }
 
-    // Read cursors (alice caught up, ben 1 message behind for unread badge demo)
-    await pool.query(
-      `INSERT INTO group_chat_read_cursors (group_id, user_id, last_read_message_id, last_read_at)
-       VALUES
-         ($1, $3, $5, $7),
-         ($1, $4, $6, $8)
-       ON CONFLICT (group_id, user_id) DO UPDATE SET
-         last_read_message_id = EXCLUDED.last_read_message_id,
-         last_read_at = EXCLUDED.last_read_at`,
-      [
-        DEMO_GROUP_IDS.family,
-        DEMO_GROUP_IDS.weekend,
-        DEMO_ACCOUNT_IDS.alice,
-        DEMO_ACCOUNT_IDS.ben,
-        DEMO_MESSAGE_IDS.m5,
-        DEMO_MESSAGE_IDS.m4,
-        new Date(nowMs - 20 * 60_000),
-        new Date(nowMs - 48 * 60_000),
-      ],
-    );
+    // Read cursors (alice caught up, ben 1 message behind for unread badge demo; clara in Weekend Escape)
+    const readCursorSpecs = [
+      {
+        groupId: DEMO_GROUP_IDS.family,
+        userId: DEMO_ACCOUNT_IDS.alice,
+        messageId: DEMO_MESSAGE_IDS.m5,
+        at: new Date(nowMs - 20 * 60_000),
+      },
+      {
+        groupId: DEMO_GROUP_IDS.family,
+        userId: DEMO_ACCOUNT_IDS.ben,
+        messageId: DEMO_MESSAGE_IDS.m4,
+        at: new Date(nowMs - 48 * 60_000),
+      },
+      {
+        groupId: DEMO_GROUP_IDS.weekend,
+        userId: DEMO_ACCOUNT_IDS.clara,
+        messageId: DEMO_MESSAGE_IDS.m6,
+        at: new Date(nowMs - 12 * 60_000),
+      },
+    ];
+    for (const rc of readCursorSpecs) {
+      await pool.query(
+        `INSERT INTO group_chat_read_cursors (group_id, user_id, last_read_message_id, last_read_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (group_id, user_id) DO UPDATE SET
+           last_read_message_id = EXCLUDED.last_read_message_id,
+           last_read_at = EXCLUDED.last_read_at`,
+        [rc.groupId, rc.userId, rc.messageId, rc.at],
+      );
+    }
 
     // Location Video Snippets for Trail Timelapse Story Mode
     const snippetsSpec = [
@@ -1565,31 +1585,54 @@ export async function seedDatabase(options: {
     }
 
     // CheckInRequests
-    await pool.query(
-      `INSERT INTO location_requests
-         (id, group_id, requester_id, target_user_id, status, suggested_duration_minutes, message, expires_at, responded_at, created_at)
-       VALUES
-         ($1, $3, $5, $6, 'pending', 30, 'Checking if you made it onto the bike trail safely!', $9, NULL, $10),
-         ($2, $4, $6, $7, 'accepted', 15, 'Share ETA when near the station?', $11, $12, $13)
-       ON CONFLICT (id) DO UPDATE SET
-         status = EXCLUDED.status,
-         expires_at = EXCLUDED.expires_at`,
-      [
-        DEMO_REQUEST_IDS.checkInPending,
-        DEMO_REQUEST_IDS.checkInAccepted,
-        DEMO_GROUP_IDS.family,
-        DEMO_GROUP_IDS.weekend,
-        DEMO_ACCOUNT_IDS.alice,
-        DEMO_ACCOUNT_IDS.ben,
-        DEMO_ACCOUNT_IDS.clara,
-        new Date(nowMs + 48 * 3600_000),
-        new Date(nowMs + 48 * 3600_000),
-        new Date(nowMs - 20 * 60_000),
-        new Date(nowMs + 24 * 3600_000),
-        new Date(nowMs - 55 * 60_000),
-        new Date(nowMs - 70 * 60_000),
-      ].slice(0, 13),
-    );
+    const checkInSpecs = [
+      {
+        id: DEMO_REQUEST_IDS.checkInPending,
+        groupId: DEMO_GROUP_IDS.family,
+        requesterId: DEMO_ACCOUNT_IDS.alice,
+        targetUserId: DEMO_ACCOUNT_IDS.ben,
+        status: 'pending',
+        duration: 30,
+        message: 'Checking if you made it onto the bike trail safely!',
+        expiresAt: new Date(nowMs + 48 * 3600_000),
+        respondedAt: null as Date | null,
+        createdAt: new Date(nowMs - 20 * 60_000),
+      },
+      {
+        id: DEMO_REQUEST_IDS.checkInAccepted,
+        groupId: DEMO_GROUP_IDS.weekend,
+        requesterId: DEMO_ACCOUNT_IDS.ben,
+        targetUserId: DEMO_ACCOUNT_IDS.clara,
+        status: 'accepted',
+        duration: 15,
+        message: 'Share ETA when near the station?',
+        expiresAt: new Date(nowMs + 24 * 3600_000),
+        respondedAt: new Date(nowMs - 55 * 60_000),
+        createdAt: new Date(nowMs - 70 * 60_000),
+      },
+    ];
+    for (const req of checkInSpecs) {
+      await pool.query(
+        `INSERT INTO location_requests
+           (id, group_id, requester_id, target_user_id, status, suggested_duration_minutes, message, expires_at, responded_at, created_at)
+         VALUES ($1, $2, $3, $4, $5::location_request_status, $6, $7, $8, $9, $10)
+         ON CONFLICT (id) DO UPDATE SET
+           status = EXCLUDED.status,
+           expires_at = EXCLUDED.expires_at`,
+        [
+          req.id,
+          req.groupId,
+          req.requesterId,
+          req.targetUserId,
+          req.status,
+          req.duration,
+          req.message,
+          req.expiresAt,
+          req.respondedAt,
+          req.createdAt,
+        ],
+      );
+    }
 
     // Group Invite + Public ShareLink + Guest check-in
     const future30d = new Date(nowMs + 30 * 86_400_000);
