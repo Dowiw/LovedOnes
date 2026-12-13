@@ -2066,4 +2066,21 @@ describe('@loved-ones/shared', () => {
     expect(tracker.canPlay('media_seek', 100, 1050)).toBe(false);
     expect(tracker.canPlay('media_seek', 100, 1105)).toBe(true);
   });
+
+  it('verifies JWT access and refresh tokens with single-label local emails like test@local', async () => {
+    const tokensSvc = createTokenService({
+      jwtSecret: 'test-jwt-secret-key-minimum-32-chars!!',
+      jwtRefreshSecret: 'test-jwt-refresh-key-minimum-32-chars!!',
+    });
+    const pair = await tokensSvc.issueTokenPair({
+      id: '11111111-1111-4111-8111-111111111111',
+      email: 'test@local',
+      username: 'test',
+      role: 'HOST_ADMIN',
+    });
+    const access = await tokensSvc.verifyAccessToken(pair.accessToken);
+    const refresh = await tokensSvc.verifyRefreshToken(pair.refreshToken);
+    expect(access.email).toBe('test@local');
+    expect(refresh.email).toBe('test@local');
+  });
 });

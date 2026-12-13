@@ -23,7 +23,7 @@
 		file_server
 	}
 
-	@authAdmin path /api/auth/* /api/admin/*
+	@authAdmin path /api/auth/* /api/admin/* /api/maps/*
 	handle @authAdmin {
 		reverse_proxy host.docker.internal:4001
 	}

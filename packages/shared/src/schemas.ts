@@ -276,7 +276,7 @@ export type JoinInviteInput = z.infer<typeof JoinInviteSchema>;
 
 export const JwtUserPayloadSchema = z.object({
   id: z.string().uuid(),
-  email: z.string().email(),
+  email: z.string().min(3).includes('@'),
   username: z.string(),
   role: SystemRoleSchema,
   type: z.enum(['access', 'refresh', 'tracker']).optional(),
@@ -1612,7 +1612,7 @@ export type DevAccountMembership = z.infer<typeof DevAccountMembershipSchema>;
 export const DevAccountSummarySchema = z.object({
   id: z.string().uuid(),
   username: z.string(),
-  email: z.string().email(),
+  email: z.string().min(3),
   role: SystemRoleSchema,
   avatarUrl: z.string().nullable().optional(),
   haloColor: z.string().nullable().optional(),
