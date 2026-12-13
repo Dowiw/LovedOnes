@@ -34,6 +34,6 @@
 	}
 
 	handle {
-		reverse_proxy host.docker.internal:3000
+		reverse_proxy host.docker.internal:{$WEB_PORT:3000}
 	}
 }

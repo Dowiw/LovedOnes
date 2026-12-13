@@ -145,7 +145,11 @@ export function getServiceBaseUrls(): {
     return { authBase: clean, realtimeBase: clean, tilesBase: clean };
   }
 
-  if (typeof window !== 'undefined' && window.location.port === '3000') {
+  const devWebPort = process.env.NEXT_PUBLIC_WEB_PORT || '3000';
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.port === '3000' || window.location.port === devWebPort)
+  ) {
     const proto = window.location.protocol;
     const host = window.location.hostname;
     return {

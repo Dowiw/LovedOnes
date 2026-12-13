@@ -34,6 +34,24 @@ describe('@loved-ones/web-dashboard helpers', () => {
     expect(getLogsWsUrl('abc')).toBe('/api/admin/logs/stream?token=abc');
   });
 
+  it('resolves direct dev backend ports when running on custom NEXT_PUBLIC_WEB_PORT', () => {
+    const prevPort = process.env.NEXT_PUBLIC_WEB_PORT;
+    process.env.NEXT_PUBLIC_WEB_PORT = '3001';
+    vi.stubGlobal('window', {
+      location: { port: '3001', protocol: 'http:', hostname: 'localhost', host: 'localhost:3001' },
+    });
+    try {
+      expect(getServiceBaseUrls()).toEqual({
+        authBase: 'http://localhost:4001',
+        realtimeBase: 'http://localhost:4002',
+        tilesBase: 'http://localhost:8080',
+      });
+    } finally {
+      if (prevPort === undefined) delete process.env.NEXT_PUBLIC_WEB_PORT;
+      else process.env.NEXT_PUBLIC_WEB_PORT = prevPort;
+    }
+  });
+
   it('refreshes expired accessToken automatically on 401 and retries profile update', async () => {
     const storage = new Map<string, string>();
     const storedSession = {
