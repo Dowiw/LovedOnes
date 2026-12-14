@@ -31,7 +31,7 @@ import {
   type TrailDisplayMode,
   type TrailTripSummary,
 } from '@loved-ones/shared';
-import { getServiceBaseUrls } from '@/lib/api';
+import { getLocationVideoStreamUrl, getServiceBaseUrls } from '@/lib/api';
 import { normalizeMapStyleUrls, resolveAbsoluteStyleUrl } from '@/lib/mapStyleUrl';
 import { getMapPaintOverrides, type ResolvedMapTheme } from '@/lib/mapTheme';
 
@@ -825,6 +825,7 @@ interface MapCanvasProps {
   draftPlace?: DraftPlaceCoords | null;
   pickingPlace?: boolean;
   pickingVideoCoords?: boolean;
+  activeGroupId?: string | null;
   locationVideos?: LocationVideoSnippet[];
   activeMomentSnippetId?: string | null;
   onSelectLocationVideo?: (snippet: LocationVideoSnippet) => void;
@@ -879,6 +880,7 @@ export function MapCanvas({
   draftPlace = null,
   pickingPlace = false,
   pickingVideoCoords = false,
+  activeGroupId = null,
   locationVideos = [],
   activeMomentSnippetId = null,
   onSelectLocationVideo,
@@ -905,9 +907,9 @@ export function MapCanvas({
   const markerAnimFramesRef = useRef<Map<string, number>>(new Map());
   const placeMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const draftPlaceMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const videoMarkersRef = useRef<Map<string, { marker: maplibregl.Marker; signature: string }>>(
-    new Map(),
-  );
+  const videoMarkersRef = useRef<
+    Map<string, { marker: maplibregl.Marker; signature: string; videoEl?: HTMLVideoElement | null }>
+  >(new Map());
   const onSelectLocationVideoRef = useRef(onSelectLocationVideo);
   onSelectLocationVideoRef.current = onSelectLocationVideo;
   const selfMarkerRef = useRef<maplibregl.Marker | null>(null);
@@ -1762,11 +1764,14 @@ export function MapCanvas({
         ? '~1 km zone'
         : snippet.placeName || snippet.locationLabel || 'Video moment';
       const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
-      const sig = `${snippet.latitude.toFixed(6)}|${snippet.longitude.toFixed(6)}|${snippet.isFuzzed ? '1' : '0'}|${isActiveMoment ? '1' : '0'}|${contextText}|${snippet.caption ?? ''}|${durSec}`;
+      const streamGroupId = activeGroupId ?? snippet.groupIds[0] ?? null;
+      const streamUrl = streamGroupId ? getLocationVideoStreamUrl(streamGroupId, snippet.id) : null;
+      const sig = `${snippet.latitude.toFixed(6)}|${snippet.longitude.toFixed(6)}|${snippet.isFuzzed ? '1' : '0'}|${isActiveMoment ? '1' : '0'}|${contextText}|${snippet.caption ?? ''}|${durSec}|${streamGroupId ?? ''}`;
       const existing = videoMarkersRef.current.get(snippet.id);
       if (existing) {
         existing.marker.setLngLat([snippet.longitude, snippet.latitude]);
         if (existing.signature === sig) continue;
+        existing.videoEl?.pause();
         existing.marker.remove();
         videoMarkersRef.current.delete(snippet.id);
       }
@@ -1774,6 +1779,7 @@ export function MapCanvas({
       const el = document.createElement('button');
       el.type = 'button';
       el.title = `${snippet.username} · ${contextText} (${durSec}s)`;
+      el.setAttribute('aria-label', `${snippet.username} video moment (${durSec}s)`);
       el.className = 'group relative flex flex-col items-center cursor-pointer select-none focus:outline-none';
       el.style.zIndex = isActiveMoment ? '30' : '15';
       el.addEventListener('click', (ev) => {
@@ -1781,50 +1787,131 @@ export function MapCanvas({
         onSelectLocationVideoRef.current?.(snippet);
       });
 
-      if (isActiveMoment) {
-        const callout = document.createElement('div');
-        callout.className =
-          'lo-float-in mb-1.5 max-w-[190px] rounded-xl border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 text-left shadow-[0_10px_28px_rgba(9,9,11,0.22)] backdrop-blur-xl dark:border-zinc-700 dark:bg-zinc-900/95';
-        const titleEl = document.createElement('div');
-        titleEl.className = 'truncate text-[10px] font-bold text-zinc-950 dark:text-zinc-50';
-        titleEl.textContent = `${snippet.username} · ${durSec}s`;
-        const subEl = document.createElement('div');
-        subEl.className = 'truncate text-[9px] font-medium text-zinc-500 dark:text-zinc-400';
-        subEl.textContent = snippet.caption?.trim() ? snippet.caption.trim() : contextText;
-        callout.append(titleEl, subEl);
-        el.appendChild(callout);
+      const borderToneClass = isActiveMoment
+        ? 'border-emerald-500 ring-4 ring-emerald-400/35'
+        : snippet.isFuzzed
+          ? 'border-amber-400 dark:border-amber-500/80'
+          : 'border-white/95 dark:border-zinc-800';
+
+      const card = document.createElement('div');
+      card.className = `flex flex-col items-stretch border-2 bg-white/95 shadow-[0_8px_22px_rgba(9,9,11,0.3)] backdrop-blur-xl transition-all duration-200 ease-out dark:bg-zinc-900/95 ${borderToneClass} ${
+        isActiveMoment
+          ? 'rounded-xl p-1.5 shadow-[0_14px_34px_rgba(9,9,11,0.36)]'
+          : 'rounded-lg p-[2px] group-hover:rounded-xl group-hover:p-1.5 group-hover:shadow-[0_14px_34px_rgba(9,9,11,0.36)] group-focus-visible:rounded-xl group-focus-visible:p-1.5'
+      }`;
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = `relative overflow-hidden bg-zinc-900 transition-all duration-200 ease-out ${
+        isActiveMoment
+          ? 'h-24 w-36 rounded-lg sm:h-28 sm:w-44'
+          : 'h-10 w-10 rounded-md group-hover:h-24 group-hover:w-36 group-hover:rounded-lg sm:group-hover:h-28 sm:group-hover:w-44 group-focus-visible:h-24 group-focus-visible:w-36 group-focus-visible:rounded-lg'
+      }`;
+
+      let videoEl: HTMLVideoElement | null = null;
+      if (streamUrl) {
+        videoEl = document.createElement('video');
+        videoEl.src = `${streamUrl}#t=0.1`;
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+        videoEl.loop = true;
+        videoEl.preload = 'metadata';
+        videoEl.disablePictureInPicture = true;
+        videoEl.className = 'h-full w-full object-cover';
+        thumbWrap.appendChild(videoEl);
       }
 
-      const pin = document.createElement('div');
-      pin.className = `relative flex h-8 w-8 items-center justify-center rounded-full border-2 shadow-[0_4px_14px_rgba(9,9,11,0.3)] transition-transform duration-150 group-hover:scale-110 ${
-        isActiveMoment
-          ? 'scale-115 border-white bg-emerald-600 text-white ring-4 ring-emerald-400/45'
-          : snippet.isFuzzed
-            ? 'border-amber-200 bg-amber-500 text-white'
-            : 'border-white bg-zinc-950 text-white dark:border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950'
-      }`;
-      pin.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>`;
-      el.appendChild(pin);
+      const playBadge = document.createElement('div');
+      playBadge.className =
+        'pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15 transition-opacity duration-200 group-hover:bg-black/5';
+      playBadge.innerHTML = `<span class="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-950/70 text-white shadow backdrop-blur-sm transition-transform duration-200 group-hover:scale-110"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg></span>`;
+      thumbWrap.appendChild(playBadge);
+      card.appendChild(thumbWrap);
 
-      const badge = document.createElement('span');
-      badge.className =
-        'mt-0.5 rounded-full bg-zinc-950/85 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white shadow dark:bg-zinc-100/90 dark:text-zinc-950';
-      badge.textContent = snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`;
-      el.appendChild(badge);
+      const details = document.createElement('div');
+      details.className = `overflow-hidden text-left transition-all duration-200 ease-out ${
+        isActiveMoment
+          ? 'w-36 max-h-20 pt-1.5 opacity-100 sm:w-44'
+          : 'w-10 max-h-0 pt-0 opacity-0 group-hover:w-36 group-hover:max-h-20 group-hover:pt-1.5 group-hover:opacity-100 sm:group-hover:w-44 group-focus-visible:w-36 group-focus-visible:max-h-20 group-focus-visible:pt-1.5 group-focus-visible:opacity-100'
+      }`;
+
+      const topRow = document.createElement('div');
+      topRow.className = 'flex items-center justify-between gap-1.5';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'min-w-0 flex-1 truncate text-[10px] font-bold text-zinc-950 dark:text-zinc-50';
+      titleEl.textContent = snippet.username;
+
+      const secBadge = document.createElement('span');
+      secBadge.className =
+        'shrink-0 rounded-full bg-zinc-950 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white dark:bg-zinc-100 dark:text-zinc-950';
+      secBadge.textContent = snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`;
+
+      topRow.append(titleEl, secBadge);
+      details.appendChild(topRow);
+
+      const captionText = snippet.caption?.trim();
+      const primaryDetailEl = document.createElement('div');
+      primaryDetailEl.className = 'mt-0.5 truncate text-[9px] font-medium text-zinc-600 dark:text-zinc-300';
+      primaryDetailEl.textContent = captionText || contextText;
+      details.appendChild(primaryDetailEl);
+
+      if (captionText && contextText) {
+        const ctxEl = document.createElement('div');
+        ctxEl.className = 'truncate text-[8px] text-zinc-400 dark:text-zinc-500';
+        ctxEl.textContent = contextText;
+        details.appendChild(ctxEl);
+      }
+
+      card.appendChild(details);
+      el.appendChild(card);
+
+      const tail = document.createElement('div');
+      tail.className = `h-2 w-2 -mt-1 rotate-45 border-b-2 border-r-2 bg-white dark:bg-zinc-900 ${
+        isActiveMoment
+          ? 'border-emerald-500'
+          : snippet.isFuzzed
+            ? 'border-amber-400 dark:border-amber-500/80'
+            : 'border-white/95 dark:border-zinc-800'
+      }`;
+      el.appendChild(tail);
+
+      const handleExpandStart = () => {
+        el.style.zIndex = '50';
+        if (videoEl) {
+          void videoEl.play().catch(() => {});
+        }
+      };
+      const handleExpandEnd = () => {
+        el.style.zIndex = isActiveMoment ? '30' : '15';
+        if (videoEl) {
+          videoEl.pause();
+          try {
+            videoEl.currentTime = 0.1;
+          } catch {
+            // Ignore seek failures before metadata finishes loading
+          }
+        }
+      };
+
+      el.addEventListener('mouseenter', handleExpandStart);
+      el.addEventListener('focusin', handleExpandStart);
+      el.addEventListener('mouseleave', handleExpandEnd);
+      el.addEventListener('focusout', handleExpandEnd);
 
       const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
         .setLngLat([snippet.longitude, snippet.latitude])
         .addTo(map);
-      videoMarkersRef.current.set(snippet.id, { marker, signature: sig });
+      videoMarkersRef.current.set(snippet.id, { marker, signature: sig, videoEl });
     }
 
     for (const [vid, entry] of videoMarkersRef.current.entries()) {
       if (!activeIds.has(vid)) {
+        entry.videoEl?.pause();
         entry.marker.remove();
         videoMarkersRef.current.delete(vid);
       }
     }
-  }, [locationVideos, showTrails, filterTrailUserId, activeMomentSnippetId]);
+  }, [locationVideos, activeGroupId, showTrails, filterTrailUserId, activeMomentSnippetId]);
 
   useEffect(() => {
     const map = mapRef.current;

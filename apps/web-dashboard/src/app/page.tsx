@@ -1862,7 +1862,7 @@ export default function HomePage() {
       return;
     }
 
-    void apiEnsureMediaSession(session.accessToken);
+    const mediaSessionPromise = apiEnsureMediaSession(session.accessToken).catch(() => {});
 
     const groupId = activeGroup.id;
     socketRef.current?.emit('group:join', groupId);
@@ -1998,8 +1998,11 @@ export default function HomePage() {
       .finally(() => {
         if (!cancelled) setPlacesLoading(false);
       });
-    void apiFetchGroupLocationVideos(session.accessToken, groupId)
-      .then((snippets) => {
+    void Promise.all([
+      mediaSessionPromise,
+      apiFetchGroupLocationVideos(session.accessToken, groupId),
+    ])
+      .then(([, snippets]) => {
         if (!cancelled) setLocationVideos(snippets);
       })
       .catch(() => {
@@ -3233,6 +3236,7 @@ export default function HomePage() {
         draftPlace={draftPlace}
         pickingPlace={isPickingPlace}
         pickingVideoCoords={pickingVideoCoords}
+        activeGroupId={activeGroup?.id ?? null}
         locationVideos={mapViewMode === 'trails' ? trailsMoments : locationVideos}
         activeMomentSnippetId={activeMomentSnippet?.id ?? null}
         onSelectLocationVideo={(snippet) => {
