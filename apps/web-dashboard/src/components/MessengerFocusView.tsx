@@ -19,7 +19,6 @@ import {
   type ClientChatMessage,
   type GroupChatReadCursor,
   type LocationBroadcast,
-  type PrivacyMode,
 } from '@loved-ones/shared';
 import type { GroupItem } from '@/lib/api';
 import type {
@@ -28,12 +27,6 @@ import type {
   SetChatMessages,
 } from '@/lib/groupChat';
 import { type ChatAlertsControls, GroupChatPanel } from '@/components/GroupChatPanel';
-
-function formatFriendlyPrivacy(privacy: PrivacyMode): string {
-  if (privacy === 'EXACT') return 'Exact location';
-  if (privacy === 'FUZZED') return 'Approx. area';
-  return 'Hidden';
-}
 
 export interface MessengerFocusViewProps {
   sessionUser: GroupChatUserIdentity;
@@ -112,7 +105,7 @@ export function MessengerFocusView({
         <div className="flex items-center gap-2">
           <MessageSquare className="h-4 w-4 text-zinc-900 dark:text-zinc-100" />
           <span className="text-sm font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-            Chats
+            Groups
           </span>
           <span className="rounded-full bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
             {groups.length}
@@ -125,7 +118,7 @@ export function MessengerFocusView({
               setMobileRailOpen(false);
               onOpenJoinQr();
             }}
-            title="Join group via QR or invite code"
+            title="Join Group via QR Invite"
             className="lo-press flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
             <QrCode className="h-3 w-3" />
@@ -143,7 +136,7 @@ export function MessengerFocusView({
           <button
             type="button"
             onClick={() => setMobileRailOpen(false)}
-            aria-label="Close group chats drawer"
+            aria-label="Close Groups drawer"
             className="ml-0.5 rounded-lg p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 md:hidden"
           >
             <X className="h-4 w-4" />
@@ -216,7 +209,7 @@ export function MessengerFocusView({
                   }`}
                 >
                   {g.members.length} {g.members.length === 1 ? 'member' : 'members'} ·{' '}
-                  {formatFriendlyPrivacy(g.myPrivacy)}
+                  {g.myPrivacy}
                 </div>
               </div>
             </button>
@@ -235,7 +228,7 @@ export function MessengerFocusView({
           <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
             <span className="flex items-center gap-1">
               <Users className="h-3 w-3" />
-              On Map Now ({locations.length})
+              Visible Members ({locations.length})
             </span>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -287,7 +280,7 @@ export function MessengerFocusView({
             </aside>
             <button
               type="button"
-              aria-label="Close chats list"
+              aria-label="Close Groups drawer"
               onClick={() => setMobileRailOpen(false)}
               className="flex-1 bg-zinc-950/35 backdrop-blur-[1px]"
             />
@@ -300,8 +293,8 @@ export function MessengerFocusView({
               <button
                 type="button"
                 onClick={() => setMobileRailOpen(true)}
-                aria-label="Open group chats list"
-                title="Switch group conversation"
+                aria-label="Open Groups drawer"
+                title="Switch Group"
                 className="lo-press relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 md:hidden"
               >
                 <PanelLeft className="h-4 w-4" />
@@ -438,7 +431,7 @@ export function MessengerFocusView({
                   No Group Selected
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Create a group or join via an invite QR code to chat, share photos, voice memos, and map moments.
+                  Create a Group or redeem a QR Invite to share Group Chat messages, photos, voice memos, and video moments.
                 </p>
               </div>
               <div className="flex items-center gap-2">
