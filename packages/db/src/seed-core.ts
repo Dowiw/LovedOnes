@@ -1557,7 +1557,9 @@ export async function seedDatabase(options: {
            storage_key = EXCLUDED.storage_key,
            caption = EXCLUDED.caption,
            location_label = EXCLUDED.location_label,
-           byte_size = EXCLUDED.byte_size`,
+           mime_type = EXCLUDED.mime_type,
+           byte_size = EXCLUDED.byte_size,
+           sha256 = EXCLUDED.sha256`,
         [
           s.id,
           s.userId,

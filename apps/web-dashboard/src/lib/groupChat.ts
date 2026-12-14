@@ -308,7 +308,7 @@ export class GroupChatController {
     let latestServerMsg: ClientChatMessage | undefined;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const m = messages[i]!;
-      if (m.deliveryState !== 'sending' && m.deliveryState !== 'failed') {
+      if (m.groupId === groupId && m.deliveryState !== 'sending' && m.deliveryState !== 'failed') {
         latestServerMsg = m;
         break;
       }

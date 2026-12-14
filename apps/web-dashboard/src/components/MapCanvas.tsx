@@ -1765,8 +1765,10 @@ export function MapCanvas({
         : snippet.placeName || snippet.locationLabel || 'Video moment';
       const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
       const streamGroupId = activeGroupId ?? snippet.groupIds[0] ?? null;
-      const streamUrl = streamGroupId ? getLocationVideoStreamUrl(streamGroupId, snippet.id) : null;
-      const sig = `${snippet.latitude.toFixed(6)}|${snippet.longitude.toFixed(6)}|${snippet.isFuzzed ? '1' : '0'}|${isActiveMoment ? '1' : '0'}|${contextText}|${snippet.caption ?? ''}|${durSec}|${streamGroupId ?? ''}`;
+      const streamUrl = streamGroupId
+        ? `${getLocationVideoStreamUrl(streamGroupId, snippet.id)}?v=${snippet.byteSize}`
+        : null;
+      const sig = `${snippet.latitude.toFixed(6)}|${snippet.longitude.toFixed(6)}|${snippet.isFuzzed ? '1' : '0'}|${isActiveMoment ? '1' : '0'}|${contextText}|${snippet.caption ?? ''}|${durSec}|${streamGroupId ?? ''}|${snippet.byteSize}`;
       const existing = videoMarkersRef.current.get(snippet.id);
       if (existing) {
         existing.marker.setLngLat([snippet.longitude, snippet.latitude]);
