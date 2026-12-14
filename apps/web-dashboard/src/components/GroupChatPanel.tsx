@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -23,9 +23,18 @@ import {
   resolveMessageDeliveryStatus,
   type ClientChatMessage,
   type GroupChatReadCursor,
-  type MessageAttachment,
 } from '@loved-ones/shared';
 import { formatBytes, getChatAttachmentUrl, type GroupItem } from '@/lib/api';
+import type {
+  GroupChatController,
+  GroupChatUserIdentity,
+  SetChatMessages,
+} from '@/lib/groupChat';
+import {
+  createBaselineVoiceLevels,
+  startVoiceMemoRecorder,
+  type ActiveVoiceRecorderHandle,
+} from '@/lib/voiceRecorder';
 import { LoadingListSkeleton } from '@/components/LoadingSkeletons';
 
 export function formatAudioTimer(durationMs?: number | null): string {
@@ -38,36 +47,24 @@ export function formatAudioTimer(durationMs?: number | null): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+export interface ChatAlertsControls {
+  enabled: boolean;
+  browserPermission: NotificationPermission | 'unsupported';
+  onToggle: () => void;
+  onEnableBrowserNotifications: () => void;
+}
+
 export interface GroupChatPanelProps {
   variant?: 'compact' | 'focus';
   chatFilter?: 'all' | 'media';
-  sessionUserId: string;
+  sessionUser: GroupChatUserIdentity;
   activeGroup: GroupItem | null;
   messages: ClientChatMessage[];
   messagesLoading: boolean;
   readCursors: GroupChatReadCursor[];
-  chatMessagesById: Map<string, ClientChatMessage>;
-  chatDragOver: boolean;
-  setChatDragOver: (over: boolean) => void;
-  chatInput: string;
-  setChatInput: (val: string) => void;
-  pendingAttachments: MessageAttachment[];
-  setPendingAttachments: React.Dispatch<React.SetStateAction<MessageAttachment[]>>;
-  uploadingAttachmentCount: number;
-  chatAttachmentError: string | null;
-  voiceRecording: boolean;
-  voiceRecordMs: number;
-  voiceLevels: number[];
-  chatAlertsEnabled: boolean;
-  browserNotifyPermission: NotificationPermission | 'unsupported';
-  chatBottomRef: React.RefObject<HTMLDivElement | null>;
-  chatFileInputRef: React.RefObject<HTMLInputElement | null>;
-  onToggleChatAlerts: () => void;
-  onEnableBrowserNotifications: () => void;
-  onUploadFiles: (files: FileList | File[]) => void;
-  onStartVoiceMemo: () => void;
-  onStopVoiceMemo: (cancel?: boolean) => void;
-  onSendChat: (e: React.FormEvent) => void;
+  setMessages: SetChatMessages;
+  controller: GroupChatController;
+  alerts: ChatAlertsControls;
   onOpenLightbox: (img: { url: string; filename: string }) => void;
   onSelectSharedPlace: (msg: ClientChatMessage) => void;
   onExpandFocus?: () => void;
@@ -76,38 +73,54 @@ export interface GroupChatPanelProps {
 export function GroupChatPanel({
   variant = 'compact',
   chatFilter = 'all',
-  sessionUserId,
+  sessionUser,
   activeGroup,
   messages,
   messagesLoading,
   readCursors,
-  chatMessagesById,
-  chatDragOver,
-  setChatDragOver,
-  chatInput,
-  setChatInput,
-  pendingAttachments,
-  setPendingAttachments,
-  uploadingAttachmentCount,
-  chatAttachmentError,
-  voiceRecording,
-  voiceRecordMs,
-  voiceLevels,
-  chatAlertsEnabled,
-  browserNotifyPermission,
-  chatBottomRef,
-  chatFileInputRef,
-  onToggleChatAlerts,
-  onEnableBrowserNotifications,
-  onUploadFiles,
-  onStartVoiceMemo,
-  onStopVoiceMemo,
-  onSendChat,
+  setMessages,
+  controller,
+  alerts,
   onOpenLightbox,
   onSelectSharedPlace,
   onExpandFocus,
 }: GroupChatPanelProps) {
   const isFocus = variant === 'focus';
+  const groupId = activeGroup?.id ?? null;
+
+  const [draft, setDraft] = useState(() => controller.getDraft(groupId));
+  const [chatDragOver, setChatDragOver] = useState(false);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceRecordMs, setVoiceRecordMs] = useState(0);
+  const [voiceLevels, setVoiceLevels] = useState<number[]>(createBaselineVoiceLevels);
+
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceHandleRef = useRef<ActiveVoiceRecorderHandle | null>(null);
+
+  useEffect(() => {
+    setDraft(controller.getDraft(groupId));
+    return controller.subscribe(() => {
+      setDraft(controller.getDraft(groupId));
+    });
+  }, [controller, groupId]);
+
+  useEffect(() => {
+    return () => {
+      voiceHandleRef.current?.stop(true);
+      voiceHandleRef.current = null;
+    };
+  }, [groupId]);
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, groupId]);
+
+  const chatMessagesById = useMemo(
+    () => new Map(messages.map((m) => [m.id, m])),
+    [messages],
+  );
+
   const visibleMessages =
     chatFilter === 'media'
       ? messages.filter((m) => (m.attachments?.length ?? 0) > 0)
@@ -118,6 +131,57 @@ export function GroupChatPanel({
     : 'max-h-40 w-full max-w-[210px] sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]';
 
   const audioWidthClass = isFocus ? 'w-64 sm:w-72 max-w-full' : 'w-52 max-w-full';
+
+  const handleUploadFiles = (files: FileList | File[]) => {
+    if (!groupId) return;
+    void controller.uploadFiles(groupId, files);
+  };
+
+  const handleStartVoiceMemo = async () => {
+    if (!groupId || voiceRecording) return;
+    controller.setError(groupId, null);
+    setVoiceRecording(true);
+    const handle = await startVoiceMemoRecorder({
+      onLevels: setVoiceLevels,
+      onElapsedMs: setVoiceRecordMs,
+      onRecorded: (file, durationMs) => {
+        void controller.uploadFiles(groupId, [file], {
+          filename: file.name,
+          durationMs,
+        });
+      },
+      onStopped: () => {
+        voiceHandleRef.current = null;
+        setVoiceRecording(false);
+      },
+      onError: (msg) => {
+        voiceHandleRef.current = null;
+        setVoiceRecording(false);
+        controller.setError(groupId, msg);
+      },
+    });
+    if (handle) {
+      voiceHandleRef.current = handle;
+    }
+  };
+
+  const handleStopVoiceMemo = (cancel = false) => {
+    if (voiceHandleRef.current) {
+      voiceHandleRef.current.stop(cancel);
+    } else {
+      setVoiceRecording(false);
+    }
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groupId) return;
+    void controller.sendMessage({
+      groupId,
+      sender: sessionUser,
+      setMessages,
+    });
+  };
 
   return (
     <div
@@ -133,7 +197,7 @@ export function GroupChatPanel({
         e.preventDefault();
         setChatDragOver(false);
         if (e.dataTransfer?.files?.length) {
-          onUploadFiles(e.dataTransfer.files);
+          handleUploadFiles(e.dataTransfer.files);
         }
       }}
       className={`lo-tab-enter relative flex min-h-0 flex-1 flex-col overflow-hidden ${
@@ -146,8 +210,7 @@ export function GroupChatPanel({
         </div>
       )}
 
-      {/* Compact alerts bar (inside Inspector compact mode, or subtle sub-bar in focus when notifications need enabling) */}
-      {(!isFocus || browserNotifyPermission === 'default' || browserNotifyPermission === 'denied') && (
+      {(!isFocus || alerts.browserPermission === 'default' || alerts.browserPermission === 'denied') && (
         <div
           className={`flex items-center justify-between border-b border-zinc-100 px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400 ${
             isFocus ? 'bg-white/60 dark:bg-zinc-900/40' : ''
@@ -156,38 +219,38 @@ export function GroupChatPanel({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onToggleChatAlerts}
+              onClick={alerts.onToggle}
               className="lo-press flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
               title={
-                chatAlertsEnabled
+                alerts.enabled
                   ? 'Mute sound and notification alerts'
                   : 'Unmute sound and notification alerts'
               }
             >
-              {chatAlertsEnabled ? (
+              {alerts.enabled ? (
                 <Bell className="h-3 w-3 text-zinc-950 dark:text-zinc-100" />
               ) : (
                 <BellOff className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
               )}
-              {chatAlertsEnabled ? 'Alerts on' : 'Muted'}
+              {alerts.enabled ? 'Alerts on' : 'Muted'}
             </button>
           </div>
           <div className="flex items-center gap-1.5">
-            {browserNotifyPermission === 'default' && (
+            {alerts.browserPermission === 'default' && (
               <button
                 type="button"
-                onClick={onEnableBrowserNotifications}
+                onClick={alerts.onEnableBrowserNotifications}
                 className="lo-press rounded-md bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
               >
                 Enable notification alerts
               </button>
             )}
-            {browserNotifyPermission === 'granted' && !isFocus && (
+            {alerts.browserPermission === 'granted' && !isFocus && (
               <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
                 Alerts ready
               </span>
             )}
-            {browserNotifyPermission === 'denied' && (
+            {alerts.browserPermission === 'denied' && (
               <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
                 Notifications blocked
               </span>
@@ -234,7 +297,7 @@ export function GroupChatPanel({
               );
             }
 
-            const mine = m.senderId === sessionUserId;
+            const mine = m.senderId === sessionUser.id;
             const atts = m.attachments ?? [];
             const standaloneAtts = atts.filter(
               (att) =>
@@ -245,7 +308,7 @@ export function GroupChatPanel({
                 att.kind !== 'image' && att.kind !== 'video' && att.kind !== 'audio',
             );
             const receipt = mine
-              ? resolveMessageDeliveryStatus(m, readCursors, sessionUserId, chatMessagesById)
+              ? resolveMessageDeliveryStatus(m, readCursors, sessionUser.id, chatMessagesById)
               : null;
 
             return (
@@ -421,16 +484,14 @@ export function GroupChatPanel({
       </div>
 
       {/* Pending Attachments / Upload Errors */}
-      {(pendingAttachments.length > 0 || uploadingAttachmentCount > 0 || chatAttachmentError) && (
+      {(draft.pendingAttachments.length > 0 || draft.uploadingCount > 0 || draft.error) && (
         <div className="border-t border-zinc-100 bg-zinc-50/80 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900/70">
           <div className={`space-y-1.5 ${isFocus ? 'mx-auto w-full max-w-3xl sm:px-3' : ''}`}>
-            {chatAttachmentError && (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                {chatAttachmentError}
-              </p>
+            {draft.error && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400">{draft.error}</p>
             )}
             <div className="flex flex-wrap gap-1.5">
-              {pendingAttachments.map((att) => (
+              {draft.pendingAttachments.map((att) => (
                 <span
                   key={att.id}
                   className="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
@@ -452,19 +513,19 @@ export function GroupChatPanel({
                   <button
                     type="button"
                     aria-label={`Remove ${att.originalFilename}`}
-                    onClick={() =>
-                      setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
-                    }
+                    onClick={() => {
+                      if (groupId) controller.removePendingAttachment(groupId, att.id);
+                    }}
                     className="ml-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 </span>
               ))}
-              {uploadingAttachmentCount > 0 && (
+              {draft.uploadingCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-zinc-200/70 px-2 py-0.5 text-[10px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  Uploading ({uploadingAttachmentCount})…
+                  Uploading ({draft.uploadingCount})…
                 </span>
               )}
             </div>
@@ -474,12 +535,16 @@ export function GroupChatPanel({
 
       {/* Composer */}
       <form
-        onSubmit={onSendChat}
+        onSubmit={handleSendChat}
         className={`border-t border-zinc-100 dark:border-zinc-800 ${
           isFocus ? 'bg-white/80 px-3 py-2.5 dark:bg-zinc-900/60 sm:px-6 sm:py-3' : 'p-2.5'
         }`}
       >
-        <div className={`flex items-center gap-1.5 ${isFocus ? 'mx-auto w-full max-w-3xl sm:gap-2' : ''}`}>
+        <div
+          className={`flex items-center gap-1.5 ${
+            isFocus ? 'mx-auto w-full max-w-3xl sm:gap-2' : ''
+          }`}
+        >
           <input
             ref={chatFileInputRef}
             type="file"
@@ -487,7 +552,7 @@ export function GroupChatPanel({
             className="hidden"
             onChange={(e) => {
               if (e.target.files?.length) {
-                onUploadFiles(e.target.files);
+                handleUploadFiles(e.target.files);
               }
               e.target.value = '';
             }}
@@ -510,7 +575,7 @@ export function GroupChatPanel({
               <button
                 type="button"
                 disabled={!activeGroup}
-                onClick={onStartVoiceMemo}
+                onClick={() => void handleStartVoiceMemo()}
                 title="Record voice memo"
                 aria-label="Record voice memo"
                 className={`lo-press flex shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 ${
@@ -522,13 +587,15 @@ export function GroupChatPanel({
 
               <input
                 type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
+                value={draft.draftText}
+                onChange={(e) => {
+                  if (groupId) controller.setDraftText(groupId, e.target.value);
+                }}
                 onPaste={(e) => {
                   const files = e.clipboardData?.files;
                   if (files && files.length > 0) {
                     e.preventDefault();
-                    onUploadFiles(files);
+                    handleUploadFiles(files);
                   }
                 }}
                 disabled={!activeGroup}
@@ -541,8 +608,8 @@ export function GroupChatPanel({
                 type="submit"
                 disabled={
                   !activeGroup ||
-                  uploadingAttachmentCount > 0 ||
-                  (!chatInput.trim() && pendingAttachments.length === 0)
+                  draft.uploadingCount > 0 ||
+                  (!draft.draftText.trim() && draft.pendingAttachments.length === 0)
                 }
                 aria-label="Send message"
                 className={`lo-press flex shrink-0 items-center justify-center rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 ${
@@ -575,7 +642,7 @@ export function GroupChatPanel({
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => onStopVoiceMemo(false)}
+                  onClick={() => handleStopVoiceMemo(false)}
                   title="Stop and attach voice memo"
                   aria-label="Stop and attach voice memo"
                   className="lo-press flex h-6 items-center gap-1 rounded-md bg-rose-600 px-2 text-[10px] font-semibold text-white hover:bg-rose-500"
@@ -585,7 +652,7 @@ export function GroupChatPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onStopVoiceMemo(true)}
+                  onClick={() => handleStopVoiceMemo(true)}
                   title="Cancel voice memo"
                   aria-label="Cancel voice memo"
                   className="rounded-md p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-800 dark:hover:bg-rose-900/50 dark:hover:text-rose-200"

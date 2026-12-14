@@ -19,11 +19,15 @@ import {
   type ClientChatMessage,
   type GroupChatReadCursor,
   type LocationBroadcast,
-  type MessageAttachment,
   type PrivacyMode,
 } from '@loved-ones/shared';
 import type { GroupItem } from '@/lib/api';
-import { GroupChatPanel } from '@/components/GroupChatPanel';
+import type {
+  GroupChatController,
+  GroupChatUserIdentity,
+  SetChatMessages,
+} from '@/lib/groupChat';
+import { type ChatAlertsControls, GroupChatPanel } from '@/components/GroupChatPanel';
 
 function formatFriendlyPrivacy(privacy: PrivacyMode): string {
   if (privacy === 'EXACT') return 'Exact location';
@@ -32,7 +36,7 @@ function formatFriendlyPrivacy(privacy: PrivacyMode): string {
 }
 
 export interface MessengerFocusViewProps {
-  sessionUserId: string;
+  sessionUser: GroupChatUserIdentity;
   groups: GroupItem[];
   activeGroup: GroupItem | null;
   locations: LocationBroadcast[];
@@ -40,44 +44,22 @@ export interface MessengerFocusViewProps {
   messages: ClientChatMessage[];
   messagesLoading: boolean;
   readCursors: GroupChatReadCursor[];
-  chatMessagesById: Map<string, ClientChatMessage>;
-  chatDragOver: boolean;
-  setChatDragOver: (over: boolean) => void;
-  chatInput: string;
-  setChatInput: (val: string) => void;
-  pendingAttachments: MessageAttachment[];
-  setPendingAttachments: React.Dispatch<React.SetStateAction<MessageAttachment[]>>;
-  uploadingAttachmentCount: number;
-  chatAttachmentError: string | null;
-  voiceRecording: boolean;
-  voiceRecordMs: number;
-  voiceLevels: number[];
-  chatAlertsEnabled: boolean;
-  browserNotifyPermission: NotificationPermission | 'unsupported';
-  chatBottomRef: React.RefObject<HTMLDivElement | null>;
-  chatFileInputRef: React.RefObject<HTMLInputElement | null>;
+  setMessages: SetChatMessages;
+  controller: GroupChatController;
+  alerts: ChatAlertsControls;
   onSelectGroup: (groupId: string) => void;
-  newGroupName: string;
-  setNewGroupName: (name: string) => void;
-  creatingGroup: boolean;
-  onCreateGroup: (e: React.FormEvent) => void;
+  onCreateGroup: (name: string) => Promise<void>;
   onOpenJoinQr: () => void;
   onOpenShareVideo: () => void;
   onLocateMember: (loc: LocationBroadcast) => void;
   onCollapseToInspector: () => void;
   onBackToMap: () => void;
-  onToggleChatAlerts: () => void;
-  onEnableBrowserNotifications: () => void;
-  onUploadFiles: (files: FileList | File[]) => void;
-  onStartVoiceMemo: () => void;
-  onStopVoiceMemo: (cancel?: boolean) => void;
-  onSendChat: (e: React.FormEvent) => void;
   onOpenLightbox: (img: { url: string; filename: string }) => void;
   onSelectSharedPlace: (msg: ClientChatMessage) => void;
 }
 
 export function MessengerFocusView({
-  sessionUserId,
+  sessionUser,
   groups,
   activeGroup,
   locations,
@@ -85,49 +67,44 @@ export function MessengerFocusView({
   messages,
   messagesLoading,
   readCursors,
-  chatMessagesById,
-  chatDragOver,
-  setChatDragOver,
-  chatInput,
-  setChatInput,
-  pendingAttachments,
-  setPendingAttachments,
-  uploadingAttachmentCount,
-  chatAttachmentError,
-  voiceRecording,
-  voiceRecordMs,
-  voiceLevels,
-  chatAlertsEnabled,
-  browserNotifyPermission,
-  chatBottomRef,
-  chatFileInputRef,
+  setMessages,
+  controller,
+  alerts,
   onSelectGroup,
-  newGroupName,
-  setNewGroupName,
-  creatingGroup,
   onCreateGroup,
   onOpenJoinQr,
   onOpenShareVideo,
   onLocateMember,
   onCollapseToInspector,
   onBackToMap,
-  onToggleChatAlerts,
-  onEnableBrowserNotifications,
-  onUploadFiles,
-  onStartVoiceMemo,
-  onStopVoiceMemo,
-  onSendChat,
   onOpenLightbox,
   onSelectSharedPlace,
 }: MessengerFocusViewProps) {
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [showInlineNewGroup, setShowInlineNewGroup] = useState(false);
+  const [draftGroupName, setDraftGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [chatFilter, setChatFilter] = useState<'all' | 'media'>('all');
 
   const mediaCount = useMemo(
     () => messages.reduce((acc, m) => acc + (m.attachments?.length ?? 0), 0),
     [messages],
   );
+
+  const handleInlineCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = draftGroupName.trim();
+    if (!trimmed || creatingGroup) return;
+    setCreatingGroup(true);
+    try {
+      await onCreateGroup(trimmed);
+      setDraftGroupName('');
+      setShowInlineNewGroup(false);
+      setMobileRailOpen(false);
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -176,22 +153,19 @@ export function MessengerFocusView({
 
       {showInlineNewGroup && (
         <form
-          onSubmit={(e) => {
-            onCreateGroup(e);
-            setShowInlineNewGroup(false);
-          }}
+          onSubmit={(e) => void handleInlineCreateGroup(e)}
           className="flex items-center gap-1.5 border-b border-zinc-200/80 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900"
         >
           <input
             type="text"
-            value={newGroupName}
-            onChange={(e) => setNewGroupName(e.target.value)}
+            value={draftGroupName}
+            onChange={(e) => setDraftGroupName(e.target.value)}
             placeholder="Group name..."
             className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
           />
           <button
             type="submit"
-            disabled={creatingGroup || !newGroupName.trim()}
+            disabled={creatingGroup || !draftGroupName.trim()}
             className="lo-press rounded-lg bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
           >
             {creatingGroup ? 'Adding…' : 'Create'}
@@ -256,7 +230,6 @@ export function MessengerFocusView({
         )}
       </div>
 
-      {/* Active group members quick locate strip */}
       {activeGroup && locations.length > 0 && (
         <div className="border-t border-zinc-200/80 p-3 dark:border-zinc-800">
           <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
@@ -303,12 +276,10 @@ export function MessengerFocusView({
       className="lo-float-in pointer-events-auto absolute inset-0 z-20 flex flex-col bg-zinc-50/96 pb-[calc(4.15rem+var(--lo-safe-bottom,0px))] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-xl dark:bg-zinc-950/96 sm:pb-[calc(4.5rem+var(--lo-safe-bottom,0px))]"
     >
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Desktop & Tablet Conversations Sidebar */}
         <aside className="hidden w-64 shrink-0 border-r border-zinc-200/80 bg-white/85 dark:border-zinc-800 dark:bg-zinc-900/75 md:flex md:flex-col lg:w-72">
           {sidebarContent}
         </aside>
 
-        {/* Phone / Small Drawer Backdrop & Rail */}
         {mobileRailOpen && (
           <div className="absolute inset-0 z-30 flex md:hidden">
             <aside className="lo-float-in flex h-full w-72 max-w-[85vw] flex-col border-r border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
@@ -323,9 +294,7 @@ export function MessengerFocusView({
           </div>
         )}
 
-        {/* Active Conversation Stage */}
         <div className="flex min-w-0 flex-1 flex-col bg-white/60 dark:bg-zinc-950/45">
-          {/* Top Conversation Header */}
           <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-200/80 bg-white/90 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/80 sm:px-5">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
@@ -404,16 +373,16 @@ export function MessengerFocusView({
 
               <button
                 type="button"
-                onClick={onToggleChatAlerts}
+                onClick={alerts.onToggle}
                 title={
-                  chatAlertsEnabled
+                  alerts.enabled
                     ? 'Mute sound and notification alerts'
                     : 'Unmute sound and notification alerts'
                 }
-                aria-label={chatAlertsEnabled ? 'Mute chat alerts' : 'Unmute chat alerts'}
+                aria-label={alerts.enabled ? 'Mute chat alerts' : 'Unmute chat alerts'}
                 className="lo-press flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
               >
-                {chatAlertsEnabled ? (
+                {alerts.enabled ? (
                   <Bell className="h-3.5 w-3.5" />
                 ) : (
                   <BellOff className="h-3.5 w-3.5 text-zinc-400" />
@@ -448,33 +417,14 @@ export function MessengerFocusView({
             <GroupChatPanel
               variant="focus"
               chatFilter={chatFilter}
-              sessionUserId={sessionUserId}
+              sessionUser={sessionUser}
               activeGroup={activeGroup}
               messages={messages}
               messagesLoading={messagesLoading}
               readCursors={readCursors}
-              chatMessagesById={chatMessagesById}
-              chatDragOver={chatDragOver}
-              setChatDragOver={setChatDragOver}
-              chatInput={chatInput}
-              setChatInput={setChatInput}
-              pendingAttachments={pendingAttachments}
-              setPendingAttachments={setPendingAttachments}
-              uploadingAttachmentCount={uploadingAttachmentCount}
-              chatAttachmentError={chatAttachmentError}
-              voiceRecording={voiceRecording}
-              voiceRecordMs={voiceRecordMs}
-              voiceLevels={voiceLevels}
-              chatAlertsEnabled={chatAlertsEnabled}
-              browserNotifyPermission={browserNotifyPermission}
-              chatBottomRef={chatBottomRef}
-              chatFileInputRef={chatFileInputRef}
-              onToggleChatAlerts={onToggleChatAlerts}
-              onEnableBrowserNotifications={onEnableBrowserNotifications}
-              onUploadFiles={onUploadFiles}
-              onStartVoiceMemo={onStartVoiceMemo}
-              onStopVoiceMemo={onStopVoiceMemo}
-              onSendChat={onSendChat}
+              setMessages={setMessages}
+              controller={controller}
+              alerts={alerts}
               onOpenLightbox={onOpenLightbox}
               onSelectSharedPlace={onSelectSharedPlace}
             />

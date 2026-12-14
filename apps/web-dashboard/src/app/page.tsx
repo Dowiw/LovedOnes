@@ -77,7 +77,6 @@ import {
   type MapRegion,
   type MatchedUserTrail,
   type MemberPresenceUpdate,
-  type MessageAttachment,
   type PlaceTransitionEvent,
   type PrivacyMode,
   type PublicLoginConfig,
@@ -92,6 +91,10 @@ import {
   type TrailsResponseMeta,
   type TrailTripSummary,
 } from '@loved-ones/shared';
+import {
+  createWebChatTransport,
+  GroupChatController,
+} from '@/lib/groupChat';
 import { GroupChatPanel } from '@/components/GroupChatPanel';
 import { MessengerFocusView } from '@/components/MessengerFocusView';
 import { AccountSettingsModal } from '@/components/AccountSettingsModal';
@@ -151,7 +154,6 @@ import {
   apiJoinInvite,
   apiListShareLinks,
   apiLogin,
-  apiMarkGroupChatRead,
   apiRegister,
   apiRequestMapDownload,
   apiRequestPasswordReset,
@@ -159,11 +161,9 @@ import {
   apiRespondLocationRequest,
   apiRevokeShareLink,
   apiRevokeTrackerToken,
-  apiSendChatMessage,
   apiSendLocationBatch,
   apiTestWebPush,
   apiUpdatePrivacy,
-  apiUploadChatAttachment,
   formatBytes,
   getServiceBaseUrls,
   GroupItem,
@@ -324,26 +324,7 @@ export default function HomePage() {
   const [messages, setMessages] = useState<ClientChatMessage[]>([]);
   const [readCursors, setReadCursors] = useState<GroupChatReadCursor[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const lastMarkedReadRef = useRef<string | null>(null);
-  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
-  const [uploadingAttachmentCount, setUploadingAttachmentCount] = useState(0);
-  const [chatAttachmentError, setChatAttachmentError] = useState<string | null>(null);
-  const [chatDragOver, setChatDragOver] = useState(false);
-  const [voiceRecording, setVoiceRecording] = useState(false);
-  const [voiceRecordMs, setVoiceRecordMs] = useState(0);
-  const [voiceLevels, setVoiceLevels] = useState<number[]>(() => Array(12).fill(0.08));
   const [lightboxImage, setLightboxImage] = useState<{ url: string; filename: string } | null>(null);
-  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
-  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
-  const voiceStreamRef = useRef<MediaStream | null>(null);
-  const voiceChunksRef = useRef<Blob[]>([]);
-  const voiceStartedAtRef = useRef<number>(0);
-  const voiceTimerRef = useRef<number | null>(null);
-  const voiceCancelOnStopRef = useRef<boolean>(false);
-  const voiceAudioCtxRef = useRef<AudioContext | null>(null);
-  const voiceAnalyserRef = useRef<AnalyserNode | null>(null);
-  const voiceRafRef = useRef<number | null>(null);
 
   const [locationVideos, setLocationVideos] = useState<LocationVideoSnippet[]>([]);
   const [trailsMoments, setTrailsMoments] = useState<LocationVideoSnippet[]>([]);
@@ -766,6 +747,7 @@ export default function HomePage() {
     }, 6000);
   }, []);
 
+  const playSoundCueRef = useRef<(eventId: SoundEventId) => Promise<boolean>>(async () => false);
   const playSoundCue = useCallback(async (eventId: SoundEventId): Promise<boolean> => {
     const prefs = soundPrefsRef.current;
     const effectivePrefs = chatAlertsEnabledRef.current ? prefs : { ...prefs, muted: true };
@@ -777,6 +759,7 @@ export default function HomePage() {
       customClips: customSoundClipsRef.current,
     });
   }, []);
+  playSoundCueRef.current = playSoundCue;
 
   useEffect(() => {
     const handleFirstGesture = () => {
@@ -1265,6 +1248,21 @@ export default function HomePage() {
   );
   const activeGroupNameRef = useRef<string>('');
   activeGroupNameRef.current = activeGroup?.name ?? 'Group Chat';
+  const chatController = useMemo(
+    () =>
+      new GroupChatController(
+        createWebChatTransport({
+          getAccessToken: () => sessionTokenRef.current,
+          getSocket: () => socketRef.current,
+        }),
+        {
+          onSoundCue: (cue) => {
+            void playSoundCueRef.current(cue);
+          },
+        },
+      ),
+    [],
+  );
 
   useEffect(() => {
     const clearIfViewingChat = () => {
@@ -1300,39 +1298,11 @@ export default function HomePage() {
   }, [unreadChatCount]);
 
   useEffect(() => {
-    if (mapViewMode === 'chat' || (rightOpen && inspectorTab === 'chat')) {
-      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages.length, mapViewMode, rightOpen, inspectorTab]);
-
-  const chatMessagesById = useMemo(
-    () => new Map(messages.map((m) => [m.id, m])),
-    [messages],
-  );
-
-  useEffect(() => {
     if (!session || !activeGroup) return;
     if (mapViewMode !== 'chat' && (!rightOpen || inspectorTab !== 'chat')) return;
     const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    if (!isVisible) return;
-    const latestServerMsg = [...messages]
-      .reverse()
-      .find((m) => m.deliveryState !== 'sending' && m.deliveryState !== 'failed');
-    if (!latestServerMsg) return;
-    if (lastMarkedReadRef.current === latestServerMsg.id) return;
-    lastMarkedReadRef.current = latestServerMsg.id;
-
-    if (socketRef.current?.connected) {
-      socketRef.current.emit('chat:read', {
-        groupId: activeGroup.id,
-        lastReadMessageId: latestServerMsg.id,
-      });
-    } else {
-      void apiMarkGroupChatRead(session.accessToken, activeGroup.id, latestServerMsg.id).catch(
-        () => {},
-      );
-    }
-  }, [session, activeGroup, mapViewMode, rightOpen, inspectorTab, messages]);
+    chatController.syncReadCursor(activeGroup.id, messages, isVisible);
+  }, [session, activeGroup, mapViewMode, rightOpen, inspectorTab, messages, chatController]);
 
   const isPickingPlace =
     rightOpen && inspectorTab === 'places' && activeGroup?.myRole === 'ADMIN';
@@ -1882,7 +1852,6 @@ export default function HomePage() {
       setLocationVideos([]);
       setTrailsMoments([]);
       setMessages([]);
-      setPendingAttachments([]);
       setMessagesLoading(false);
       setLocationRequests([]);
       setRequestsLoading(false);
@@ -1925,7 +1894,7 @@ export default function HomePage() {
       setReadCursors([]);
       setMessagesLoading(true);
     }
-    lastMarkedReadRef.current = null;
+    chatController.clearReadTracking(groupId);
 
     if (cached?.locationRequests !== undefined) {
       setLocationRequests(cached.locationRequests);
@@ -2416,19 +2385,24 @@ export default function HomePage() {
     }
   }
 
+  async function createGroupByName(name: string) {
+    if (!session || !name.trim()) return;
+    const created = await withMinDelay(async () => {
+      const res = await apiCreateGroup(session.accessToken, name.trim());
+      await refreshGroups(session.accessToken);
+      return res;
+    });
+    setActiveGroupId(created.id);
+  }
+
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();
     if (!session || !newGroupName.trim()) return;
     setCreatingGroup(true);
     try {
-      const created = await withMinDelay(async () => {
-        const res = await apiCreateGroup(session.accessToken, newGroupName.trim());
-        await refreshGroups(session.accessToken);
-        return res;
-      });
+      await createGroupByName(newGroupName);
       setNewGroupName('');
       setShowNewGroupForm(false);
-      setActiveGroupId(created.id);
     } finally {
       setCreatingGroup(false);
     }
@@ -2480,265 +2454,6 @@ export default function HomePage() {
     }
   }
 
-  async function uploadFilesToChat(files: FileList | File[]) {
-    if (!session || !activeGroup) return;
-    const list = Array.from(files);
-    if (list.length === 0) return;
-    const remainingSlots = Math.max(0, 6 - pendingAttachments.length);
-    if (remainingSlots === 0) {
-      setChatAttachmentError('Up to 6 attachments can be sent per message.');
-      return;
-    }
-    const batch = list.slice(0, remainingSlots);
-    setChatAttachmentError(null);
-    setUploadingAttachmentCount((c) => c + batch.length);
-    try {
-      const uploaded: MessageAttachment[] = [];
-      for (const file of batch) {
-        const att = await apiUploadChatAttachment(session.accessToken, activeGroup.id, file);
-        uploaded.push(att);
-      }
-      setPendingAttachments((prev) => [...prev, ...uploaded].slice(0, 6));
-    } catch (err) {
-      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload attachment');
-    } finally {
-      setUploadingAttachmentCount((c) => Math.max(0, c - batch.length));
-    }
-  }
-
-  function stopVoiceMemoCleanup() {
-    if (voiceRafRef.current !== null) {
-      window.cancelAnimationFrame(voiceRafRef.current);
-      voiceRafRef.current = null;
-    }
-    voiceAnalyserRef.current = null;
-    if (voiceAudioCtxRef.current) {
-      void voiceAudioCtxRef.current.close().catch(() => {});
-      voiceAudioCtxRef.current = null;
-    }
-    if (voiceTimerRef.current !== null) {
-      window.clearInterval(voiceTimerRef.current);
-      voiceTimerRef.current = null;
-    }
-    if (voiceStreamRef.current) {
-      for (const track of voiceStreamRef.current.getTracks()) {
-        track.stop();
-      }
-      voiceStreamRef.current = null;
-    }
-    voiceRecorderRef.current = null;
-    setVoiceRecording(false);
-    setVoiceRecordMs(0);
-    setVoiceLevels(Array(12).fill(0.08));
-  }
-
-  async function handleStartVoiceMemo() {
-    if (!session || !activeGroup || voiceRecording) return;
-    setChatAttachmentError(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setChatAttachmentError('Microphone voice recording is unavailable in this browser.');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      voiceStreamRef.current = stream;
-      voiceChunksRef.current = [];
-      voiceCancelOnStopRef.current = false;
-
-      // Live Web Audio amplitude sampler for responsive equalizer feedback bars
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          if (ctx.state === 'suspended') {
-            void ctx.resume().catch(() => {});
-          }
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 64;
-          analyser.smoothingTimeConstant = 0.65;
-          source.connect(analyser);
-          voiceAudioCtxRef.current = ctx;
-          voiceAnalyserRef.current = analyser;
-
-          const freqData = new Uint8Array(analyser.frequencyBinCount);
-          const timeData = new Uint8Array(analyser.fftSize);
-          let lastUiTick = 0;
-
-          const sampleLevels = (now: number) => {
-            if (!voiceAnalyserRef.current) return;
-            if (now - lastUiTick >= 45) {
-              lastUiTick = now;
-              analyser.getByteFrequencyData(freqData);
-              analyser.getByteTimeDomainData(timeData);
-              let sumSq = 0;
-              for (let i = 0; i < timeData.length; i += 1) {
-                const norm = (timeData[i]! - 128) / 128;
-                sumSq += norm * norm;
-              }
-              const rms = Math.sqrt(sumSq / timeData.length);
-              const boost = Math.min(1, rms * 5.2);
-              const nextBars = Array.from({ length: 12 }, (_, idx) => {
-                const bin = freqData[Math.min(freqData.length - 1, idx + 1)] ?? 0;
-                const freqNorm = bin / 255;
-                const centerBias = 1 - Math.abs(idx - 5.5) / 8.5;
-                const combined = Math.max(boost * (0.55 + centerBias * 0.45), freqNorm * 0.9);
-                return Math.max(0.08, Math.min(1, combined));
-              });
-              setVoiceLevels(nextBars);
-            }
-            voiceRafRef.current = window.requestAnimationFrame(sampleLevels);
-          };
-          voiceRafRef.current = window.requestAnimationFrame(sampleLevels);
-        }
-      } catch {
-        // Ignore AudioContext visualizer failures and keep recording working
-      }
-      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
-      const mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const cancelled = voiceCancelOnStopRef.current;
-        const durationMs = Math.max(500, Date.now() - voiceStartedAtRef.current);
-        const recMime = (recorder.mimeType || mimeType || 'audio/webm').split(';')[0]!.trim() || 'audio/webm';
-        const ext = recMime.includes('ogg') ? 'ogg' : recMime.includes('mp4') ? 'm4a' : 'webm';
-        const voiceFilename = `voice-memo-${Date.now()}.${ext}`;
-        const voiceFile = new File(voiceChunksRef.current, voiceFilename, { type: recMime });
-        stopVoiceMemoCleanup();
-        if (cancelled || !session || !activeGroup) return;
-        if (voiceFile.size === 0) {
-          setChatAttachmentError('No audio recorded — try recording a little longer.');
-          return;
-        }
-        setUploadingAttachmentCount((c) => c + 1);
-        void apiUploadChatAttachment(session.accessToken, activeGroup.id, voiceFile, {
-          filename: voiceFilename,
-          durationMs,
-        })
-          .then((att) => {
-            setPendingAttachments((prev) => [...prev, att].slice(0, 6));
-          })
-          .catch((err) => {
-            setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload voice memo');
-          })
-          .finally(() => {
-            setUploadingAttachmentCount((c) => Math.max(0, c - 1));
-          });
-      };
-      voiceRecorderRef.current = recorder;
-      voiceStartedAtRef.current = Date.now();
-      setVoiceRecording(true);
-      setVoiceRecordMs(0);
-      recorder.start(250);
-      voiceTimerRef.current = window.setInterval(() => {
-        const elapsed = Date.now() - voiceStartedAtRef.current;
-        setVoiceRecordMs(elapsed);
-        if (elapsed >= 120_000 && recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-      }, 200);
-    } catch (err) {
-      stopVoiceMemoCleanup();
-      setChatAttachmentError(err instanceof Error ? err.message : 'Microphone permission denied');
-    }
-  }
-
-  function handleStopVoiceMemo(cancel = false) {
-    voiceCancelOnStopRef.current = cancel;
-    const rec = voiceRecorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      rec.stop();
-    } else {
-      stopVoiceMemoCleanup();
-    }
-  }
-
-  async function handleSendChat(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeGroup || !session) return;
-    const trimmed = chatInput.trim();
-    const sentAttachments = pendingAttachments;
-    const attachmentIds = sentAttachments.map((a) => a.id);
-    if (!trimmed && attachmentIds.length === 0) return;
-
-    setChatAttachmentError(null);
-    const clientTempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const optimistic: ClientChatMessage = {
-      id: clientTempId,
-      clientTempId,
-      groupId: activeGroup.id,
-      senderId: session.user.id,
-      senderUsername: session.user.username,
-      senderAvatarUrl: session.user.avatarUrl ?? null,
-      content: trimmed,
-      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
-      kind: 'text',
-      createdAt: new Date().toISOString(),
-      deliveryState: 'sending',
-    };
-    setMessages((prev) => [...prev, optimistic]);
-    setChatInput('');
-    setPendingAttachments([]);
-    void playSoundCue('chat_send');
-
-    if (socketRef.current?.connected) {
-      socketRef.current.emit(
-        'chat:send',
-        {
-          groupId: activeGroup.id,
-          content: trimmed,
-          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-        },
-        (ack?: { ok?: boolean; message?: ChatMessage; error?: string }) => {
-          if (ack?.ok && ack.message) {
-            const persisted = ack.message;
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === persisted.id)) {
-                return prev.filter((m) => m.id !== clientTempId);
-              }
-              return prev.map((m) =>
-                m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
-              );
-            });
-          } else {
-            void playSoundCue('action_error');
-            if (ack?.error) setChatAttachmentError(ack.error);
-            setMessages((prev) =>
-              prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
-            );
-          }
-        },
-      );
-      return;
-    }
-
-    try {
-      const persisted = await apiSendChatMessage(session.accessToken, activeGroup.id, {
-        content: trimmed,
-        ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-      });
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === persisted.id)) {
-          return prev.filter((m) => m.id !== clientTempId);
-        }
-        return prev.map((m) =>
-          m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
-        );
-      });
-    } catch (err) {
-      void playSoundCue('action_error');
-      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to send message');
-      setMessages((prev) =>
-        prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
-      );
-    }
-  }
-
   function handleSignOut() {
     const token = loadSession()?.accessToken;
     void unsubscribeFromWebPush(token);
@@ -2761,7 +2476,7 @@ export default function HomePage() {
     setShareVideoOpen(false);
     setPickingVideoCoords(false);
     setMessages([]);
-    setPendingAttachments([]);
+    chatController.reset();
     setUnreadChatCount(0);
     setChatToast(null);
     setLocationRequests([]);
@@ -4839,33 +4554,19 @@ export default function HomePage() {
             {inspectorTab === 'chat' && (
               <GroupChatPanel
                 variant="compact"
-                sessionUserId={session.user.id}
+                sessionUser={session.user}
                 activeGroup={activeGroup}
                 messages={messages}
                 messagesLoading={messagesLoading}
                 readCursors={readCursors}
-                chatMessagesById={chatMessagesById}
-                chatDragOver={chatDragOver}
-                setChatDragOver={setChatDragOver}
-                chatInput={chatInput}
-                setChatInput={setChatInput}
-                pendingAttachments={pendingAttachments}
-                setPendingAttachments={setPendingAttachments}
-                uploadingAttachmentCount={uploadingAttachmentCount}
-                chatAttachmentError={chatAttachmentError}
-                voiceRecording={voiceRecording}
-                voiceRecordMs={voiceRecordMs}
-                voiceLevels={voiceLevels}
-                chatAlertsEnabled={chatAlertsEnabled}
-                browserNotifyPermission={browserNotifyPermission}
-                chatBottomRef={chatBottomRef}
-                chatFileInputRef={chatFileInputRef}
-                onToggleChatAlerts={handleToggleChatAlerts}
-                onEnableBrowserNotifications={() => void handleEnableBrowserNotifications()}
-                onUploadFiles={(files) => void uploadFilesToChat(files)}
-                onStartVoiceMemo={() => void handleStartVoiceMemo()}
-                onStopVoiceMemo={(cancel) => handleStopVoiceMemo(cancel)}
-                onSendChat={(e) => void handleSendChat(e)}
+                setMessages={setMessages}
+                controller={chatController}
+                alerts={{
+                  enabled: chatAlertsEnabled,
+                  browserPermission: browserNotifyPermission,
+                  onToggle: handleToggleChatAlerts,
+                  onEnableBrowserNotifications: () => void handleEnableBrowserNotifications(),
+                }}
                 onOpenLightbox={(img) => setLightboxImage(img)}
                 onSelectSharedPlace={handleSelectSharedPlaceFromChat}
                 onExpandFocus={openChatFocus}
@@ -5399,7 +5100,7 @@ export default function HomePage() {
       {/* Messenger-Style Full-Focus Group Chat */}
       {mapViewMode === 'chat' && (
         <MessengerFocusView
-          sessionUserId={session.user.id}
+          sessionUser={session.user}
           groups={groups}
           activeGroup={activeGroup}
           locations={locations}
@@ -5407,27 +5108,16 @@ export default function HomePage() {
           messages={messages}
           messagesLoading={messagesLoading}
           readCursors={readCursors}
-          chatMessagesById={chatMessagesById}
-          chatDragOver={chatDragOver}
-          setChatDragOver={setChatDragOver}
-          chatInput={chatInput}
-          setChatInput={setChatInput}
-          pendingAttachments={pendingAttachments}
-          setPendingAttachments={setPendingAttachments}
-          uploadingAttachmentCount={uploadingAttachmentCount}
-          chatAttachmentError={chatAttachmentError}
-          voiceRecording={voiceRecording}
-          voiceRecordMs={voiceRecordMs}
-          voiceLevels={voiceLevels}
-          chatAlertsEnabled={chatAlertsEnabled}
-          browserNotifyPermission={browserNotifyPermission}
-          chatBottomRef={chatBottomRef}
-          chatFileInputRef={chatFileInputRef}
+          setMessages={setMessages}
+          controller={chatController}
+          alerts={{
+            enabled: chatAlertsEnabled,
+            browserPermission: browserNotifyPermission,
+            onToggle: handleToggleChatAlerts,
+            onEnableBrowserNotifications: () => void handleEnableBrowserNotifications(),
+          }}
           onSelectGroup={(groupId) => setActiveGroupId(groupId)}
-          newGroupName={newGroupName}
-          setNewGroupName={setNewGroupName}
-          creatingGroup={creatingGroup}
-          onCreateGroup={(e) => void handleCreateGroup(e)}
+          onCreateGroup={createGroupByName}
           onOpenJoinQr={() => {
             setJoinQrOnboardingPrompt(false);
             setJoinQrOpen(true);
@@ -5449,12 +5139,6 @@ export default function HomePage() {
             setInspectorTab('chat');
           }}
           onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
-          onToggleChatAlerts={handleToggleChatAlerts}
-          onEnableBrowserNotifications={() => void handleEnableBrowserNotifications()}
-          onUploadFiles={(files) => void uploadFilesToChat(files)}
-          onStartVoiceMemo={() => void handleStartVoiceMemo()}
-          onStopVoiceMemo={(cancel) => handleStopVoiceMemo(cancel)}
-          onSendChat={(e) => void handleSendChat(e)}
           onOpenLightbox={(img) => setLightboxImage(img)}
           onSelectSharedPlace={handleSelectSharedPlaceFromChat}
         />
