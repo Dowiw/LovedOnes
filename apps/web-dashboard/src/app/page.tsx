@@ -172,6 +172,7 @@ import {
   GroupItem,
   InvitePreview,
   loadSession,
+  resolveLocationVideoStreamGroupId,
   saveSession,
   SESSION_UPDATED_EVENT,
   StoredSession,
@@ -422,6 +423,7 @@ export default function HomePage() {
       placeTransitions?: PlaceTransitionEvent[];
       locationRequests?: LocationRequestItem[];
       myPrivacyOverrideUntil?: string | null;
+      locationVideos?: LocationVideoSnippet[];
     }>(),
   );
   const [placeName, setPlaceName] = useState('');
@@ -1819,6 +1821,14 @@ export default function HomePage() {
     });
 
     socket.on('location:video:created', (snippet: LocationVideoSnippet) => {
+      for (const gid of snippet.groupIds) {
+        const entry = groupCacheRef.current.get(gid);
+        if (entry?.locationVideos !== undefined && !entry.locationVideos.some((v) => v.id === snippet.id)) {
+          groupCacheRef.current.patch(gid, {
+            locationVideos: [snippet, ...entry.locationVideos],
+          });
+        }
+      }
       if (activeGroup && !snippet.groupIds.includes(activeGroup.id)) return;
       setLocationVideos((prev) =>
         prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
@@ -1831,6 +1841,12 @@ export default function HomePage() {
     socket.on(
       'location:video:deleted',
       (evt: { groupId: string; snippetId: string }) => {
+        const cachedGroup = groupCacheRef.current.get(evt.groupId);
+        if (cachedGroup?.locationVideos !== undefined) {
+          groupCacheRef.current.patch(evt.groupId, {
+            locationVideos: cachedGroup.locationVideos.filter((v) => v.id !== evt.snippetId),
+          });
+        }
         if (activeGroup && evt.groupId !== activeGroup.id) return;
         setLocationVideos((prev) => prev.filter((v) => v.id !== evt.snippetId));
         setTrailsMoments((prev) => prev.filter((v) => v.id !== evt.snippetId));
@@ -1947,6 +1963,13 @@ export default function HomePage() {
     setTrails([]);
     setMatchedTrails([]);
     setTrailsMeta(null);
+    setTrailsMoments([]);
+
+    if (cached?.locationVideos !== undefined) {
+      setLocationVideos(cached.locationVideos);
+    } else {
+      setLocationVideos([]);
+    }
 
     if (cached?.locations !== undefined) {
       setLocations(cached.locations);
@@ -2074,10 +2097,14 @@ export default function HomePage() {
       apiFetchGroupLocationVideos(session.accessToken, groupId),
     ])
       .then(([, snippets]) => {
-        if (!cancelled) setLocationVideos(snippets);
+        if (cancelled) return;
+        groupCacheRef.current.patch(groupId, { locationVideos: snippets });
+        setLocationVideos(snippets);
       })
       .catch(() => {
-        if (!cancelled) setLocationVideos([]);
+        if (!cancelled && cached?.locationVideos === undefined) {
+          setLocationVideos([]);
+        }
       });
 
     return () => {
@@ -3312,7 +3339,9 @@ export default function HomePage() {
         activeMomentSnippetId={activeMomentSnippet?.id ?? null}
         onSelectLocationVideo={(snippet) => {
           if (!activeGroup) return;
-          setActiveVideoModal({ snippet, groupId: activeGroup.id, fromStory: false });
+          const streamGroupId = resolveLocationVideoStreamGroupId(snippet, activeGroup.id);
+          if (!streamGroupId) return;
+          setActiveVideoModal({ snippet, groupId: streamGroupId, fromStory: false });
         }}
         labelLanguage={labelLanguage}
         mapTheme={resolvedMapTheme}
@@ -5147,9 +5176,11 @@ export default function HomePage() {
           storyModalOpen={Boolean(activeVideoModal)}
           onOpenMoment={(snippet, opts) => {
             if (!activeGroup) return;
+            const streamGroupId = resolveLocationVideoStreamGroupId(snippet, activeGroup.id);
+            if (!streamGroupId) return;
             setActiveVideoModal({
               snippet,
-              groupId: activeGroup.id,
+              groupId: streamGroupId,
               fromStory: opts?.fromStory,
             });
           }}
@@ -5920,6 +5951,14 @@ export default function HomePage() {
         }}
         onCreated={(snippet) => {
           setPickedVideoCoords(null);
+          for (const gid of snippet.groupIds) {
+            const entry = groupCacheRef.current.get(gid);
+            if (entry?.locationVideos !== undefined && !entry.locationVideos.some((v) => v.id === snippet.id)) {
+              groupCacheRef.current.patch(gid, {
+                locationVideos: [snippet, ...entry.locationVideos],
+              });
+            }
+          }
           if (activeGroup && snippet.groupIds.includes(activeGroup.id)) {
             setLocationVideos((prev) =>
               prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
@@ -5940,6 +5979,15 @@ export default function HomePage() {
         currentUserRole={session.user.role}
         onClose={() => setActiveVideoModal(null)}
         onDeleted={(snippetId) => {
+          const targetGroupIds = activeVideoModal?.snippet.groupIds ?? (activeGroup ? [activeGroup.id] : []);
+          for (const gid of targetGroupIds) {
+            const entry = groupCacheRef.current.get(gid);
+            if (entry?.locationVideos !== undefined) {
+              groupCacheRef.current.patch(gid, {
+                locationVideos: entry.locationVideos.filter((v) => v.id !== snippetId),
+              });
+            }
+          }
           setLocationVideos((prev) => prev.filter((v) => v.id !== snippetId));
           setTrailsMoments((prev) => prev.filter((v) => v.id !== snippetId));
         }}

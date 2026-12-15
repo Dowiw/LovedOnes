@@ -6,6 +6,7 @@ import {
   apiFetchForgotPasswordStatus,
   apiFetchGroupLocationVideos,
   apiUpdateProfile,
+  filterGroupLocationVideos,
   formatBytes,
   getChatAttachmentUrl,
   getLocationVideoStreamUrl,
@@ -13,6 +14,7 @@ import {
   getServiceBaseUrls,
   isDevToolsEnabled,
   loadWebCachedVideoShareGroups,
+  resolveLocationVideoStreamGroupId,
   saveWebCachedVideoShareGroups,
 } from '../lib/api';
 
@@ -272,5 +274,24 @@ describe('@loved-ones/web-dashboard helpers', () => {
     const session = await apiDevImpersonate('u1');
     expect(session.user.username).toBe('alice');
     expect(session.accessToken).toBe('dev-access');
+  });
+
+  it('scopes location videos to active group and avoids cross-group stream 404 URLs', () => {
+    const familyOnly = { id: 'v1', groupIds: ['family'] };
+    const sharedBoth = { id: 'v2', groupIds: ['family', 'weekend'] };
+    const ungrouped = { id: 'v3', groupIds: [] as string[] };
+
+    expect(filterGroupLocationVideos([familyOnly, sharedBoth, ungrouped], 'weekend')).toEqual([
+      sharedBoth,
+      ungrouped,
+    ]);
+    expect(filterGroupLocationVideos([familyOnly, sharedBoth], null)).toEqual([
+      familyOnly,
+      sharedBoth,
+    ]);
+
+    expect(resolveLocationVideoStreamGroupId(familyOnly, 'weekend')).toBe('family');
+    expect(resolveLocationVideoStreamGroupId(sharedBoth, 'weekend')).toBe('weekend');
+    expect(resolveLocationVideoStreamGroupId(ungrouped, 'weekend')).toBeNull();
   });
 });

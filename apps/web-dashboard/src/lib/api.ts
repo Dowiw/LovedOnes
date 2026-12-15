@@ -1618,6 +1618,26 @@ export function getLocationVideoStreamUrl(groupId: string, snippetId: string): s
   return `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/location-videos/${encodeURIComponent(snippetId)}/stream`;
 }
 
+export function filterGroupLocationVideos<T extends Pick<LocationVideoSnippet, 'groupIds'>>(
+  snippets: readonly T[],
+  activeGroupId?: string | null,
+): T[] {
+  if (!activeGroupId) return [...snippets];
+  return snippets.filter(
+    (snippet) => snippet.groupIds.length === 0 || snippet.groupIds.includes(activeGroupId),
+  );
+}
+
+export function resolveLocationVideoStreamGroupId(
+  snippet: Pick<LocationVideoSnippet, 'groupIds'>,
+  activeGroupId?: string | null,
+): string | null {
+  if (activeGroupId && snippet.groupIds.includes(activeGroupId)) {
+    return activeGroupId;
+  }
+  return snippet.groupIds[0] ?? null;
+}
+
 export async function apiFetchMediaLimits(accessToken: string): Promise<{
   maxAttachmentMb: number;
   maxVideoSnippetMb: number;

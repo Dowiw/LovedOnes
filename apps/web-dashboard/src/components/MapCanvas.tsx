@@ -34,7 +34,12 @@ import {
   type TrailDisplayMode,
   type TrailTripSummary,
 } from '@loved-ones/shared';
-import { getLocationVideoStreamUrl, getServiceBaseUrls } from '@/lib/api';
+import {
+  filterGroupLocationVideos,
+  getLocationVideoStreamUrl,
+  getServiceBaseUrls,
+  resolveLocationVideoStreamGroupId,
+} from '@/lib/api';
 import {
   computeMarkerOffsetForSpiderfy,
   computePopupOffsetForSpiderfy,
@@ -2212,10 +2217,11 @@ export function MapCanvas({
     const map = mapRef.current;
     if (!map) return;
 
+    const groupScopedSnippets = filterGroupLocationVideos(locationVideos, activeGroupId);
     const visibleSnippets =
       showTrails && filterTrailUserId
-        ? locationVideos.filter((v) => v.userId === filterTrailUserId)
-        : locationVideos;
+        ? groupScopedSnippets.filter((v) => v.userId === filterTrailUserId)
+        : groupScopedSnippets;
 
     const activeIds = new Set<string>();
     for (const snippet of visibleSnippets) {
@@ -2225,7 +2231,7 @@ export function MapCanvas({
         ? '~1 km zone'
         : snippet.placeName || snippet.locationLabel || 'Video moment';
       const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
-      const streamGroupId = activeGroupId ?? snippet.groupIds[0] ?? null;
+      const streamGroupId = resolveLocationVideoStreamGroupId(snippet, activeGroupId);
       const streamUrl = streamGroupId
         ? `${getLocationVideoStreamUrl(streamGroupId, snippet.id)}?v=${snippet.byteSize}`
         : null;
