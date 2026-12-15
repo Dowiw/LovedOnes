@@ -1547,7 +1547,7 @@ export function MapCanvas({
     syncCompositeEntries(resolvedOrigin, regions);
     registerCompositePmtilesProtocol(resolvedOrigin);
 
-    const styleUrl = `${resolvedOrigin}/tiles/style.json?v=7`;
+    const styleUrl = `${resolvedOrigin}/tiles/style.json?v=8`;
     const savedStart = initialViewportRef.current;
 
     const map = new maplibregl.Map({

@@ -149,7 +149,12 @@ export interface SpiderfyHubHandlers {
 export function createCollapsedClusterElement(
   cluster: MapClusterGroup,
   handlers: ClusterPillHandlers,
-): HTMLButtonElement {
+): HTMLDivElement {
+  // Keep animations/transforms off the root MapLibre element so marker positioning stays anchored.
+  const root = document.createElement('div');
+  root.className = 'relative select-none';
+  root.style.zIndex = '25';
+
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.setAttribute('data-lo-marker', 'cluster');
@@ -158,7 +163,6 @@ export function createCollapsedClusterElement(
   btn.title = `${cluster.summary.ariaLabel} — click or hover to spread`;
   btn.className =
     'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-200/95 bg-white/95 py-1 pl-1 pr-1.5 text-zinc-950 shadow-[0_10px_26px_rgba(9,9,11,0.22)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-50';
-  btn.style.zIndex = '25';
 
   const stack = document.createElement('div');
   stack.className = 'flex shrink-0 items-center -space-x-1.5';
@@ -221,11 +225,11 @@ export function createCollapsedClusterElement(
   btn.append(stack, labelEl, badgeEl);
 
   btn.addEventListener('mouseenter', () => {
-    btn.style.zIndex = '35';
+    root.style.zIndex = '35';
     handlers.onHoverEnter(cluster);
   });
   btn.addEventListener('mouseleave', () => {
-    btn.style.zIndex = '25';
+    root.style.zIndex = '25';
     handlers.onHoverLeave(cluster);
   });
   btn.addEventListener('click', (ev) => {
@@ -233,7 +237,8 @@ export function createCollapsedClusterElement(
     handlers.onClick(cluster);
   });
 
-  return btn;
+  root.appendChild(btn);
+  return root;
 }
 
 /**
