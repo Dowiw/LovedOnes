@@ -105,14 +105,14 @@ export function computeSpiderfyOffsets(
   }
 
   const circleThreshold = options.circleThreshold ?? 6;
-  const circleMinRadiusPx = options.circleMinRadiusPx ?? 54;
-  const arcSpacingPx = options.arcSpacingPx ?? 64;
-  const spiralStartRadiusPx = options.spiralStartRadiusPx ?? 48;
-  const spiralStepFactor = options.spiralStepFactor ?? 7.5;
-  const spiralArcSpacingPx = options.spiralArcSpacingPx ?? 62;
+  const circleMinRadiusPx = options.circleMinRadiusPx ?? 68;
+  const arcSpacingPx = options.arcSpacingPx ?? 78;
+  const spiralStartRadiusPx = options.spiralStartRadiusPx ?? 60;
+  const spiralStepFactor = options.spiralStepFactor ?? 8;
+  const spiralArcSpacingPx = options.spiralArcSpacingPx ?? 70;
 
   if (total === 2) {
-    const spreadX = Math.max(circleMinRadiusPx, 56);
+    const spreadX = Math.max(circleMinRadiusPx, 68);
     const y = -8;
     const spoke = Math.hypot(spreadX, y);
     return [

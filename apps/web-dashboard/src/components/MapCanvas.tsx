@@ -2249,12 +2249,8 @@ export function MapCanvas({
       attachSpiderfyHoverHandlers(el, `video:${snippet.id}`);
       el.title = `${snippet.username} · ${contextText} (${durSec}s)`;
       el.setAttribute('aria-label', `${snippet.username} video moment (${durSec}s)`);
-      el.className = 'group flex flex-col items-center cursor-pointer select-none focus:outline-none';
+      el.className = 'lo-video-pin group flex flex-col items-center cursor-pointer select-none focus:outline-none';
       el.style.zIndex = isActiveMoment ? '30' : '15';
-      el.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        onSelectLocationVideoRef.current?.(snippet);
-      });
 
       const borderToneClass = isActiveMoment
         ? 'border-emerald-500 ring-4 ring-emerald-400/35'
@@ -2263,17 +2259,17 @@ export function MapCanvas({
           : 'border-white/95 dark:border-zinc-800';
 
       const card = document.createElement('div');
-      card.className = `flex flex-col items-stretch border-2 bg-white/95 shadow-[0_8px_22px_rgba(9,9,11,0.3)] backdrop-blur-xl transition-all duration-200 ease-out dark:bg-zinc-900/95 ${borderToneClass} ${
+      card.className = `lo-video-card flex flex-col items-stretch border-2 bg-white/95 shadow-[0_8px_22px_rgba(9,9,11,0.3)] backdrop-blur-xl transition-all duration-200 ease-out dark:bg-zinc-900/95 ${borderToneClass} ${
         isActiveMoment
           ? 'rounded-xl p-1.5 shadow-[0_14px_34px_rgba(9,9,11,0.36)]'
-          : 'rounded-lg p-[2px] group-hover:rounded-xl group-hover:p-1.5 group-hover:shadow-[0_14px_34px_rgba(9,9,11,0.36)] group-focus-visible:rounded-xl group-focus-visible:p-1.5'
+          : 'rounded-lg p-[2px]'
       }`;
 
       const thumbWrap = document.createElement('div');
-      thumbWrap.className = `relative overflow-hidden bg-zinc-900 transition-all duration-200 ease-out ${
+      thumbWrap.className = `lo-video-thumb relative overflow-hidden bg-zinc-900 transition-all duration-200 ease-out ${
         isActiveMoment
           ? 'h-24 w-36 rounded-lg sm:h-28 sm:w-44'
-          : 'h-10 w-10 rounded-md group-hover:h-24 group-hover:w-36 group-hover:rounded-lg sm:group-hover:h-28 sm:group-hover:w-44 group-focus-visible:h-24 group-focus-visible:w-36 group-focus-visible:rounded-lg'
+          : 'h-10 w-10 rounded-md'
       }`;
 
       let videoEl: HTMLVideoElement | null = null;
@@ -2291,16 +2287,16 @@ export function MapCanvas({
 
       const playBadge = document.createElement('div');
       playBadge.className =
-        'pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15 transition-opacity duration-200 group-hover:bg-black/5';
-      playBadge.innerHTML = `<span class="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-950/70 text-white shadow backdrop-blur-sm transition-transform duration-200 group-hover:scale-110"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg></span>`;
+        'lo-video-play-scrim pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15 transition-opacity duration-200';
+      playBadge.innerHTML = `<span class="lo-video-play-icon flex h-5 w-5 items-center justify-center rounded-full bg-zinc-950/70 text-white shadow backdrop-blur-sm transition-transform duration-200"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg></span>`;
       thumbWrap.appendChild(playBadge);
       card.appendChild(thumbWrap);
 
       const details = document.createElement('div');
-      details.className = `overflow-hidden text-left transition-all duration-200 ease-out ${
+      details.className = `lo-video-details overflow-hidden text-left transition-all duration-200 ease-out ${
         isActiveMoment
           ? 'w-36 max-h-20 pt-1.5 opacity-100 sm:w-44'
-          : 'w-10 max-h-0 pt-0 opacity-0 group-hover:w-36 group-hover:max-h-20 group-hover:pt-1.5 group-hover:opacity-100 sm:group-hover:w-44 group-focus-visible:w-36 group-focus-visible:max-h-20 group-focus-visible:pt-1.5 group-focus-visible:opacity-100'
+          : 'w-10 max-h-0 pt-0 opacity-0'
       }`;
 
       const topRow = document.createElement('div');
@@ -2344,7 +2340,12 @@ export function MapCanvas({
       }`;
       el.appendChild(tail);
 
+      const supportsFineHover = () =>
+        typeof window === 'undefined' ||
+        (window.matchMedia?.('(hover: hover) and (pointer: fine)')?.matches ?? true);
+
       const handleExpandStart = () => {
+        if (!supportsFineHover()) return;
         const isSpiderfied = spiderfyActiveKeysRef.current.has(`video:${snippet.id}`);
         el.style.zIndex = isSpiderfied ? '60' : '50';
         if (videoEl) {
@@ -2370,10 +2371,14 @@ export function MapCanvas({
         }
       };
 
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        handleExpandEnd();
+        el.blur();
+        onSelectLocationVideoRef.current?.(snippet);
+      });
       el.addEventListener('mouseenter', handleExpandStart);
-      el.addEventListener('focusin', handleExpandStart);
       el.addEventListener('mouseleave', handleExpandEnd);
-      el.addEventListener('focusout', handleExpandEnd);
 
       const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
         .setLngLat([snippet.longitude, snippet.latitude])
@@ -3119,11 +3124,12 @@ export function MapCanvas({
     }
   }, [regions, regionsRevision]);
 
-  const resolvedClassName =
+  const resolvedClassName = `lo-map-canvas isolate z-0 ${
     className ??
     `relative h-full w-full overflow-hidden transition-colors duration-300 ${
       mapTheme === 'dark' ? 'bg-[#0c141d]' : 'bg-[#cfe3ee]'
-    }`;
+    }`
+  }`;
 
   return <div ref={containerRef} className={resolvedClassName} />;
 }
