@@ -150,9 +150,10 @@ export function createCollapsedClusterElement(
   cluster: MapClusterGroup,
   handlers: ClusterPillHandlers,
 ): HTMLDivElement {
-  // Keep animations/transforms off the root MapLibre element so marker positioning stays anchored.
+  // Keep `position: absolute` (no Tailwind `relative`) and no animated `transform` on the root
+  // MapLibre marker element so `translate(-50%, -50%) translate(x, y)` never shifts off-anchor.
   const root = document.createElement('div');
-  root.className = 'relative select-none';
+  root.className = 'cursor-pointer select-none';
   root.style.zIndex = '25';
 
   const btn = document.createElement('button');
@@ -250,8 +251,9 @@ export function createExpandedSpiderfyHubElement(
   isDark: boolean,
   handlers: SpiderfyHubHandlers,
 ): HTMLDivElement {
+  // Preserve MapLibre `.maplibregl-marker { position: absolute }` on the root element.
   const root = document.createElement('div');
-  root.className = 'relative select-none';
+  root.className = 'select-none';
   root.style.width = '0px';
   root.style.height = '0px';
   root.style.zIndex = '34';

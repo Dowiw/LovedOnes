@@ -2249,7 +2249,7 @@ export function MapCanvas({
       attachSpiderfyHoverHandlers(el, `video:${snippet.id}`);
       el.title = `${snippet.username} · ${contextText} (${durSec}s)`;
       el.setAttribute('aria-label', `${snippet.username} video moment (${durSec}s)`);
-      el.className = 'group relative flex flex-col items-center cursor-pointer select-none focus:outline-none';
+      el.className = 'group flex flex-col items-center cursor-pointer select-none focus:outline-none';
       el.style.zIndex = isActiveMoment ? '30' : '15';
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
