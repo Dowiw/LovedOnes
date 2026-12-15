@@ -26,6 +26,7 @@ The stack targets Linux, macOS, and Windows (WSL2) workstations as well as `amd6
 - Run `pnpm typecheck`, `pnpm build`, and `pnpm test` before committing changes across packages.
 - **Verify Live `./bin/dev` Stack:** Always check changes against `./bin/dev` (and `./bin/dev --seed` / `pnpm db:seed` when testing populated data, media, or role/privacy UI): confirm `docker-compose.dev.yml` (`postgres`, `redis`, `gateway`) comes up healthy, `map-service`, `auth-admin-service`, `realtime-service`, and `web-dashboard` start and compile cleanly with zero runtime/Next.js/Caddy proxy errors, and interactive auth + **Dev ↔ Prod** user-perspective switching work as expected.
 - Do not bypass Zod validation or privacy mode filtering (`EXACT`, `FUZZED`, `GHOST`) in any client or service layer.
+- **Check Docker Cache Before Container Rebuilds:** Before rebuilding Docker images—and especially when retrying a failed or aborted build—run `docker system df` to inspect BuildKit cache and dangling images. Prune stale BuildKit cache (`docker builder prune`) or dangling layers (`docker image prune`) when oversized, build only the targeted service (`docker compose build <svc> && docker compose up -d --no-deps <svc>`), and never prune volumes automatically so Postgres, media, and PMTiles data remain intact.
 
 ## Responsive UI, Compactness & Layering Discipline
 
