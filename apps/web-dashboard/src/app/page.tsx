@@ -27,7 +27,6 @@ import {
   Menu,
   MessageSquare,
   Minus,
-  Monitor,
   Moon,
   Navigation,
   Palette,
@@ -112,6 +111,10 @@ import {
   type MapProjectionMode,
 } from '@/components/MapCanvas';
 import { QrJoinModal } from '@/components/QrJoinModal';
+import {
+  CustomizationsSubView,
+  CustomizationsTriggerRow,
+} from '@/components/MapQuickCustomizationsPanel';
 import { SoundsVolumeModal } from '@/components/SoundsVolumeModal';
 import {
   ImageLightboxModal,
@@ -468,7 +471,9 @@ export default function HomePage() {
   const [zoomAction, setZoomAction] = useState<{ delta: 1 | -1; nonce: number } | null>(null);
   const [resetNorthNonce, setResetNorthNonce] = useState(0);
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
+  const [mobileControlsView, setMobileControlsView] = useState<'main' | 'customizations'>('main');
   const [desktopMapOptionsOpen, setDesktopMapOptionsOpen] = useState(false);
+  const [desktopControlsView, setDesktopControlsView] = useState<'main' | 'customizations'>('main');
   const [mapRegions, setMapRegions] = useState<MapRegion[]>([]);
   const [mapRegionsLoaded, setMapRegionsLoaded] = useState(false);
   const [regionsRevision, setRegionsRevision] = useState(0);
@@ -1002,6 +1007,72 @@ export default function HomePage() {
       window.removeEventListener('pointerdown', onPointerDown);
     };
   }, [groupPopoverOpen, menuOpen, mobileControlsOpen, desktopMapOptionsOpen]);
+
+  useEffect(() => {
+    if (!mobileControlsOpen) {
+      setMobileControlsView('main');
+    }
+  }, [mobileControlsOpen]);
+
+  useEffect(() => {
+    if (!desktopMapOptionsOpen) {
+      setDesktopControlsView('main');
+    }
+  }, [desktopMapOptionsOpen]);
+
+  function renderQuickCustomizationsSubView(surface: 'mobile' | 'desktop') {
+    const closeSurface = () => {
+      if (surface === 'mobile') {
+        setMobileControlsOpen(false);
+      } else {
+        setDesktopMapOptionsOpen(false);
+      }
+    };
+
+    return (
+      <CustomizationsSubView
+        username={session?.user.username ?? 'user'}
+        avatarUrl={session?.user.avatarUrl}
+        mapThemePreference={mapThemePreference}
+        resolvedMapTheme={resolvedMapTheme}
+        accentColor={resolvedInterfaceTokens.accentBg}
+        soundMuted={soundPrefs.muted}
+        soundVolume={soundPrefs.volume}
+        onChangeMapTheme={handleChangeMapTheme}
+        onBack={() => {
+          if (surface === 'mobile') {
+            setMobileControlsView('main');
+          } else {
+            setDesktopControlsView('main');
+          }
+        }}
+        onClose={surface === 'desktop' ? closeSurface : undefined}
+        onOpenInterfaceTheme={() => {
+          closeSurface();
+          setCustomizeTab('interface');
+          setCustomizeOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenMapColors={() => {
+          closeSurface();
+          setCustomizeTab('map');
+          setCustomizeOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenSounds={() => {
+          void sharedAudioEngine.unlock();
+          closeSurface();
+          setSoundsOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenAccount={() => {
+          closeSurface();
+          setAccountSettingsOpen(true);
+          void playSoundCue('ui_open');
+        }}
+      />
+    );
+  }
 
   function openChatTab() {
     setGroupPopoverOpen(false);
@@ -5223,8 +5294,12 @@ export default function HomePage() {
         className={`pointer-events-none absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] z-20 flex flex-col items-start gap-2 transition-all duration-300 sm:hidden ${focusFadeClass}`}
       >
         {mobileControlsOpen && (
-          <div className="lo-float-in pointer-events-auto w-[min(18rem,calc(100vw-1.5rem))] space-y-3 rounded-xl border border-zinc-200/85 bg-white/95 p-3 shadow-[0_14px_40px_rgba(9,9,11,0.16)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
-            {/* Live GPS Controls */}
+          <div className="lo-float-in pointer-events-auto max-h-[calc(100dvh-7.5rem)] w-[min(18rem,calc(100vw-1.5rem))] space-y-3 overflow-y-auto rounded-xl border border-zinc-200/85 bg-white/95 p-3 shadow-[0_14px_40px_rgba(9,9,11,0.16)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+            {mobileControlsView === 'customizations' ? (
+              renderQuickCustomizationsSubView('mobile')
+            ) : (
+              <>
+                {/* Live GPS Controls */}
             <div className="space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                 Location Beacon
@@ -5363,41 +5438,6 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Map Theme */}
-            <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {resolvedMapTheme === 'dark' ? (
-                  <Moon className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                )}
-                Theme
-              </span>
-              <div className="flex items-center gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
-                {(
-                  [
-                    ['system', 'Auto', Monitor],
-                    ['light', 'Light', Sun],
-                    ['dark', 'Dark', Moon],
-                  ] as const
-                ).map(([pref, label, Icon]) => (
-                  <button
-                    key={pref}
-                    type="button"
-                    onClick={() => handleChangeMapTheme(pref)}
-                    className={`lo-press flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                      mapThemePreference === pref
-                        ? 'bg-zinc-950 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Map Labels */}
             <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
               <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200">Labels</span>
@@ -5425,22 +5465,13 @@ export default function HomePage() {
             </div>
 
             <div className="border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileControlsOpen(false);
-                  setCustomizeTab('map');
-                  setCustomizeOpen(true);
-                }}
-                className="flex w-full items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Palette className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                  Trail &amp; Map Colors
-                </span>
-                <span className="text-[10px] text-zinc-500 dark:text-zinc-400">Customize →</span>
-              </button>
+              <CustomizationsTriggerRow
+                accentColor={resolvedInterfaceTokens.accentBg}
+                onOpen={() => setMobileControlsView('customizations')}
+              />
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -5520,8 +5551,12 @@ export default function HomePage() {
         } ${focusFadeClass}`}
       >
         {desktopMapOptionsOpen && (
-          <div className="lo-float-in pointer-events-auto w-[280px] space-y-3 rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
-            <div className="flex items-center justify-between">
+          <div className="lo-float-in pointer-events-auto max-h-[calc(100dvh-7.5rem)] w-[280px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+            {desktopControlsView === 'customizations' ? (
+              renderQuickCustomizationsSubView('desktop')
+            ) : (
+              <>
+                <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                 Map Options
               </span>
@@ -5591,41 +5626,6 @@ export default function HomePage() {
               </button>
             </div>
 
-            {/* Map Theme */}
-            <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <span className="flex items-center gap-2 text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {resolvedMapTheme === 'dark' ? (
-                  <Moon className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                )}
-                Theme
-              </span>
-              <div className="flex items-center gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
-                {(
-                  [
-                    ['system', 'Auto', Monitor],
-                    ['light', 'Light', Sun],
-                    ['dark', 'Dark', Moon],
-                  ] as const
-                ).map(([pref, label, Icon]) => (
-                  <button
-                    key={pref}
-                    type="button"
-                    onClick={() => handleChangeMapTheme(pref)}
-                    className={`lo-press flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                      mapThemePreference === pref
-                        ? 'bg-zinc-950 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Map Labels */}
             <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
               <span className="flex items-center gap-2 text-xs font-medium text-zinc-800 dark:text-zinc-200">
@@ -5656,21 +5656,10 @@ export default function HomePage() {
             </div>
 
             <div className="border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setDesktopMapOptionsOpen(false);
-                  setCustomizeTab('map');
-                  setCustomizeOpen(true);
-                }}
-                className="flex w-full items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Palette className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                  Trail &amp; Map Colors
-                </span>
-                <span className="text-[10px] text-zinc-500 dark:text-zinc-400">Customize →</span>
-              </button>
+              <CustomizationsTriggerRow
+                accentColor={resolvedInterfaceTokens.accentBg}
+                onOpen={() => setDesktopControlsView('customizations')}
+              />
             </div>
 
             {/* Location Beacon Actions */}
@@ -5704,6 +5693,8 @@ export default function HomePage() {
                 </p>
               )}
             </div>
+              </>
+            )}
           </div>
         )}
 
