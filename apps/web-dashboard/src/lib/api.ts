@@ -188,14 +188,22 @@ export function loadSession(): StoredSession | null {
 
 export function saveSession(session: StoredSession | null): void {
   if (typeof window === 'undefined') return;
-  if (!session) {
-    window.localStorage.removeItem(SESSION_STORAGE_KEY);
-  } else {
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore quota or restricted storage errors
   }
-  window.dispatchEvent(
-    new CustomEvent<StoredSession | null>(SESSION_UPDATED_EVENT, { detail: session }),
-  );
+  try {
+    window.dispatchEvent(
+      new CustomEvent<StoredSession | null>(SESSION_UPDATED_EVENT, { detail: session }),
+    );
+  } catch {
+    // Ignore event dispatch errors
+  }
 }
 
 export function formatBytes(bytes: number): string {

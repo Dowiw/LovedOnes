@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
 import {
@@ -917,6 +917,7 @@ export function MapCanvas({
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const [webglError, setWebglError] = useState<string | null>(null);
   const styleReadyRef = useRef(false);
   const lastRegionsSigRef = useRef<string | null>(null);
   const markersRef = useRef<
@@ -1549,22 +1550,36 @@ export function MapCanvas({
       (typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin.replace(/\/+$/, '')
         : '');
-    syncCompositeEntries(resolvedOrigin, regions);
-    registerCompositePmtilesProtocol(resolvedOrigin);
-
     const styleUrl = `${resolvedOrigin}/tiles/style.json?v=8`;
     const savedStart = initialViewportRef.current;
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      center: savedStart ? savedStart.center : [13.405, 52.52],
-      zoom: savedStart ? savedStart.zoom : 13.2,
-      bearing: savedStart ? savedStart.bearing : 0,
-      attributionControl: false,
-      transformRequest: (url) => ({
-        url: resolveAbsoluteStyleUrl(url, resolvedOrigin),
-      }),
-    });
+    let map: maplibregl.Map;
+    try {
+      syncCompositeEntries(resolvedOrigin, regions);
+      registerCompositePmtilesProtocol(resolvedOrigin);
+
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        center: savedStart ? savedStart.center : [13.405, 52.52],
+        zoom: savedStart ? savedStart.zoom : 13.2,
+        bearing: savedStart ? savedStart.bearing : 0,
+        attributionControl: false,
+        transformRequest: (url) => ({
+          url: resolveAbsoluteStyleUrl(url, resolvedOrigin),
+        }),
+      });
+    } catch (err) {
+      mapRef.current = null;
+      setWebglError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'WebGL map rendering is unavailable in this browser.',
+      );
+      onProjectionFallbackRef.current?.('mercator');
+      return;
+    }
+
+    setWebglError(null);
 
     const emitViewport = () => {
       const center = map.getCenter();
@@ -3137,5 +3152,21 @@ export function MapCanvas({
     }`
   }`;
 
-  return <div ref={containerRef} className={resolvedClassName} />;
+  return (
+    <div className={resolvedClassName}>
+      <div ref={containerRef} className="h-full w-full" />
+      {webglError ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+          <div className="pointer-events-auto max-w-sm rounded-2xl border border-zinc-200/80 bg-white/90 px-5 py-4 text-center shadow-lg backdrop-blur-md dark:border-zinc-700/80 dark:bg-zinc-900/90">
+            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Interactive map unavailable
+            </p>
+            <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+              WebGL could not be initialized in this browser view ({webglError}). Chat, People, Places, and Settings remain available.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
 }
