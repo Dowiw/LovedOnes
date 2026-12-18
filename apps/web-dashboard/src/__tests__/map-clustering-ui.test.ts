@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { computeScreenSpaceClusters, type ClusterableMapItem } from '@loved-ones/shared';
 import {
-  computeMarkerOffsetForSpiderfy,
-  computePopupOffsetForSpiderfy,
+  CLUSTER_SPREAD_MAX_ZOOM,
+  computeAnchoredPopoverPosition,
+  computeClusterGeoBounds,
   createCollapsedClusterElement,
-  createExpandedSpiderfyHubElement,
-  resolveSpiderfyPlan,
-  VIDEO_BOTTOM_ANCHOR_CENTER_OFFSET_Y,
+  formatClusterSectionSummary,
+  formatZoomBreadcrumbLabel,
+  groupClusterItemsBySection,
+  resolveOpenCluster,
+  selectBalancedClusterPreview,
+  shouldZoomToSpreadCluster,
 } from '../lib/mapClusterDom';
 
 function makeItem(
@@ -22,8 +26,72 @@ function makeItem(
   };
 }
 
-describe('mapClusterDom planning & offset alignment', () => {
-  it('auto-reveals and pins the cluster containing a selected place, member, or active video', () => {
+describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', () => {
+  it('groups items under People, Moments, and Places and formats concise summaries', () => {
+    const items: ClusterableMapItem[] = [
+      makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café' }),
+      makeItem({ key: 'video:v1', kind: 'video', label: 'Morning espresso' }),
+      makeItem({ key: 'member:alice', kind: 'member', label: 'alice' }),
+      makeItem({ key: 'member:clara', kind: 'member', label: 'clara' }),
+    ];
+
+    const groups = groupClusterItemsBySection(items);
+    expect(groups.map((g) => g.title)).toEqual(['People', 'Moments', 'Places']);
+    expect(groups.map((g) => g.items.length)).toEqual([2, 1, 1]);
+    expect(formatClusterSectionSummary(groups)).toBe('2 People · 1 Moment · 1 Place');
+
+    const singularGroups = groupClusterItemsBySection([items[1], items[2]]);
+    expect(formatClusterSectionSummary(singularGroups)).toBe('1 Person · 1 Moment');
+  });
+
+  it('balances preview rows across present sections when crowded and exposes hiddenCount', () => {
+    const crowded: ClusterableMapItem[] = [
+      makeItem({ key: 'member:a', kind: 'member', label: 'alice' }),
+      makeItem({ key: 'member:b', kind: 'member', label: 'ben' }),
+      makeItem({ key: 'member:c', kind: 'member', label: 'clara' }),
+      makeItem({ key: 'member:d', kind: 'member', label: 'david' }),
+      makeItem({ key: 'video:v1', kind: 'video', label: 'Espresso' }),
+      makeItem({ key: 'video:v2', kind: 'video', label: 'Busker' }),
+      makeItem({ key: 'place:p1', kind: 'place', label: 'Morning Café' }),
+    ];
+
+    const groups = groupClusterItemsBySection(crowded);
+    const preview = selectBalancedClusterPreview(groups);
+    expect(preview.totalCount).toBe(7);
+    expect(preview.pickedCount).toBe(3);
+    expect(preview.hiddenCount).toBe(4);
+    expect(preview.pickedByKind.get('member')?.length).toBe(1);
+    expect(preview.pickedByKind.get('video')?.length).toBe(1);
+    expect(preview.pickedByKind.get('place')?.length).toBe(1);
+  });
+
+  it('decides whether a cluster click zooms to spread or opens the persistent UI directly', () => {
+    const spreadCluster = {
+      items: [
+        makeItem({ key: 'member:a', kind: 'member', latitude: 52.52, longitude: 13.405 }),
+        makeItem({ key: 'member:b', kind: 'member', latitude: 52.522, longitude: 13.408 }),
+      ],
+    };
+    const bounds = computeClusterGeoBounds(spreadCluster.items);
+    expect(bounds?.spanMeters).toBeGreaterThan(200);
+    expect(shouldZoomToSpreadCluster(spreadCluster, 12)).toBe(true);
+    expect(shouldZoomToSpreadCluster(spreadCluster, CLUSTER_SPREAD_MAX_ZOOM)).toBe(false);
+
+    const colocatedCluster = {
+      items: [
+        makeItem({ key: 'member:a', kind: 'member', latitude: 52.52, longitude: 13.405 }),
+        makeItem({ key: 'video:v1', kind: 'video', latitude: 52.52002, longitude: 13.40502 }),
+      ],
+    };
+    expect(shouldZoomToSpreadCluster(colocatedCluster, 12)).toBe(false);
+
+    expect(formatZoomBreadcrumbLabel(3.2)).toBe('World');
+    expect(formatZoomBreadcrumbLabel(8)).toBe('Region');
+    expect(formatZoomBreadcrumbLabel(12)).toBe('City');
+    expect(formatZoomBreadcrumbLabel(15.5)).toBe('Area');
+  });
+
+  it('auto-reveals selected items, keeps open clusters across minor GPS drift, and closes when split', () => {
     const clusters = computeScreenSpaceClusters([
       makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café', screen: { x: 400, y: 300 } }),
       makeItem({ key: 'member:alice', kind: 'member', label: 'alice', screen: { x: 404, y: 306 } }),
@@ -31,80 +99,55 @@ describe('mapClusterDom planning & offset alignment', () => {
       makeItem({ key: 'member:bob', kind: 'member', label: 'bob', screen: { x: 700, y: 500 } }),
     ]);
 
-    const plan = resolveSpiderfyPlan(clusters, null, 'video:walk');
-    expect(plan.autoRevealHandled).toBe(true);
-    expect(plan.expandedCluster?.summary.primaryLabel).toBe('Morning Café');
-    expect(plan.nextExpandedState?.pinned).toBe(true);
-    expect(plan.collapsedClusters).toHaveLength(0);
-    expect(plan.singletons.map((s) => s.items[0]?.key)).toEqual(['member:bob']);
-  });
+    const revealed = resolveOpenCluster(clusters, null, 'video:walk');
+    expect(revealed.autoRevealHandled).toBe(true);
+    expect(revealed.openCluster?.summary.primaryLabel).toBe('Morning Café');
+    expect(revealed.collapsedClusters).toHaveLength(1);
+    expect(revealed.singletons.map((s) => s.items[0]?.key)).toEqual(['member:bob']);
 
-  it('keeps hover-opened cluster expanded across minor GPS drift and closes when zooming splits items', () => {
-    const initial = computeScreenSpaceClusters([
-      makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café', screen: { x: 400, y: 300 } }),
-      makeItem({ key: 'member:alice', kind: 'member', label: 'alice', screen: { x: 410, y: 304 } }),
-    ]);
-
-    const hoveredState = {
-      clusterId: initial[0].clusterId,
-      memberKeys: new Set(['place:cafe', 'member:alice']),
-      pinned: false,
-    };
-
-    const stillOverlapping = computeScreenSpaceClusters([
+    const openState = revealed.nextOpenState!;
+    const drifted = computeScreenSpaceClusters([
       makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café', screen: { x: 400, y: 300 } }),
       makeItem({ key: 'member:alice', kind: 'member', label: 'alice', screen: { x: 416, y: 308 } }),
-      makeItem({ key: 'video:new', kind: 'video', label: 'Morning Café', screen: { x: 402, y: 302 } }),
     ]);
+    expect(resolveOpenCluster(drifted, openState, null).openCluster?.items).toHaveLength(2);
 
-    const kept = resolveSpiderfyPlan(stillOverlapping, hoveredState, null);
-    expect(kept.expandedCluster?.items).toHaveLength(3);
-    expect(kept.nextExpandedState?.pinned).toBe(false);
-
-    const zoomedOutSeparated = computeScreenSpaceClusters([
-      makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café', screen: { x: 300, y: 300 } }),
+    const separated = computeScreenSpaceClusters([
+      makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café', screen: { x: 250, y: 300 } }),
       makeItem({ key: 'member:alice', kind: 'member', label: 'alice', screen: { x: 480, y: 300 } }),
     ]);
-
-    const collapsed = resolveSpiderfyPlan(zoomedOutSeparated, hoveredState, null);
-    expect(collapsed.expandedCluster).toBeNull();
-    expect(collapsed.nextExpandedState).toBeNull();
-    expect(collapsed.singletons).toHaveLength(2);
+    const closed = resolveOpenCluster(separated, openState, null);
+    expect(closed.openCluster).toBeNull();
+    expect(closed.nextOpenState).toBeNull();
+    expect(closed.singletons).toHaveLength(2);
   });
 
-  it('compensates bottom-anchored video offsets and shifts popup offsets onto spiderfied markers', () => {
-    expect(computeMarkerOffsetForSpiderfy('member', { x: 56, y: -8 })).toEqual([56, -8]);
-    expect(computeMarkerOffsetForSpiderfy('video', { x: 56, y: -8 })).toEqual([
-      56,
-      -8 + VIDEO_BOTTOM_ANCHOR_CENTER_OFFSET_Y,
-    ]);
+  it('positions desktop anchored popovers safely within the viewport and flips left near the right edge', () => {
+    const rightSide = computeAnchoredPopoverPosition(
+      { x: 240, y: 300 },
+      { width: 1200, height: 800 },
+      { width: 272, height: 220 },
+    );
+    expect(rightSide.side).toBe('right');
+    expect(rightSide.left).toBe(266);
 
-    const popupOffset = computePopupOffsetForSpiderfy(18, 48, -24);
-    expect(popupOffset).toMatchObject({
-      bottom: [48, -42],
-      center: [48, -24],
-    });
+    const flippedLeft = computeAnchoredPopoverPosition(
+      { x: 1080, y: 740 },
+      { width: 1200, height: 800 },
+      { width: 272, height: 220 },
+      { pillGapX: 30, edgeMargin: 16, topSafeMargin: 16, bottomSafeMargin: 82 },
+    );
+    expect(flippedLeft.side).toBe('left');
+    expect(flippedLeft.left).toBe(1080 - 30 - 272);
+    expect(flippedLeft.top).toBe(800 - 220 - 82);
   });
 
-  it('never places CSS `relative` or transform-animating classes on root MapLibre elements', () => {
+  it('never places CSS `relative` or transform-animating classes on root MapLibre pill elements', () => {
     const clusters = computeScreenSpaceClusters([
       makeItem({ key: 'place:cafe', kind: 'place', label: 'Morning Café', screen: { x: 400, y: 300 } }),
       makeItem({ key: 'member:alice', kind: 'member', label: 'alice', screen: { x: 404, y: 306 } }),
     ]);
     const cluster = clusters[0];
-    const created: Array<{
-      tagName: string;
-      className: string;
-      style: Record<string, string>;
-      attrs: Record<string, string>;
-      children: unknown[];
-      setAttribute(k: string, v: string): void;
-      setAttributeNS(_ns: string | null, k: string, v: string): void;
-      append(...nodes: unknown[]): void;
-      appendChild(node: unknown): void;
-      addEventListener(): void;
-      classList: { add(...cls: string[]): void };
-    }> = [];
     const makeEl = (tag: string) => {
       const el = {
         tagName: tag.toUpperCase(),
@@ -122,9 +165,6 @@ describe('mapClusterDom planning & offset alignment', () => {
         setAttribute(k: string, v: string) {
           this.attrs[k] = v;
         },
-        setAttributeNS(_ns: string | null, k: string, v: string) {
-          this.attrs[k] = v;
-        },
         append(...nodes: unknown[]) {
           this.children.push(...nodes);
         },
@@ -132,13 +172,7 @@ describe('mapClusterDom planning & offset alignment', () => {
           this.children.push(node);
         },
         addEventListener() {},
-        classList: {
-          add(...cls: string[]) {
-            el.className = [el.className, ...cls].filter(Boolean).join(' ');
-          },
-        },
       };
-      created.push(el);
       return el;
     };
 
@@ -146,24 +180,15 @@ describe('mapClusterDom planning & offset alignment', () => {
     try {
       (globalThis as unknown as { document: unknown }).document = {
         createElement: makeEl,
-        createElementNS: (_ns: string, tag: string) => makeEl(tag),
       };
       const pillRoot = createCollapsedClusterElement(cluster, {
-        onHoverEnter: () => {},
-        onHoverLeave: () => {},
+        isOpen: true,
         onClick: () => {},
       });
-      const hubRoot = createExpandedSpiderfyHubElement(cluster, false, {
-        onHubHoverEnter: () => {},
-        onHubHoverLeave: () => {},
-        onCollapse: () => {},
-      });
-
-      for (const root of [pillRoot, hubRoot]) {
-        const classes = root.className.split(/\s+/);
-        expect(classes).not.toContain('relative');
-        expect(classes).not.toContain('lo-cluster-pill-in');
-      }
+      const classes = pillRoot.className.split(/\s+/);
+      expect(classes).not.toContain('relative');
+      expect(classes).not.toContain('lo-cluster-pill-in');
+      expect(pillRoot.style.zIndex).toBe('36');
     } finally {
       (globalThis as unknown as { document: unknown }).document = origDocument;
     }

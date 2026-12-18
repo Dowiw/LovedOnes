@@ -1,90 +1,257 @@
-import type maplibregl from 'maplibre-gl';
 import {
   findClusterByMemberKeys,
+  haversineMeters,
   isSafeAvatarUrl,
   isSafeHexColor,
   type MapClusterGroup,
   type MapClusterItemKind,
-  type SpiderfyOffset,
+  type ScreenPoint,
 } from '@loved-ones/shared';
 
-export const SPIDERFY_HOVER_OPEN_DELAY_MS = 120;
-export const SPIDERFY_HOVER_CLOSE_GRACE_MS = 240;
-export const VIDEO_BOTTOM_ANCHOR_CENTER_OFFSET_Y = 22;
+export const CLUSTER_SPREAD_MAX_ZOOM = 18;
+export const CLUSTER_COLOCATED_SPAN_METERS = 18;
+export const CLUSTER_ZOOM_EPSILON = 0.25;
+export const MAX_CAMERA_BREADCRUMBS = 5;
 
-export interface ExpandedClusterState {
-  clusterId: string;
-  memberKeys: Set<string>;
-  pinned: boolean;
+export interface ClusterSectionMeta {
+  kind: MapClusterItemKind;
+  title: string;
+  singular: string;
+  plural: string;
 }
 
-export interface SpiderfyPlanResult {
-  expandedCluster: MapClusterGroup | null;
-  nextExpandedState: ExpandedClusterState | null;
+export const CLUSTER_SECTION_META: readonly ClusterSectionMeta[] = [
+  { kind: 'member', title: 'People', singular: 'Person', plural: 'People' },
+  { kind: 'video', title: 'Moments', singular: 'Moment', plural: 'Moments' },
+  { kind: 'place', title: 'Places', singular: 'Place', plural: 'Places' },
+];
+
+export interface ClusterItemDisplayMeta {
+  subtitle: string;
+  badge: string;
+  accentColor?: string | null;
+  avatarUrl?: string | null;
+  isFuzzed?: boolean;
+}
+
+export interface ClusterSectionGroup<TMeta = unknown> extends ClusterSectionMeta {
+  items: Array<MapClusterGroup<TMeta>['items'][number]>;
+}
+
+export interface OpenClusterState {
+  clusterId: string;
+  memberKeys: Set<string>;
+}
+
+export interface OpenClusterPlan {
+  openCluster: MapClusterGroup | null;
+  nextOpenState: OpenClusterState | null;
   collapsedClusters: MapClusterGroup[];
   singletons: MapClusterGroup[];
   autoRevealHandled: boolean;
 }
 
+export interface ClusterGeoBounds {
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+  spanMeters: number;
+}
+
+export interface CameraBreadcrumb {
+  center: [number, number];
+  zoom: number;
+  bearing: number;
+  label: string;
+}
+
+export interface ClusterPillHandlers {
+  isOpen?: boolean;
+  onClick: (cluster: MapClusterGroup) => void;
+}
+
 /**
- * Resolves which cluster (if any) should fan out into a spiderfy ring,
- * keeping an active hover/pinned cluster open across small GPS updates and
- * automatically revealing newly selected sidebar items or active Moments.
+ * Formats a concise human-readable label for a saved camera zoom breadcrumb
+ * before drilling into a cluster (e.g. "World", "City", "Area").
  */
-export function resolveSpiderfyPlan(
+export function formatZoomBreadcrumbLabel(zoom: number): string {
+  if (!Number.isFinite(zoom) || zoom < 5.5) return 'World';
+  if (zoom < 9.5) return 'Region';
+  if (zoom < 13.5) return 'City';
+  return 'Area';
+}
+
+/**
+ * Groups cluster items into canonical UI sections (`People`, `Moments`, `Places`),
+ * omitting empty sections.
+ */
+export function groupClusterItemsBySection<TMeta>(
+  items: readonly MapClusterGroup<TMeta>['items'][number][],
+): ClusterSectionGroup<TMeta>[] {
+  return CLUSTER_SECTION_META.map((meta) => ({
+    ...meta,
+    items: items.filter((item) => item.kind === meta.kind),
+  })).filter((group) => group.items.length > 0);
+}
+
+/**
+ * Builds a concise summary string from grouped cluster sections
+ * (e.g. "1 Person · 1 Moment" or "4 People · 2 Moments · 1 Place").
+ */
+export function formatClusterSectionSummary<TMeta>(
+  groups: readonly ClusterSectionGroup<TMeta>[],
+): string {
+  return groups
+    .map((g) => `${g.items.length} ${g.items.length === 1 ? g.singular : g.plural}`)
+    .join(' · ');
+}
+
+/**
+ * Selects a compact, balanced preview across `People`, `Moments`, and `Places`
+ * so crowded desktop popovers represent every present section while offering
+ * a "View all (N)" overflow action.
+ */
+export function selectBalancedClusterPreview<TMeta>(
+  groups: readonly ClusterSectionGroup<TMeta>[],
+  maxRows?: number,
+): {
+  pickedByKind: Map<MapClusterItemKind, ClusterSectionGroup<TMeta>['items']>;
+  pickedCount: number;
+  totalCount: number;
+  hiddenCount: number;
+} {
+  const totalCount = groups.reduce((acc, g) => acc + g.items.length, 0);
+  const limit = maxRows ?? (groups.length >= 3 ? 3 : 4);
+  const pickedByKind = new Map<MapClusterItemKind, ClusterSectionGroup<TMeta>['items']>(
+    groups.map((g) => [g.kind, []]),
+  );
+
+  if (totalCount <= limit) {
+    for (const g of groups) {
+      pickedByKind.set(g.kind, [...g.items]);
+    }
+    return { pickedByKind, pickedCount: totalCount, totalCount, hiddenCount: 0 };
+  }
+
+  let pickedCount = 0;
+  // Pass 1: guarantee 1 lead item per present section.
+  for (const g of groups) {
+    if (pickedCount < limit && g.items[0]) {
+      pickedByKind.get(g.kind)!.push(g.items[0]);
+      pickedCount += 1;
+    }
+  }
+  // Pass 2: fill any remaining slot(s) in People -> Moments -> Places order.
+  for (const g of groups) {
+    for (let i = 1; i < g.items.length && pickedCount < limit; i += 1) {
+      pickedByKind.get(g.kind)!.push(g.items[i]);
+      pickedCount += 1;
+    }
+  }
+
+  return {
+    pickedByKind,
+    pickedCount,
+    totalCount,
+    hiddenCount: Math.max(0, totalCount - pickedCount),
+  };
+}
+
+/**
+ * Computes the geographic bounding box and diagonal span in meters for a cluster's items.
+ */
+export function computeClusterGeoBounds<TMeta>(
+  items: readonly MapClusterGroup<TMeta>['items'][number][],
+): ClusterGeoBounds | null {
+  if (items.length === 0) return null;
+  let minLat = items[0].latitude;
+  let maxLat = items[0].latitude;
+  let minLng = items[0].longitude;
+  let maxLng = items[0].longitude;
+  for (let i = 1; i < items.length; i += 1) {
+    const it = items[i];
+    if (it.latitude < minLat) minLat = it.latitude;
+    if (it.latitude > maxLat) maxLat = it.latitude;
+    if (it.longitude < minLng) minLng = it.longitude;
+    if (it.longitude > maxLng) maxLng = it.longitude;
+  }
+  const spanMeters = haversineMeters(minLat, minLng, maxLat, maxLng);
+  return { minLat, maxLat, minLng, maxLng, spanMeters };
+}
+
+/**
+ * Determines whether clicking a cluster pill should zoom in to separate spatially
+ * distinct pins, or open the persistent grouped Popover / Card Strip directly
+ * because the items are already co-located or at maximum spread zoom.
+ */
+export function shouldZoomToSpreadCluster<TMeta>(
+  cluster: Pick<MapClusterGroup<TMeta>, 'items'>,
+  currentZoom: number,
+  options: { maxSpreadZoom?: number; colocatedSpanMeters?: number } = {},
+): boolean {
+  if (cluster.items.length <= 1) return false;
+  const maxSpreadZoom = options.maxSpreadZoom ?? CLUSTER_SPREAD_MAX_ZOOM;
+  const colocatedSpanMeters = options.colocatedSpanMeters ?? CLUSTER_COLOCATED_SPAN_METERS;
+  if (currentZoom >= maxSpreadZoom - CLUSTER_ZOOM_EPSILON) return false;
+  const bounds = computeClusterGeoBounds(cluster.items);
+  if (!bounds) return false;
+  return bounds.spanMeters > colocatedSpanMeters;
+}
+
+/**
+ * Keeps an open persistent cluster matched across small GPS updates and clears it
+ * automatically once zooming separates its items into standalone pins.
+ */
+export function resolveOpenCluster(
   clusters: readonly MapClusterGroup[],
-  currentExpanded: ExpandedClusterState | null,
+  currentOpen: OpenClusterState | null,
   autoRevealKey: string | null,
-): SpiderfyPlanResult {
-  let nextExpanded: ExpandedClusterState | null = null;
-  let expandedCluster: MapClusterGroup | null = null;
+): OpenClusterPlan {
+  let openCluster: MapClusterGroup | null = null;
+  let nextOpenState: OpenClusterState | null = null;
   let autoRevealHandled = false;
 
   if (autoRevealKey) {
-    const targetCluster = clusters.find(
-      (c) => c.items.some((item) => item.key === autoRevealKey),
+    const targetCluster = clusters.find((c) =>
+      c.items.some((item) => item.key === autoRevealKey),
     );
     if (targetCluster) {
       autoRevealHandled = true;
       if (targetCluster.isCluster) {
-        expandedCluster = targetCluster;
-        nextExpanded = {
+        openCluster = targetCluster;
+        nextOpenState = {
           clusterId: targetCluster.clusterId,
           memberKeys: new Set(targetCluster.items.map((i) => i.key)),
-          pinned: true,
         };
       }
     }
   }
 
-  if (!expandedCluster && currentExpanded && !autoRevealHandled) {
-    const matched = findClusterByMemberKeys(clusters, currentExpanded.memberKeys);
+  if (!openCluster && currentOpen && !autoRevealHandled) {
+    const matched = findClusterByMemberKeys(clusters, currentOpen.memberKeys);
     if (matched) {
-      expandedCluster = matched;
-      nextExpanded = {
+      openCluster = matched;
+      nextOpenState = {
         clusterId: matched.clusterId,
         memberKeys: new Set(matched.items.map((i) => i.key)),
-        pinned: currentExpanded.pinned,
       };
     }
   }
 
   const collapsedClusters: MapClusterGroup[] = [];
   const singletons: MapClusterGroup[] = [];
-
   for (const group of clusters) {
     if (!group.isCluster) {
       singletons.push(group);
-    } else if (expandedCluster && group.clusterId === expandedCluster.clusterId) {
-      continue;
     } else {
       collapsedClusters.push(group);
     }
   }
 
   return {
-    expandedCluster,
-    nextExpandedState: nextExpanded,
+    openCluster,
+    nextOpenState,
     collapsedClusters,
     singletons,
     autoRevealHandled,
@@ -92,59 +259,44 @@ export function resolveSpiderfyPlan(
 }
 
 /**
- * Computes MapLibre marker `setOffset` coordinates so every marker kind centers
- * cleanly on the spoke tip `(offset.x, offset.y)` (compensating for `anchor: 'bottom'`
- * on video snippet markers).
+ * Computes safe screen coordinates for a desktop anchored cluster popover,
+ * preferring the right side of the pill and flipping left near the viewport edge.
  */
-export function computeMarkerOffsetForSpiderfy(
-  kind: MapClusterItemKind,
-  offset: Pick<SpiderfyOffset, 'x' | 'y'>,
-): [number, number] {
-  if (kind === 'video') {
-    return [offset.x, offset.y + VIDEO_BOTTOM_ANCHOR_CENTER_OFFSET_Y];
-  }
-  return [offset.x, offset.y];
+export function computeAnchoredPopoverPosition(
+  anchor: ScreenPoint,
+  container: { width: number; height: number },
+  popover: { width: number; height: number },
+  options: {
+    pillGapX?: number;
+    edgeMargin?: number;
+    topSafeMargin?: number;
+    bottomSafeMargin?: number;
+  } = {},
+): { left: number; top: number; side: 'right' | 'left' } {
+  const pillGapX = options.pillGapX ?? 26;
+  const edgeMargin = options.edgeMargin ?? 14;
+  const topSafeMargin = options.topSafeMargin ?? 16;
+  const bottomSafeMargin = options.bottomSafeMargin ?? 76;
+
+  const fitsRight = anchor.x + pillGapX + popover.width <= container.width - edgeMargin;
+  const fitsLeft = anchor.x - pillGapX - popover.width >= edgeMargin;
+  const side: 'right' | 'left' = fitsRight || !fitsLeft ? 'right' : 'left';
+
+  const rawLeft = side === 'right' ? anchor.x + pillGapX : anchor.x - pillGapX - popover.width;
+  const maxLeft = Math.max(edgeMargin, container.width - popover.width - edgeMargin);
+  const left = Math.round(Math.min(Math.max(rawLeft, edgeMargin), maxLeft));
+
+  const rawTop = anchor.y - Math.round(popover.height * 0.4);
+  const maxTop = Math.max(topSafeMargin, container.height - popover.height - bottomSafeMargin);
+  const top = Math.round(Math.min(Math.max(rawTop, topSafeMargin), maxTop));
+
+  return { left, top, side };
 }
 
 /**
- * Shifts a MapLibre Popup's pixel offset along with a spiderfied marker so
- * clicking a fanned-out Place or Member opens its popup directly above that pin.
- */
-export function computePopupOffsetForSpiderfy(
-  baseOffsetPx: number,
-  dx: number,
-  dy: number,
-): maplibregl.Offset {
-  const diag = Math.round(baseOffsetPx / Math.SQRT2);
-  return {
-    center: [dx, dy],
-    top: [dx, dy + baseOffsetPx],
-    bottom: [dx, dy - baseOffsetPx],
-    left: [dx + baseOffsetPx, dy],
-    right: [dx - baseOffsetPx, dy],
-    'top-left': [dx + diag, dy + diag],
-    'top-right': [dx - diag, dy + diag],
-    'bottom-left': [dx + diag, dy - diag],
-    'bottom-right': [dx - diag, dy - diag],
-  };
-}
-
-export interface ClusterPillHandlers {
-  onHoverEnter: (cluster: MapClusterGroup) => void;
-  onHoverLeave: (cluster: MapClusterGroup) => void;
-  onClick: (cluster: MapClusterGroup) => void;
-}
-
-export interface SpiderfyHubHandlers {
-  onHubHoverEnter: () => void;
-  onHubHoverLeave: () => void;
-  onCollapse: (cluster: MapClusterGroup) => void;
-}
-
-/**
- * Builds the collapsed stack pill marker element showing up to 3 overlapping
- * mini-previews (member avatar/dot, Place geofence dot, video tile), primary label,
- * and `+N` badge.
+ * Builds the click-to-toggle cluster stack pill marker element showing up to 3
+ * diverse mini-previews (member avatar/dot, Place geofence dot, Moment tile),
+ * primary label, and `+N` badge.
  */
 export function createCollapsedClusterElement(
   cluster: MapClusterGroup,
@@ -154,16 +306,18 @@ export function createCollapsedClusterElement(
   // MapLibre marker element so `translate(-50%, -50%) translate(x, y)` never shifts off-anchor.
   const root = document.createElement('div');
   root.className = 'cursor-pointer select-none';
-  root.style.zIndex = '25';
+  root.style.zIndex = handlers.isOpen ? '36' : '25';
 
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.setAttribute('data-lo-marker', 'cluster');
   btn.setAttribute('data-lo-cluster-pill', '1');
   btn.setAttribute('aria-label', cluster.summary.ariaLabel);
-  btn.title = `${cluster.summary.ariaLabel} — click or hover to spread`;
-  btn.className =
-    'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-200/95 bg-white/95 py-1 pl-1 pr-1.5 text-zinc-950 shadow-[0_10px_26px_rgba(9,9,11,0.22)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-50';
+  btn.setAttribute('aria-expanded', handlers.isOpen ? 'true' : 'false');
+  btn.title = `${cluster.summary.ariaLabel} — click to zoom or view`;
+  btn.className = handlers.isOpen
+    ? 'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-950 bg-zinc-950 py-1 pl-1 pr-1.5 text-white shadow-[0_12px_28px_rgba(9,9,11,0.34)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+    : 'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-200/95 bg-white/95 py-1 pl-1 pr-1.5 text-zinc-950 shadow-[0_10px_26px_rgba(9,9,11,0.22)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-50';
 
   const stack = document.createElement('div');
   stack.className = 'flex shrink-0 items-center -space-x-1.5';
@@ -219,107 +373,18 @@ export function createCollapsedClusterElement(
   labelEl.textContent = cluster.summary.primaryLabel;
 
   const badgeEl = document.createElement('span');
-  badgeEl.className =
-    'shrink-0 rounded-full bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white dark:bg-zinc-100 dark:text-zinc-950';
+  badgeEl.className = handlers.isOpen
+    ? 'shrink-0 rounded-full bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white dark:bg-zinc-950/15 dark:text-zinc-950'
+    : 'shrink-0 rounded-full bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white dark:bg-zinc-100 dark:text-zinc-950';
   badgeEl.textContent = `+${cluster.summary.extraCount}`;
 
   btn.append(stack, labelEl, badgeEl);
 
-  btn.addEventListener('mouseenter', () => {
-    root.style.zIndex = '35';
-    handlers.onHoverEnter(cluster);
-  });
-  btn.addEventListener('mouseleave', () => {
-    root.style.zIndex = '25';
-    handlers.onHoverLeave(cluster);
-  });
   btn.addEventListener('click', (ev) => {
     ev.stopPropagation();
     handlers.onClick(cluster);
   });
 
   root.appendChild(btn);
-  return root;
-}
-
-/**
- * Builds the expanded spiderfy hub element containing hairline SVG connector spokes
- * radiating from `(0, 0)` and a compact center anchor button to collapse the fan-out.
- */
-export function createExpandedSpiderfyHubElement(
-  cluster: MapClusterGroup,
-  isDark: boolean,
-  handlers: SpiderfyHubHandlers,
-): HTMLDivElement {
-  // Preserve MapLibre `.maplibregl-marker { position: absolute }` on the root element.
-  const root = document.createElement('div');
-  root.className = 'select-none';
-  root.style.width = '0px';
-  root.style.height = '0px';
-  root.style.zIndex = '34';
-
-  const svgNs = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNs, 'svg');
-  svg.setAttribute('width', '1');
-  svg.setAttribute('height', '1');
-  svg.style.position = 'absolute';
-  svg.style.left = '-0.5px';
-  svg.style.top = '-0.5px';
-  svg.style.overflow = 'visible';
-  svg.style.pointerEvents = 'none';
-  svg.classList.add('lo-spiderfy-spoke');
-
-  const spokeColor = isDark ? 'rgba(244, 244, 245, 0.5)' : 'rgba(24, 24, 27, 0.42)';
-  const haloRing = document.createElementNS(svgNs, 'circle');
-  haloRing.setAttribute('cx', '0');
-  haloRing.setAttribute('cy', '0');
-  haloRing.setAttribute('r', '14');
-  haloRing.setAttribute('fill', 'none');
-  haloRing.setAttribute('stroke', spokeColor);
-  haloRing.setAttribute('stroke-width', '1.25');
-  haloRing.setAttribute('stroke-dasharray', '3 3');
-  svg.appendChild(haloRing);
-
-  for (const offset of cluster.offsets) {
-    const line = document.createElementNS(svgNs, 'line');
-    line.setAttribute('x1', '0');
-    line.setAttribute('y1', '0');
-    line.setAttribute('x2', String(offset.x));
-    line.setAttribute('y2', String(offset.y));
-    line.setAttribute('stroke', spokeColor);
-    line.setAttribute('stroke-width', '1.75');
-    line.setAttribute('stroke-linecap', 'round');
-    svg.appendChild(line);
-
-    const tip = document.createElementNS(svgNs, 'circle');
-    tip.setAttribute('cx', String(offset.x));
-    tip.setAttribute('cy', String(offset.y));
-    tip.setAttribute('r', '2.5');
-    tip.setAttribute('fill', spokeColor);
-    svg.appendChild(tip);
-  }
-
-  const hubBtn = document.createElement('button');
-  hubBtn.type = 'button';
-  hubBtn.setAttribute('data-lo-marker', 'cluster-hub');
-  hubBtn.setAttribute('aria-label', `Collapse ${cluster.summary.primaryLabel} group`);
-  hubBtn.title = `Collapse (${cluster.summary.primaryLabel})`;
-  hubBtn.className =
-    'flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-zinc-950/90 text-white shadow-md backdrop-blur transition-transform duration-150 ease-out hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950';
-  hubBtn.style.position = 'absolute';
-  hubBtn.style.left = '0px';
-  hubBtn.style.top = '0px';
-  hubBtn.style.transform = 'translate(-50%, -50%)';
-  hubBtn.innerHTML =
-    '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-
-  hubBtn.addEventListener('mouseenter', () => handlers.onHubHoverEnter());
-  hubBtn.addEventListener('mouseleave', () => handlers.onHubHoverLeave());
-  hubBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    handlers.onCollapse(cluster);
-  });
-
-  root.append(svg, hubBtn);
   return root;
 }
