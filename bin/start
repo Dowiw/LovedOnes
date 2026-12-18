@@ -127,7 +127,21 @@ upsert_env_var() {
   [ -f "$file" ] || : > "$file"
   tmp_file="${file}.tmp.$$"
   LO_KEY="$key" LO_VAL="$val" awk '
-    BEGIN { k = ENVIRON["LO_KEY"]; v = ENVIRON["LO_VAL"]; updated = 0 }
+    function format_env_value(raw,    escaped) {
+      if (raw == "") return ""
+      if ((substr(raw, 1, 1) == "\"" && substr(raw, length(raw), 1) == "\"") ||
+          (substr(raw, 1, 1) == "\047" && substr(raw, length(raw), 1) == "\047")) {
+        return raw
+      }
+      if (raw ~ /[[:space:]<>&#;$`"'\''\\|()]/) {
+        escaped = raw
+        gsub(/\\/, "\\\\", escaped)
+        gsub(/"/, "\\\"", escaped)
+        return "\"" escaped "\""
+      }
+      return raw
+    }
+    BEGIN { k = ENVIRON["LO_KEY"]; v = format_env_value(ENVIRON["LO_VAL"]); updated = 0 }
     index($0, "=") > 0 && $0 !~ /^[[:space:]]*#/ {
       eq = index($0, "=")
       lhs = substr($0, 1, eq - 1)
