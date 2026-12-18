@@ -59,6 +59,21 @@ export interface ClusterGeoBounds {
   spanMeters: number;
 }
 
+export type ClusterGeoPlaceKind = 'country' | 'region' | 'locality' | 'neighborhood';
+
+export interface ClusterGeoCandidate {
+  kind: ClusterGeoPlaceKind;
+  label: string;
+  distancePx: number;
+}
+
+export interface ResolvedClusterLabel {
+  label: string;
+  heading: string;
+  isGeographic: boolean;
+  kind: ClusterGeoPlaceKind | 'place' | 'fallback';
+}
+
 export interface CameraBreadcrumb {
   center: [number, number];
   zoom: number;
@@ -68,7 +83,105 @@ export interface CameraBreadcrumb {
 
 export interface ClusterPillHandlers {
   isOpen?: boolean;
+  displayLabel?: string;
   onClick: (cluster: MapClusterGroup) => void;
+}
+
+/**
+ * Normalizes a Protomaps `places` source-layer `kind` property into one of
+ * the zoom-tier buckets matching `infra/tiles/style.json`.
+ */
+export function normalizeProtomapsPlaceKind(rawKind: unknown): ClusterGeoPlaceKind | null {
+  if (typeof rawKind !== 'string') return null;
+  const k = rawKind.trim().toLowerCase();
+  if (!k) return null;
+  if (k === 'country') return 'country';
+  if (k === 'region' || k === 'state' || k === 'macroregion') return 'region';
+  if (k === 'locality' || k === 'city' || k === 'town') return 'locality';
+  return 'neighborhood';
+}
+
+/**
+ * Returns preferred geographic label granularity from broadest to narrowest
+ * for the current zoom level.
+ */
+export function getPreferredGeoKindsForZoom(zoom: number): readonly ClusterGeoPlaceKind[] {
+  if (!Number.isFinite(zoom) || zoom < 6) {
+    return ['country', 'region', 'locality'];
+  }
+  if (zoom < 9.5) {
+    return ['region', 'locality', 'country'];
+  }
+  if (zoom < 13.5) {
+    return ['locality', 'region', 'neighborhood'];
+  }
+  return ['neighborhood', 'locality'];
+}
+
+/**
+ * Picks the smartest cluster label for the current zoom level:
+ * - At street zoom (`>= 16`) with a non-fuzzed saved Place inside, uses the Place name.
+ * - Otherwise prefers the closest Protomaps feature matching the zoom tier (`country` ->
+ *   `region` -> `locality` -> `neighborhood`), keeping fuzzy-only clusters broad.
+ * - Falls back cleanly to the cluster's existing `primaryLabel` when tiles are absent.
+ */
+export function pickZoomAwareClusterLabel(params: {
+  zoom: number;
+  fallbackLabel: string;
+  hasPlaceInCluster: boolean;
+  placeLabel?: string | null;
+  candidates: readonly ClusterGeoCandidate[];
+  onlyFuzzed?: boolean;
+}): ResolvedClusterLabel {
+  const cleanPlace = params.placeLabel?.trim() || '';
+  const canUsePlace = !params.onlyFuzzed && params.hasPlaceInCluster && cleanPlace.length > 0;
+
+  if (canUsePlace && params.zoom >= 16) {
+    return {
+      label: cleanPlace,
+      heading: `At ${cleanPlace}`,
+      isGeographic: false,
+      kind: 'place',
+    };
+  }
+
+  const preferredOrder = getPreferredGeoKindsForZoom(params.zoom);
+  for (const preferredKind of preferredOrder) {
+    let best: ClusterGeoCandidate | null = null;
+    for (const candidate of params.candidates) {
+      if (candidate.kind !== preferredKind) continue;
+      if (!candidate.label.trim()) continue;
+      if (!best || candidate.distancePx < best.distancePx) {
+        best = candidate;
+      }
+    }
+    if (best) {
+      const clean = best.label.trim();
+      return {
+        label: clean,
+        heading: `At ${clean}`,
+        isGeographic: true,
+        kind: preferredKind,
+      };
+    }
+  }
+
+  if (canUsePlace) {
+    return {
+      label: cleanPlace,
+      heading: `At ${cleanPlace}`,
+      isGeographic: false,
+      kind: 'place',
+    };
+  }
+
+  const fallback = params.fallbackLabel.trim() || 'Shared spot';
+  return {
+    label: fallback,
+    heading: fallback,
+    isGeographic: false,
+    kind: 'fallback',
+  };
 }
 
 /**
@@ -308,13 +421,19 @@ export function createCollapsedClusterElement(
   root.className = 'cursor-pointer select-none';
   root.style.zIndex = handlers.isOpen ? '36' : '25';
 
+  const resolvedLabel = handlers.displayLabel?.trim() || cluster.summary.primaryLabel;
+  const resolvedAria =
+    cluster.summary.totalCount <= 1
+      ? resolvedLabel
+      : `${resolvedLabel} and ${cluster.summary.extraCount} nearby ${cluster.summary.extraCount === 1 ? 'item' : 'items'}`;
+
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.setAttribute('data-lo-marker', 'cluster');
   btn.setAttribute('data-lo-cluster-pill', '1');
-  btn.setAttribute('aria-label', cluster.summary.ariaLabel);
+  btn.setAttribute('aria-label', resolvedAria);
   btn.setAttribute('aria-expanded', handlers.isOpen ? 'true' : 'false');
-  btn.title = `${cluster.summary.ariaLabel} — click to zoom or view`;
+  btn.title = `${resolvedAria} — click to zoom or view`;
   btn.className = handlers.isOpen
     ? 'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-950 bg-zinc-950 py-1 pl-1 pr-1.5 text-white shadow-[0_12px_28px_rgba(9,9,11,0.34)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
     : 'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-200/95 bg-white/95 py-1 pl-1 pr-1.5 text-zinc-950 shadow-[0_10px_26px_rgba(9,9,11,0.22)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-50';
@@ -370,7 +489,7 @@ export function createCollapsedClusterElement(
 
   const labelEl = document.createElement('span');
   labelEl.className = 'min-w-0 truncate text-[11px] font-semibold leading-tight';
-  labelEl.textContent = cluster.summary.primaryLabel;
+  labelEl.textContent = resolvedLabel;
 
   const badgeEl = document.createElement('span');
   badgeEl.className = handlers.isOpen

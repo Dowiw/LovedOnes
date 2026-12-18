@@ -46,12 +46,17 @@ import {
   computeClusterGeoBounds,
   createCollapsedClusterElement,
   formatZoomBreadcrumbLabel,
+  getPreferredGeoKindsForZoom,
   MAX_CAMERA_BREADCRUMBS,
+  normalizeProtomapsPlaceKind,
+  pickZoomAwareClusterLabel,
   resolveOpenCluster,
   shouldZoomToSpreadCluster,
   type CameraBreadcrumb,
+  type ClusterGeoCandidate,
   type ClusterItemDisplayMeta,
   type OpenClusterState,
+  type ResolvedClusterLabel,
 } from '@/lib/mapClusterDom';
 import { normalizeMapStyleUrls, resolveAbsoluteStyleUrl } from '@/lib/mapStyleUrl';
 import { getMapPaintOverrides, type ResolvedMapTheme } from '@/lib/mapTheme';
@@ -435,6 +440,100 @@ function resolveHumanLocationContext(
 
   const label = neighborhood ?? poi ?? road ?? city;
   return label ? { prefix: 'Located near', label } : null;
+}
+
+const GEO_KIND_MAX_RADIUS_PX: Record<'country' | 'region' | 'locality' | 'neighborhood', number> = {
+  country: 520,
+  region: 460,
+  locality: 320,
+  neighborhood: 220,
+};
+
+function queryClusterGeoCandidates(
+  map: maplibregl.Map,
+  lon: number,
+  lat: number,
+  zoom: number,
+  lang: MapLabelLanguage,
+): ClusterGeoCandidate[] {
+  if (!map.isStyleLoaded()) return [];
+  const pt = map.project([lon, lat]);
+  if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return [];
+
+  const byKey = new Map<string, ClusterGeoCandidate>();
+  const recordFeature = (
+    geom: unknown,
+    props: Record<string, unknown> | undefined,
+    sourceFallbackDist = 0,
+  ) => {
+    const label = pickFeatureLabel(props, lang);
+    const kind = normalizeProtomapsPlaceKind(props?.kind);
+    if (!label || !kind) return;
+
+    let dist = sourceFallbackDist;
+    if (
+      geom &&
+      typeof geom === 'object' &&
+      (geom as { type?: string }).type === 'Point' &&
+      Array.isArray((geom as { coordinates?: unknown }).coordinates)
+    ) {
+      const coords = (geom as { coordinates: unknown[] }).coordinates;
+      const fLon = Number(coords[0]);
+      const fLat = Number(coords[1]);
+      if (Number.isFinite(fLon) && Number.isFinite(fLat)) {
+        const fPt = map.project([fLon, fLat]);
+        if (Number.isFinite(fPt.x) && Number.isFinite(fPt.y)) {
+          dist = Math.hypot(fPt.x - pt.x, fPt.y - pt.y);
+        }
+      }
+    }
+
+    if (dist > GEO_KIND_MAX_RADIUS_PX[kind]) return;
+    const dedupeKey = `${kind}|${label.toLowerCase()}`;
+    const existing = byKey.get(dedupeKey);
+    if (!existing || dist < existing.distancePx) {
+      byKey.set(dedupeKey, { kind, label, distancePx: dist });
+    }
+  };
+
+  const activeLayers = [...CONTEXT_CITY_LAYERS, ...CONTEXT_NEIGHBORHOOD_LAYERS].filter((id) =>
+    Boolean(map.getLayer(id)),
+  );
+  const queryRadius = zoom < 9.5 ? 280 : 220;
+  if (activeLayers.length > 0) {
+    try {
+      const rendered = map.queryRenderedFeatures(
+        [
+          [pt.x - queryRadius, pt.y - queryRadius],
+          [pt.x + queryRadius, pt.y + queryRadius],
+        ],
+        { layers: activeLayers },
+      );
+      for (const f of rendered) {
+        recordFeature(f.geometry, f.properties as Record<string, unknown> | undefined);
+      }
+    } catch {
+      // Ignore transient style reload errors
+    }
+  }
+
+  // Fallback to raw source features when label collision hides the preferred zoom-tier feature
+  const preferredTop = getPreferredGeoKindsForZoom(zoom)[0];
+  const hasTopPreferred = [...byKey.values()].some((c) => c.kind === preferredTop);
+  if (!hasTopPreferred && map.getSource('openmaptiles')) {
+    try {
+      const sourceFeatures = map.querySourceFeatures('openmaptiles', {
+        sourceLayer: 'places',
+      });
+      for (const f of sourceFeatures) {
+        recordFeature(f.geometry, f.properties as Record<string, unknown> | undefined, Number.POSITIVE_INFINITY);
+      }
+    } catch {
+      // Ignore transient tile source errors
+    }
+  }
+
+  return [...byKey.values()];
 }
 
 function buildPopupDetailsHtml(params: {
@@ -959,11 +1058,13 @@ export function MapCanvas({
   const clusteredKeysRef = useRef<Set<string>>(new Set());
   const clusterPopupRef = useRef<maplibregl.Popup | null>(null);
   const cameraHistoryRef = useRef<CameraBreadcrumb[]>([]);
+  const geoLabelCacheRef = useRef<Map<string, ClusterGeoCandidate[]>>(new Map());
   const autoRevealKeyRef = useRef<string | null>(null);
   const reconcileRafRef = useRef<number | null>(null);
   const reconcileClustersRef = useRef<() => void>(() => {});
   const [openClusterView, setOpenClusterView] = useState<{
     cluster: MapClusterGroup;
+    heading: string;
     anchorPoint: { x: number; y: number };
     pillHalfWidth: number;
     metaMap: Map<string, ClusterItemDisplayMeta>;
@@ -1249,6 +1350,56 @@ export function MapCanvas({
     });
   }
 
+  function resolveSmartClusterLabel(
+    map: maplibregl.Map,
+    cluster: MapClusterGroup,
+    zoom: number,
+  ): ResolvedClusterLabel {
+    const placeItems = cluster.items.filter((i) => i.kind === 'place');
+    const hasPlaceInCluster = placeItems.length > 0;
+    const singlePlaceLabel = placeItems.length === 1 ? placeItems[0].label : null;
+    const nonPlaceItems = cluster.items.filter((i) => i.kind !== 'place');
+    const onlyFuzzed =
+      !hasPlaceInCluster &&
+      nonPlaceItems.length > 0 &&
+      nonPlaceItems.every((i) => {
+        if (i.kind === 'member') return Boolean(markersRef.current.get(i.id)?.loc.isFuzzed);
+        if (i.kind === 'video') return Boolean(videoMarkersRef.current.get(i.id)?.snippet.isFuzzed);
+        return false;
+      });
+
+    const lang = labelLanguageRef.current;
+    const zoomBucket = Math.floor(zoom);
+    const latStep = zoom < 6 ? 1 : zoom < 11 ? 0.1 : 0.01;
+    const cacheKey = `${zoomBucket}|${lang}|${Math.round(cluster.anchorLatitude / latStep)}|${Math.round(cluster.anchorLongitude / latStep)}`;
+
+    let candidates = geoLabelCacheRef.current.get(cacheKey);
+    if (!candidates && map.isStyleLoaded()) {
+      candidates = queryClusterGeoCandidates(
+        map,
+        cluster.anchorLongitude,
+        cluster.anchorLatitude,
+        zoom,
+        lang,
+      );
+      if (candidates.length > 0) {
+        if (geoLabelCacheRef.current.size >= 64) {
+          geoLabelCacheRef.current.clear();
+        }
+        geoLabelCacheRef.current.set(cacheKey, candidates);
+      }
+    }
+
+    return pickZoomAwareClusterLabel({
+      zoom,
+      fallbackLabel: cluster.summary.primaryLabel,
+      hasPlaceInCluster,
+      placeLabel: singlePlaceLabel,
+      candidates: candidates ?? [],
+      onlyFuzzed,
+    });
+  }
+
   function handleClusterPillClick(cluster: MapClusterGroup): void {
     const map = mapRef.current;
     if (!map) return;
@@ -1261,11 +1412,16 @@ export function MapCanvas({
       if (bounds) {
         const center = map.getCenter();
         const zoom = map.getZoom();
+        const resolved = resolveSmartClusterLabel(map, cluster, zoom);
+        const crumbLabel =
+          resolved.isGeographic || resolved.kind === 'place'
+            ? resolved.label
+            : formatZoomBreadcrumbLabel(zoom);
         const crumb: CameraBreadcrumb = {
           center: [center.lng, center.lat],
           zoom,
           bearing: map.getBearing(),
-          label: formatZoomBreadcrumbLabel(zoom),
+          label: crumbLabel,
         };
         const nextHistory = [...cameraHistoryRef.current, crumb].slice(-MAX_CAMERA_BREADCRUMBS);
         cameraHistoryRef.current = nextHistory;
@@ -1539,11 +1695,17 @@ export function MapCanvas({
     // 3. Sync cluster stack pills (click-to-zoom or click-to-toggle Popover/Card Strip)
     const activeClusterIds = new Set<string>();
     const openClusterId = plan.openCluster?.clusterId ?? null;
+    const currentZoom = map.getZoom();
+    let openClusterHeading = plan.openCluster?.summary.primaryLabel ?? '';
 
     for (const group of plan.collapsedClusters) {
       activeClusterIds.add(group.clusterId);
       const isOpen = openClusterId === group.clusterId;
-      const sig = `pill|${group.clusterId}|${isOpen ? '1' : '0'}|${group.summary.primaryLabel}|${group.summary.extraCount}|${group.summary.previewItems.map((p) => `${p.key}:${p.previewAvatarUrl ?? ''}:${p.previewColor ?? ''}`).join(',')}`;
+      const smartLabel = resolveSmartClusterLabel(map, group, currentZoom);
+      if (isOpen) {
+        openClusterHeading = smartLabel.heading;
+      }
+      const sig = `pill|${group.clusterId}|${isOpen ? '1' : '0'}|${smartLabel.label}|${group.summary.extraCount}|${group.summary.previewItems.map((p) => `${p.key}:${p.previewAvatarUrl ?? ''}:${p.previewColor ?? ''}`).join(',')}`;
 
       const existing = clusterMarkersRef.current.get(group.clusterId);
       if (existing && existing.signature === sig) {
@@ -1554,6 +1716,7 @@ export function MapCanvas({
       existing?.marker.remove();
       const overlayEl = createCollapsedClusterElement(group, {
         isOpen,
+        displayLabel: smartLabel.label,
         onClick: (target) => {
           handleClusterPillClick(target);
         },
@@ -1587,6 +1750,7 @@ export function MapCanvas({
         : 88;
       setOpenClusterView({
         cluster: plan.openCluster,
+        heading: openClusterHeading,
         anchorPoint: { x: projectedAnchor.x, y: projectedAnchor.y },
         pillHalfWidth: measuredHalfWidth,
         metaMap,
@@ -3107,9 +3271,11 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    geoLabelCacheRef.current.clear();
     if (styleReadyRef.current || map.isStyleLoaded()) {
       applyMapLabelLanguage(map, labelLanguage);
     }
+    reconcileClustersRef.current();
   }, [labelLanguage]);
 
   useEffect(() => {
@@ -3210,11 +3376,13 @@ export function MapCanvas({
     if (regionsRevision <= 0 && !changed && !initialHasSecondary) return;
 
     const refreshSource = () => {
+      geoLabelCacheRef.current.clear();
       const source = map.getSource('openmaptiles') as maplibregl.VectorTileSource | undefined;
       if (source && typeof source.setUrl === 'function') {
         const revTag = `${regionsRevision}-${Date.now()}`;
         source.setUrl(`pmtiles://${resolvedOrigin}/tiles/region.pmtiles?rev=${revTag}`);
       }
+      reconcileClustersRef.current();
     };
 
     if (styleReadyRef.current || map.isStyleLoaded()) {
@@ -3236,6 +3404,7 @@ export function MapCanvas({
       <div ref={containerRef} className="h-full w-full" />
       <ClusterOverlay
         openCluster={openClusterView?.cluster ?? null}
+        openClusterHeading={openClusterView?.heading ?? null}
         anchorPoint={openClusterView?.anchorPoint ?? null}
         pillHalfWidth={openClusterView?.pillHalfWidth}
         containerSize={containerSize}

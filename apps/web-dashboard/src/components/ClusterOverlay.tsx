@@ -20,6 +20,7 @@ import {
 
 interface ClusterOverlayProps {
   openCluster: MapClusterGroup | null;
+  openClusterHeading?: string | null;
   anchorPoint: ScreenPoint | null;
   pillHalfWidth?: number;
   containerSize: { width: number; height: number };
@@ -98,6 +99,7 @@ function ItemThumb({
  */
 export function ClusterOverlay({
   openCluster,
+  openClusterHeading,
   anchorPoint,
   pillHalfWidth = 88,
   containerSize,
@@ -124,7 +126,9 @@ export function ClusterOverlay({
     openCluster && openCluster.summary.counts.place === 1
       ? openCluster.items.find((i) => i.kind === 'place')?.label
       : null;
-  const headingText = hasPlaceAnchor ? `At ${hasPlaceAnchor}` : openCluster?.summary.primaryLabel ?? '';
+  const headingText =
+    openClusterHeading?.trim() ||
+    (hasPlaceAnchor ? `At ${hasPlaceAnchor}` : openCluster?.summary.primaryLabel ?? '');
 
   const preview = selectBalancedClusterPreview(groups);
   const estimatedPopoverHeight = Math.min(

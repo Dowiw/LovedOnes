@@ -7,7 +7,10 @@ import {
   createCollapsedClusterElement,
   formatClusterSectionSummary,
   formatZoomBreadcrumbLabel,
+  getPreferredGeoKindsForZoom,
   groupClusterItemsBySection,
+  normalizeProtomapsPlaceKind,
+  pickZoomAwareClusterLabel,
   resolveOpenCluster,
   selectBalancedClusterPreview,
   shouldZoomToSpreadCluster,
@@ -192,5 +195,88 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
     } finally {
       (globalThis as unknown as { document: unknown }).document = origDocument;
     }
+  });
+
+  it('picks zoom-aware Protomaps labels (Germany / Berlin / Mitte / Place) while protecting fuzzy-only clusters', () => {
+    expect(normalizeProtomapsPlaceKind('country')).toBe('country');
+    expect(normalizeProtomapsPlaceKind('region')).toBe('region');
+    expect(normalizeProtomapsPlaceKind('locality')).toBe('locality');
+    expect(normalizeProtomapsPlaceKind('neighbourhood')).toBe('neighborhood');
+    expect(normalizeProtomapsPlaceKind('suburb')).toBe('neighborhood');
+    expect(normalizeProtomapsPlaceKind(undefined)).toBeNull();
+
+    expect(getPreferredGeoKindsForZoom(4)[0]).toBe('country');
+    expect(getPreferredGeoKindsForZoom(8)[0]).toBe('region');
+    expect(getPreferredGeoKindsForZoom(12)[0]).toBe('locality');
+    expect(getPreferredGeoKindsForZoom(14.5)[0]).toBe('neighborhood');
+
+    const candidates = [
+      { kind: 'country' as const, label: 'Germany', distancePx: 80 },
+      { kind: 'region' as const, label: 'Brandenburg', distancePx: 40 },
+      { kind: 'locality' as const, label: 'Berlin', distancePx: 25 },
+      { kind: 'neighborhood' as const, label: 'Mitte', distancePx: 12 },
+    ];
+
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 4,
+        fallbackLabel: 'Home Base',
+        hasPlaceInCluster: true,
+        placeLabel: 'Home Base',
+        candidates,
+      }),
+    ).toEqual({ label: 'Germany', heading: 'At Germany', isGeographic: true, kind: 'country' });
+
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 12,
+        fallbackLabel: 'Home Base',
+        hasPlaceInCluster: true,
+        placeLabel: 'Home Base',
+        candidates,
+      }),
+    ).toEqual({ label: 'Berlin', heading: 'At Berlin', isGeographic: true, kind: 'locality' });
+
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 14.5,
+        fallbackLabel: 'Morning Café',
+        hasPlaceInCluster: true,
+        placeLabel: 'Morning Café',
+        candidates,
+      }),
+    ).toEqual({ label: 'Mitte', heading: 'At Mitte', isGeographic: true, kind: 'neighborhood' });
+
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 17,
+        fallbackLabel: 'Morning Café',
+        hasPlaceInCluster: true,
+        placeLabel: 'Morning Café',
+        candidates,
+      }),
+    ).toEqual({ label: 'Morning Café', heading: 'At Morning Café', isGeographic: false, kind: 'place' });
+
+    // Fuzzy-only clusters never leak a saved Place name even at street zoom
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 17,
+        fallbackLabel: 'ben',
+        hasPlaceInCluster: true,
+        placeLabel: 'Home Base',
+        candidates,
+        onlyFuzzed: true,
+      }),
+    ).toEqual({ label: 'Mitte', heading: 'At Mitte', isGeographic: true, kind: 'neighborhood' });
+
+    // Without cached tiles, member fallback avoids "At alice"
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 12,
+        fallbackLabel: 'alice',
+        hasPlaceInCluster: false,
+        candidates: [],
+      }),
+    ).toEqual({ label: 'alice', heading: 'alice', isGeographic: false, kind: 'fallback' });
   });
 });
