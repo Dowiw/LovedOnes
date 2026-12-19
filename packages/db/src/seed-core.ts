@@ -9,6 +9,7 @@ import pg from 'pg';
 import { PMTiles, RangeResponse, Source } from 'pmtiles';
 import {
   DEFAULT_FEATURE_POLICIES,
+  haversineMeters,
   validateMediaUpload,
   type GroupRole,
   type MediaAttachmentKind,
@@ -30,6 +31,175 @@ export const DEFAULT_DEMO_PASSWORD = 'dev-password-123';
 export const DEFAULT_FALLBACK_CENTER = { lat: 52.52, lon: 13.405, label: 'Berlin (fallback)' };
 export const SEEDED_INVITE_TOKEN = 'DEV-FAMILY-INVITE-2026';
 export const SEEDED_SHARE_LINK_TOKEN = 'DEV-WEEKEND-SHARE-2026';
+export const INTERNATIONAL_MIN_SEPARATION_METERS = 300_000;
+
+export interface InternationalSeedHub {
+  city: string;
+  country: string;
+  placeName: string;
+  lat: number;
+  lon: number;
+  spanLat: number;
+  spanLon: number;
+  activity: 'walking' | 'on_bicycle' | 'in_vehicle';
+}
+
+export interface ResolvedInternationalHub extends InternationalSeedHub {
+  username: 'felix' | 'hana' | 'lucas' | 'sofia' | 'mateo';
+  swappedFromCity?: string;
+}
+
+export const INTERNATIONAL_DEFAULT_HUBS: ReadonlyArray<
+  InternationalSeedHub & { username: ResolvedInternationalHub['username'] }
+> = [
+  {
+    username: 'felix',
+    city: 'Paris',
+    country: 'France',
+    placeName: 'Eiffel Viewpoint',
+    lat: 48.8566,
+    lon: 2.3522,
+    spanLat: 0.018,
+    spanLon: 0.026,
+    activity: 'walking',
+  },
+  {
+    username: 'hana',
+    city: 'Tokyo',
+    country: 'Japan',
+    placeName: 'Shibuya Crossing Café',
+    lat: 35.6762,
+    lon: 139.6503,
+    spanLat: 0.016,
+    spanLon: 0.024,
+    activity: 'walking',
+  },
+  {
+    username: 'lucas',
+    city: 'New York',
+    country: 'United States of America',
+    placeName: 'Central Park Terrace',
+    lat: 40.7128,
+    lon: -74.006,
+    spanLat: 0.02,
+    spanLon: 0.028,
+    activity: 'on_bicycle',
+  },
+  {
+    username: 'sofia',
+    city: 'London',
+    country: 'United Kingdom',
+    placeName: 'Thames Footbridge',
+    lat: 51.5072,
+    lon: -0.1276,
+    spanLat: 0.018,
+    spanLon: 0.026,
+    activity: 'walking',
+  },
+  {
+    username: 'mateo',
+    city: 'São Paulo',
+    country: 'Brazil',
+    placeName: 'Ibirapuera Overlook',
+    lat: -23.5505,
+    lon: -46.6333,
+    spanLat: 0.02,
+    spanLon: 0.028,
+    activity: 'in_vehicle',
+  },
+];
+
+export const INTERNATIONAL_FALLBACK_HUBS: ReadonlyArray<InternationalSeedHub> = [
+  {
+    city: 'Sydney',
+    country: 'Australia',
+    placeName: 'Harbour Walk',
+    lat: -33.8688,
+    lon: 151.2093,
+    spanLat: 0.018,
+    spanLon: 0.026,
+    activity: 'walking',
+  },
+  {
+    city: 'Reykjavik',
+    country: 'Iceland',
+    placeName: 'Harpa Pier',
+    lat: 64.1466,
+    lon: -21.9426,
+    spanLat: 0.014,
+    spanLon: 0.024,
+    activity: 'walking',
+  },
+  {
+    city: 'Toronto',
+    country: 'Canada',
+    placeName: 'Waterfront Boardwalk',
+    lat: 43.6532,
+    lon: -79.3832,
+    spanLat: 0.018,
+    spanLon: 0.026,
+    activity: 'on_bicycle',
+  },
+  {
+    city: 'Cape Town',
+    country: 'South Africa',
+    placeName: 'Sea Point Promenade',
+    lat: -33.9249,
+    lon: 18.4241,
+    spanLat: 0.016,
+    spanLon: 0.024,
+    activity: 'walking',
+  },
+  {
+    city: 'Seoul',
+    country: 'South Korea',
+    placeName: 'Hangang Park',
+    lat: 37.5665,
+    lon: 126.978,
+    spanLat: 0.016,
+    spanLon: 0.024,
+    activity: 'on_bicycle',
+  },
+];
+
+/**
+ * Picks international test hubs guaranteed to sit at least 300 km away from
+ * the active `mapCenter` (so if `.pmtiles` is centered on Paris, Tokyo, etc.,
+ * that slot automatically swaps to a distinct fallback country).
+ */
+export function resolveInternationalHubs(mapCenter: {
+  lat: number;
+  lon: number;
+}): ResolvedInternationalHub[] {
+  const usedCities = new Set<string>();
+  const resolved: ResolvedInternationalHub[] = [];
+  const isFarEnough = (hub: InternationalSeedHub) =>
+    haversineMeters(mapCenter.lat, mapCenter.lon, hub.lat, hub.lon) >=
+    INTERNATIONAL_MIN_SEPARATION_METERS;
+
+  for (const preferred of INTERNATIONAL_DEFAULT_HUBS) {
+    if (isFarEnough(preferred) && !usedCities.has(preferred.city)) {
+      usedCities.add(preferred.city);
+      resolved.push({ ...preferred });
+      continue;
+    }
+    const replacement = INTERNATIONAL_FALLBACK_HUBS.find(
+      (cand) => isFarEnough(cand) && !usedCities.has(cand.city),
+    );
+    if (replacement) {
+      usedCities.add(replacement.city);
+      resolved.push({
+        ...replacement,
+        username: preferred.username,
+        swappedFromCity: preferred.city,
+      });
+    } else {
+      usedCities.add(preferred.city);
+      resolved.push({ ...preferred });
+    }
+  }
+  return resolved;
+}
 
 export interface SeedCliOptions {
   help: boolean;
@@ -104,6 +274,7 @@ export interface SeedSummary {
   hostAdminCreated: boolean;
   hostAdmin: HostAdminRecord;
   mapCenter: DetectedMapCenter;
+  internationalHubs: ResolvedInternationalHub[];
   accounts: SeedSummaryAccount[];
   demoPassword: string;
   groups: Array<{ id: string; name: string }>;
@@ -130,12 +301,18 @@ export const DEMO_ACCOUNT_IDS = {
   clara: seedUuid('user:clara'),
   david: seedUuid('user:david'),
   elena: seedUuid('user:elena'),
+  felix: seedUuid('user:felix'),
+  hana: seedUuid('user:hana'),
+  lucas: seedUuid('user:lucas'),
+  sofia: seedUuid('user:sofia'),
+  mateo: seedUuid('user:mateo'),
   hostAdminFallback: seedUuid('user:host-admin-seed'),
 } as const;
 
 export const DEMO_GROUP_IDS = {
   family: seedUuid('group:family-circle'),
   weekend: seedUuid('group:weekend-escape'),
+  global: seedUuid('group:global-travels'),
 } as const;
 
 export const DEMO_PLACE_IDS = {
@@ -143,6 +320,10 @@ export const DEMO_PLACE_IDS = {
   cafe: seedUuid('place:morning-cafe'),
   office: seedUuid('place:downtown-office'),
   lookout: seedUuid('place:trailhead-lookout'),
+  parisSpot: seedUuid('place:global-paris'),
+  tokyoSpot: seedUuid('place:global-tokyo'),
+  nySpot: seedUuid('place:global-new-york'),
+  londonSpot: seedUuid('place:global-london'),
 } as const;
 
 export const DEMO_MESSAGE_IDS = {
@@ -153,6 +334,8 @@ export const DEMO_MESSAGE_IDS = {
   m5: seedUuid('msg:family-5-doc'),
   m6: seedUuid('msg:weekend-1-photo'),
   m7: seedUuid('msg:weekend-2-reply'),
+  m8: seedUuid('msg:global-1-welcome'),
+  m9: seedUuid('msg:global-2-tokyo'),
 } as const;
 
 export const DEMO_ATTACHMENT_IDS = {
@@ -185,6 +368,8 @@ export const DEMO_PLACE_EVENT_IDS = {
   e2: seedUuid('pevt:alice-enter-cafe'),
   e3: seedUuid('pevt:ben-enter-office'),
   e4: seedUuid('pevt:clara-enter-lookout'),
+  e5: seedUuid('pevt:felix-enter-global'),
+  e6: seedUuid('pevt:hana-enter-global'),
 } as const;
 
 export const DEMO_STORAGE_KEYS = [
@@ -781,8 +966,13 @@ export async function resetSeededFixtures(
     DEMO_ACCOUNT_IDS.clara,
     DEMO_ACCOUNT_IDS.david,
     DEMO_ACCOUNT_IDS.elena,
+    DEMO_ACCOUNT_IDS.felix,
+    DEMO_ACCOUNT_IDS.hana,
+    DEMO_ACCOUNT_IDS.lucas,
+    DEMO_ACCOUNT_IDS.sofia,
+    DEMO_ACCOUNT_IDS.mateo,
   ];
-  const demoGroupIds = [DEMO_GROUP_IDS.family, DEMO_GROUP_IDS.weekend];
+  const demoGroupIds = [DEMO_GROUP_IDS.family, DEMO_GROUP_IDS.weekend, DEMO_GROUP_IDS.global];
 
   await pool.query('DELETE FROM location_share_links WHERE token = $1', [SEEDED_SHARE_LINK_TOKEN]);
   await pool.query('DELETE FROM group_invites WHERE token = $1', [SEEDED_INVITE_TOKEN]);
@@ -997,6 +1187,13 @@ export async function seedDatabase(options: {
 
     const demoPasswordHash = await argon2.hash(cli.demoPassword, { type: argon2.argon2id });
 
+    const internationalHubs = resolveInternationalHubs(mapCenter);
+    const hubByUser = new Map(internationalHubs.map((h) => [h.username, h]));
+    const hubLabel = (u: ResolvedInternationalHub['username']) => {
+      const h = hubByUser.get(u)!;
+      return `${h.city}, ${h.country}`;
+    };
+
     const demoAccounts: Array<{
       id: string;
       email: string;
@@ -1007,6 +1204,8 @@ export async function seedDatabase(options: {
       familyPrivacy: PrivacyMode;
       weekendRole: GroupRole | null;
       weekendPrivacy: PrivacyMode;
+      globalRole: GroupRole | null;
+      globalPrivacy: PrivacyMode;
       displayPrivacy: PrivacyMode;
       groupSummary: string;
     }> = [
@@ -1020,8 +1219,10 @@ export async function seedDatabase(options: {
         familyPrivacy: 'EXACT',
         weekendRole: 'MEMBER',
         weekendPrivacy: 'EXACT',
+        globalRole: 'MEMBER',
+        globalPrivacy: 'EXACT',
         displayPrivacy: 'EXACT',
-        groupSummary: 'Family Circle (ADMIN), Weekend Escape (MEMBER)',
+        groupSummary: 'Family Circle (ADMIN), Weekend Escape (MEMBER), Global Travels (MEMBER)',
       },
       {
         id: DEMO_ACCOUNT_IDS.ben,
@@ -1033,6 +1234,8 @@ export async function seedDatabase(options: {
         familyPrivacy: 'FUZZED',
         weekendRole: 'ADMIN',
         weekendPrivacy: 'EXACT',
+        globalRole: null,
+        globalPrivacy: 'EXACT',
         displayPrivacy: 'FUZZED',
         groupSummary: 'Family Circle (MEMBER/FUZZED), Weekend Escape (ADMIN)',
       },
@@ -1046,6 +1249,8 @@ export async function seedDatabase(options: {
         familyPrivacy: 'EXACT',
         weekendRole: 'MEMBER',
         weekendPrivacy: 'FUZZED',
+        globalRole: null,
+        globalPrivacy: 'EXACT',
         displayPrivacy: 'EXACT',
         groupSummary: 'Family Circle (MEMBER), Weekend Escape (MEMBER/FUZZED)',
       },
@@ -1059,6 +1264,8 @@ export async function seedDatabase(options: {
         familyPrivacy: 'GHOST',
         weekendRole: null,
         weekendPrivacy: 'GHOST',
+        globalRole: null,
+        globalPrivacy: 'GHOST',
         displayPrivacy: 'GHOST',
         groupSummary: 'Family Circle (SPECTATOR/GHOST)',
       },
@@ -1072,8 +1279,85 @@ export async function seedDatabase(options: {
         familyPrivacy: 'EXACT',
         weekendRole: 'MEMBER',
         weekendPrivacy: 'EXACT',
+        globalRole: null,
+        globalPrivacy: 'EXACT',
         displayPrivacy: 'EXACT',
         groupSummary: 'Weekend Escape (MEMBER)',
+      },
+      {
+        id: DEMO_ACCOUNT_IDS.felix,
+        email: 'felix@demo.lovedones.local',
+        username: 'felix',
+        haloColor: '#06b6d4',
+        fuzzCircleColor: '#22d3ee',
+        familyRole: 'MEMBER',
+        familyPrivacy: 'EXACT',
+        weekendRole: null,
+        weekendPrivacy: 'EXACT',
+        globalRole: 'ADMIN',
+        globalPrivacy: 'EXACT',
+        displayPrivacy: 'EXACT',
+        groupSummary: `Family Circle (MEMBER), Global Travels (ADMIN) · ${hubLabel('felix')}`,
+      },
+      {
+        id: DEMO_ACCOUNT_IDS.hana,
+        email: 'hana@demo.lovedones.local',
+        username: 'hana',
+        haloColor: '#f43f5e',
+        fuzzCircleColor: '#fb7185',
+        familyRole: 'MEMBER',
+        familyPrivacy: 'FUZZED',
+        weekendRole: null,
+        weekendPrivacy: 'EXACT',
+        globalRole: 'MEMBER',
+        globalPrivacy: 'EXACT',
+        displayPrivacy: 'FUZZED',
+        groupSummary: `Family Circle (MEMBER/FUZZED), Global Travels (MEMBER) · ${hubLabel('hana')}`,
+      },
+      {
+        id: DEMO_ACCOUNT_IDS.lucas,
+        email: 'lucas@demo.lovedones.local',
+        username: 'lucas',
+        haloColor: '#f97316',
+        fuzzCircleColor: '#fb923c',
+        familyRole: 'MEMBER',
+        familyPrivacy: 'EXACT',
+        weekendRole: null,
+        weekendPrivacy: 'EXACT',
+        globalRole: 'MEMBER',
+        globalPrivacy: 'EXACT',
+        displayPrivacy: 'EXACT',
+        groupSummary: `Family Circle (MEMBER), Global Travels (MEMBER) · ${hubLabel('lucas')}`,
+      },
+      {
+        id: DEMO_ACCOUNT_IDS.sofia,
+        email: 'sofia@demo.lovedones.local',
+        username: 'sofia',
+        haloColor: '#14b8a6',
+        fuzzCircleColor: '#2dd4bf',
+        familyRole: null,
+        familyPrivacy: 'EXACT',
+        weekendRole: 'MEMBER',
+        weekendPrivacy: 'EXACT',
+        globalRole: 'MEMBER',
+        globalPrivacy: 'EXACT',
+        displayPrivacy: 'EXACT',
+        groupSummary: `Weekend Escape (MEMBER), Global Travels (MEMBER) · ${hubLabel('sofia')}`,
+      },
+      {
+        id: DEMO_ACCOUNT_IDS.mateo,
+        email: 'mateo@demo.lovedones.local',
+        username: 'mateo',
+        haloColor: '#84cc16',
+        fuzzCircleColor: '#a3e635',
+        familyRole: null,
+        familyPrivacy: 'EXACT',
+        weekendRole: null,
+        weekendPrivacy: 'EXACT',
+        globalRole: 'MEMBER',
+        globalPrivacy: 'FUZZED',
+        displayPrivacy: 'FUZZED',
+        groupSummary: `Global Travels (MEMBER/FUZZED) · ${hubLabel('mateo')}`,
       },
     ];
 
@@ -1104,13 +1388,25 @@ export async function seedDatabase(options: {
        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
       [DEMO_GROUP_IDS.weekend, 'Weekend Escape', DEMO_ACCOUNT_IDS.ben],
     );
+    await pool.query(
+      `INSERT INTO groups (id, name, created_by)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
+      [DEMO_GROUP_IDS.global, 'Global Travels', DEMO_ACCOUNT_IDS.felix],
+    );
 
-    // Ensure HOST_ADMIN can immediately inspect Family Circle without altering their account
+    // Ensure HOST_ADMIN can immediately inspect Family Circle and Global Travels without altering their account
     await pool.query(
       `INSERT INTO group_memberships (user_id, group_id, role, privacy)
        VALUES ($1, $2, 'ADMIN', 'EXACT')
        ON CONFLICT (user_id, group_id) DO NOTHING`,
       [hostAdmin.id, DEMO_GROUP_IDS.family],
+    );
+    await pool.query(
+      `INSERT INTO group_memberships (user_id, group_id, role, privacy)
+       VALUES ($1, $2, 'ADMIN', 'EXACT')
+       ON CONFLICT (user_id, group_id) DO NOTHING`,
+      [hostAdmin.id, DEMO_GROUP_IDS.global],
     );
 
     for (const acc of demoAccounts) {
@@ -1134,6 +1430,16 @@ export async function seedDatabase(options: {
           [acc.id, DEMO_GROUP_IDS.weekend, acc.weekendRole, acc.weekendPrivacy],
         );
       }
+      if (acc.globalRole) {
+        await pool.query(
+          `INSERT INTO group_memberships (user_id, group_id, role, privacy)
+           VALUES ($1, $2, $3::group_role, $4::privacy_mode)
+           ON CONFLICT (user_id, group_id) DO UPDATE SET
+             role = EXCLUDED.role,
+             privacy = EXCLUDED.privacy`,
+          [acc.id, DEMO_GROUP_IDS.global, acc.globalRole, acc.globalPrivacy],
+        );
+      }
     }
 
     const nowMs = Date.now();
@@ -1147,6 +1453,12 @@ export async function seedDatabase(options: {
     const cafePt = coord(-0.04, -0.05);
     const officePt = coord(0.18, 0.36);
     const lookoutPt = coord(0.34, 0.48);
+
+    const felixHub = hubByUser.get('felix')!;
+    const hanaHub = hubByUser.get('hana')!;
+    const lucasHub = hubByUser.get('lucas')!;
+    const sofiaHub = hubByUser.get('sofia')!;
+    const mateoHub = hubByUser.get('mateo')!;
 
     const placeSpecs = [
       {
@@ -1181,6 +1493,38 @@ export async function seedDatabase(options: {
         radiusMeters: 200,
         createdBy: DEMO_ACCOUNT_IDS.ben,
       },
+      {
+        id: DEMO_PLACE_IDS.parisSpot,
+        groupId: DEMO_GROUP_IDS.global,
+        name: felixHub.placeName,
+        pt: { lat: felixHub.lat, lon: felixHub.lon },
+        radiusMeters: 140,
+        createdBy: DEMO_ACCOUNT_IDS.felix,
+      },
+      {
+        id: DEMO_PLACE_IDS.tokyoSpot,
+        groupId: DEMO_GROUP_IDS.global,
+        name: hanaHub.placeName,
+        pt: { lat: hanaHub.lat, lon: hanaHub.lon },
+        radiusMeters: 120,
+        createdBy: DEMO_ACCOUNT_IDS.hana,
+      },
+      {
+        id: DEMO_PLACE_IDS.nySpot,
+        groupId: DEMO_GROUP_IDS.global,
+        name: lucasHub.placeName,
+        pt: { lat: lucasHub.lat, lon: lucasHub.lon },
+        radiusMeters: 160,
+        createdBy: DEMO_ACCOUNT_IDS.lucas,
+      },
+      {
+        id: DEMO_PLACE_IDS.londonSpot,
+        groupId: DEMO_GROUP_IDS.global,
+        name: sofiaHub.placeName,
+        pt: { lat: sofiaHub.lat, lon: sofiaHub.lon },
+        radiusMeters: 140,
+        createdBy: DEMO_ACCOUNT_IDS.sofia,
+      },
     ];
 
     for (const p of placeSpecs) {
@@ -1198,10 +1542,12 @@ export async function seedDatabase(options: {
     await pool.query(
       `INSERT INTO group_place_states (place_id, user_id, is_inside, last_transition_at)
        VALUES
-         ($1, $5, TRUE, $9),
-         ($2, $6, FALSE, $10),
-         ($3, $7, TRUE, $11),
-         ($4, $8, TRUE, $12)
+         ($1, $7, TRUE, $13),
+         ($2, $8, FALSE, $14),
+         ($3, $9, TRUE, $15),
+         ($4, $10, TRUE, $16),
+         ($5, $11, TRUE, $17),
+         ($6, $12, TRUE, $18)
        ON CONFLICT (place_id, user_id) DO UPDATE SET
          is_inside = EXCLUDED.is_inside,
          last_transition_at = EXCLUDED.last_transition_at`,
@@ -1210,14 +1556,20 @@ export async function seedDatabase(options: {
         DEMO_PLACE_IDS.office,
         DEMO_PLACE_IDS.lookout,
         DEMO_PLACE_IDS.lookout,
+        DEMO_PLACE_IDS.parisSpot,
+        DEMO_PLACE_IDS.tokyoSpot,
         DEMO_ACCOUNT_IDS.alice,
         DEMO_ACCOUNT_IDS.ben,
         DEMO_ACCOUNT_IDS.ben,
         DEMO_ACCOUNT_IDS.elena,
+        DEMO_ACCOUNT_IDS.felix,
+        DEMO_ACCOUNT_IDS.hana,
         new Date(nowMs - 4 * 60_000),
         new Date(nowMs - 45 * 60_000),
         new Date(nowMs - 8 * 60_000),
         new Date(nowMs - 15 * 60_000),
+        new Date(nowMs - 6 * 60_000),
+        new Date(nowMs - 11 * 60_000),
       ],
     );
 
@@ -1258,6 +1610,24 @@ export async function seedDatabase(options: {
         transition: 'enter',
         at: new Date(nowMs - 15 * 60_000),
       },
+      {
+        id: DEMO_PLACE_EVENT_IDS.e5,
+        groupId: DEMO_GROUP_IDS.global,
+        placeId: DEMO_PLACE_IDS.parisSpot,
+        placeName: felixHub.placeName,
+        userId: DEMO_ACCOUNT_IDS.felix,
+        transition: 'enter',
+        at: new Date(nowMs - 22 * 60_000),
+      },
+      {
+        id: DEMO_PLACE_EVENT_IDS.e6,
+        groupId: DEMO_GROUP_IDS.global,
+        placeId: DEMO_PLACE_IDS.tokyoSpot,
+        placeName: hanaHub.placeName,
+        userId: DEMO_ACCOUNT_IDS.hana,
+        transition: 'enter',
+        at: new Date(nowMs - 11 * 60_000),
+      },
     ];
 
     for (const evt of placeEventsSpec) {
@@ -1277,6 +1647,11 @@ export async function seedDatabase(options: {
         DEMO_ACCOUNT_IDS.clara,
         DEMO_ACCOUNT_IDS.david,
         DEMO_ACCOUNT_IDS.elena,
+        DEMO_ACCOUNT_IDS.felix,
+        DEMO_ACCOUNT_IDS.hana,
+        DEMO_ACCOUNT_IDS.lucas,
+        DEMO_ACCOUNT_IDS.sofia,
+        DEMO_ACCOUNT_IDS.mateo,
       ],
     ]);
     const trails = buildDemoTrailPoints(mapCenter, nowMs);
@@ -1302,6 +1677,43 @@ export async function seedDatabase(options: {
             wp.battery,
             recordedAt,
           ],
+        );
+        locationPointsCount += 1;
+      }
+    }
+
+    // International hub trails (compact 4-point tracks around each resolved hub)
+    const intlTrailEntries: Array<{ userId: string; hub: ResolvedInternationalHub; baseOffsetMin: number; battery: number }> = [
+      { userId: DEMO_ACCOUNT_IDS.felix, hub: felixHub, baseOffsetMin: 4, battery: 92 },
+      { userId: DEMO_ACCOUNT_IDS.hana, hub: hanaHub, baseOffsetMin: 6, battery: 74 },
+      { userId: DEMO_ACCOUNT_IDS.lucas, hub: lucasHub, baseOffsetMin: 9, battery: 83 },
+      { userId: DEMO_ACCOUNT_IDS.sofia, hub: sofiaHub, baseOffsetMin: 7, battery: 88 },
+      { userId: DEMO_ACCOUNT_IDS.mateo, hub: mateoHub, baseOffsetMin: 14, battery: 67 },
+    ];
+    for (const entry of intlTrailEntries) {
+      const speed =
+        entry.hub.activity === 'in_vehicle'
+          ? 11.4
+          : entry.hub.activity === 'on_bicycle'
+            ? 5.1
+            : 1.35;
+      const steps: Array<{ offsetMin: number; dLat: number; dLon: number; heading: number; activity: string; battery: number }> = [
+        { offsetMin: entry.baseOffsetMin + 95, dLat: -0.45, dLon: -0.4, heading: 48, activity: entry.hub.activity, battery: Math.min(100, entry.battery + 6) },
+        { offsetMin: entry.baseOffsetMin + 60, dLat: -0.22, dLon: -0.18, heading: 52, activity: entry.hub.activity, battery: Math.min(100, entry.battery + 4) },
+        { offsetMin: entry.baseOffsetMin + 24, dLat: -0.05, dLon: -0.04, heading: 64, activity: entry.hub.activity, battery: Math.min(100, entry.battery + 2) },
+        { offsetMin: entry.baseOffsetMin, dLat: 0, dLon: 0, heading: 90, activity: 'still', battery: entry.battery },
+      ];
+      for (const wp of steps) {
+        const lat = Number((entry.hub.lat + wp.dLat * entry.hub.spanLat).toFixed(6));
+        const lon = Number((entry.hub.lon + wp.dLon * entry.hub.spanLon).toFixed(6));
+        const recordedAt = new Date(nowMs - wp.offsetMin * 60_000);
+        await pool.query(
+          `INSERT INTO location_history
+             (user_id, coords, accuracy, speed, heading, activity, battery_level, recorded_at)
+           VALUES
+             ($1, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (user_id, recorded_at) DO NOTHING`,
+          [entry.userId, lon, lat, 12, wp.activity === 'still' ? 0.1 : speed, wp.heading, wp.activity, wp.battery, recordedAt],
         );
         locationPointsCount += 1;
       }
@@ -1401,6 +1813,24 @@ export async function seedDatabase(options: {
         kind: 'text',
         metadata: null,
         createdAt: new Date(nowMs - 6 * 60_000),
+      },
+      {
+        id: DEMO_MESSAGE_IDS.m8,
+        groupId: DEMO_GROUP_IDS.global,
+        senderId: DEMO_ACCOUNT_IDS.felix,
+        content: `Checking in from ${felixHub.city}, ${felixHub.country} near ${felixHub.placeName}!`,
+        kind: 'text',
+        metadata: null,
+        createdAt: new Date(nowMs - 19 * 60_000),
+      },
+      {
+        id: DEMO_MESSAGE_IDS.m9,
+        groupId: DEMO_GROUP_IDS.global,
+        senderId: DEMO_ACCOUNT_IDS.hana,
+        content: `Evening stroll in ${hanaHub.city} (${hanaHub.country}) — ${hanaHub.placeName} is lively.`,
+        kind: 'text',
+        metadata: null,
+        createdAt: new Date(nowMs - 8 * 60_000),
       },
     ];
 
@@ -1506,6 +1936,12 @@ export async function seedDatabase(options: {
         userId: DEMO_ACCOUNT_IDS.clara,
         messageId: DEMO_MESSAGE_IDS.m6,
         at: new Date(nowMs - 12 * 60_000),
+      },
+      {
+        groupId: DEMO_GROUP_IDS.global,
+        userId: DEMO_ACCOUNT_IDS.alice,
+        messageId: DEMO_MESSAGE_IDS.m8,
+        at: new Date(nowMs - 14 * 60_000),
       },
     ];
     for (const rc of readCursorSpecs) {
@@ -1759,6 +2195,11 @@ export async function seedDatabase(options: {
         { userId: DEMO_ACCOUNT_IDS.clara, trackingState: 'idle', batteryLevel: 87 },
         { userId: DEMO_ACCOUNT_IDS.david, trackingState: 'paused', batteryLevel: 64 },
         { userId: DEMO_ACCOUNT_IDS.elena, trackingState: 'active', batteryLevel: 87 },
+        { userId: DEMO_ACCOUNT_IDS.felix, trackingState: 'active', batteryLevel: 92 },
+        { userId: DEMO_ACCOUNT_IDS.hana, trackingState: 'idle', batteryLevel: 74 },
+        { userId: DEMO_ACCOUNT_IDS.lucas, trackingState: 'active', batteryLevel: 83 },
+        { userId: DEMO_ACCOUNT_IDS.sofia, trackingState: 'active', batteryLevel: 88 },
+        { userId: DEMO_ACCOUNT_IDS.mateo, trackingState: 'idle', batteryLevel: 67 },
       ];
       for (const p of presenceSpecs) {
         await redis.set(
@@ -1787,6 +2228,7 @@ export async function seedDatabase(options: {
       hostAdminCreated,
       hostAdmin,
       mapCenter,
+      internationalHubs,
       demoPassword: cli.demoPassword,
       accounts: [
         {
@@ -1794,7 +2236,7 @@ export async function seedDatabase(options: {
           username: hostAdmin.username,
           email: hostAdmin.email,
           systemRole: 'HOST_ADMIN',
-          groupRoles: 'Family Circle (ADMIN)',
+          groupRoles: 'Family Circle (ADMIN), Global Travels (ADMIN)',
           privacy: 'EXACT',
           passwordNote: hostAdminCreated ? '(set during prompt)' : '(existing preserved)',
         },
@@ -1811,6 +2253,7 @@ export async function seedDatabase(options: {
       groups: [
         { id: DEMO_GROUP_IDS.family, name: 'Family Circle' },
         { id: DEMO_GROUP_IDS.weekend, name: 'Weekend Escape' },
+        { id: DEMO_GROUP_IDS.global, name: 'Global Travels' },
       ],
       inviteToken: SEEDED_INVITE_TOKEN,
       shareLinkToken: SEEDED_SHARE_LINK_TOKEN,
@@ -1847,6 +2290,12 @@ export function printSeedSummary(
   out.write(
     `Map Center : ${summary.mapCenter.lat.toFixed(5)}, ${summary.mapCenter.lon.toFixed(5)} (${summary.mapCenter.sourceLabel})\n`,
   );
+  if (summary.internationalHubs.length > 0) {
+    const hubsText = summary.internationalHubs
+      .map((h) => `${h.username}→${h.city}, ${h.country}`)
+      .join(' | ');
+    out.write(`Global Hubs: ${hubsText}\n`);
+  }
   out.write(
     `Groups     : ${summary.groups.map((g) => g.name).join(', ')}\n`,
   );
