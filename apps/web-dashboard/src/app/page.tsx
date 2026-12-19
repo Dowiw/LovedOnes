@@ -8,7 +8,6 @@ import {
   Bell,
   BellOff,
   Check,
-  CheckCheck,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -17,9 +16,7 @@ import {
   Copy,
   Download,
   EyeOff,
-  FileText,
   Globe,
-  Image as ImageIcon,
   KeyRound,
   Layers,
   Loader2,
@@ -29,25 +26,19 @@ import {
   Maximize2,
   Menu,
   MessageSquare,
-  Mic,
   Minus,
-  Monitor,
   Moon,
   Navigation,
   Palette,
   PanelRight,
-  Paperclip,
-  Play,
   Plus,
   QrCode,
   Radio,
   Route,
-  Send,
   Settings,
   Share2,
   SlidersHorizontal,
   Smartphone,
-  Square,
   Sun,
   Trash2,
   Users,
@@ -70,7 +61,6 @@ import {
   resolveMemberPresenceStatus,
   resolveFallbackTrailColor,
   resolveInterfaceThemeTokens,
-  resolveMessageDeliveryStatus,
   withMinDelay,
   type AppVersionInfo,
   type ChatMessage,
@@ -86,7 +76,6 @@ import {
   type MapRegion,
   type MatchedUserTrail,
   type MemberPresenceUpdate,
-  type MessageAttachment,
   type PlaceTransitionEvent,
   type PrivacyMode,
   type PublicLoginConfig,
@@ -101,6 +90,12 @@ import {
   type TrailsResponseMeta,
   type TrailTripSummary,
 } from '@loved-ones/shared';
+import {
+  createWebChatTransport,
+  GroupChatController,
+} from '@/lib/groupChat';
+import { GroupChatPanel } from '@/components/GroupChatPanel';
+import { MessengerFocusView } from '@/components/MessengerFocusView';
 import { AccountSettingsModal } from '@/components/AccountSettingsModal';
 import { BrandMark } from '@/components/BrandMark';
 import {
@@ -116,6 +111,10 @@ import {
   type MapProjectionMode,
 } from '@/components/MapCanvas';
 import { QrJoinModal } from '@/components/QrJoinModal';
+import {
+  CustomizationsSubView,
+  CustomizationsTriggerRow,
+} from '@/components/MapQuickCustomizationsPanel';
 import { SoundsVolumeModal } from '@/components/SoundsVolumeModal';
 import {
   ImageLightboxModal,
@@ -158,7 +157,6 @@ import {
   apiJoinInvite,
   apiListShareLinks,
   apiLogin,
-  apiMarkGroupChatRead,
   apiRegister,
   apiRequestMapDownload,
   apiRequestPasswordReset,
@@ -166,17 +164,15 @@ import {
   apiRespondLocationRequest,
   apiRevokeShareLink,
   apiRevokeTrackerToken,
-  apiSendChatMessage,
   apiSendLocationBatch,
   apiTestWebPush,
   apiUpdatePrivacy,
-  apiUploadChatAttachment,
   formatBytes,
-  getChatAttachmentUrl,
   getServiceBaseUrls,
   GroupItem,
   InvitePreview,
   loadSession,
+  resolveLocationVideoStreamGroupId,
   saveSession,
   SESSION_UPDATED_EVENT,
   StoredSession,
@@ -235,7 +231,7 @@ const DEFAULT_SOUND_LIBRARY_STATUS: SoundLibraryStatus = {
   error: null,
   version: null,
 };
-type MapViewMode = 'live' | 'trails' | 'places';
+type MapViewMode = 'live' | 'trails' | 'places' | 'chat';
 const WEB_APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? '0.1.0';
 
 function CompassNorthNeedle({ bearingDeg, className = 'h-4 w-4' }: { bearingDeg: number; className?: string }) {
@@ -251,16 +247,6 @@ function CompassNorthNeedle({ bearingDeg, className = 'h-4 w-4' }: { bearingDeg:
       <circle cx="12" cy="12" r="1.6" fill="currentColor" />
     </svg>
   );
-}
-
-function formatAudioTimer(durationMs?: number | null): string {
-  const totalSec =
-    typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
-      ? Math.max(1, Math.round(durationMs / 1000))
-      : 0;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export default function HomePage() {
@@ -327,6 +313,12 @@ export default function HomePage() {
   const [webVersionInfo, setWebVersionInfo] = useState<AppVersionInfo | null>(null);
   const [dismissedWebUpdateVersion, setDismissedWebUpdateVersion] = useState<string | null>(null);
   const [mapViewMode, setMapViewMode] = useState<MapViewMode>('live');
+  const mapViewModeRef = useRef<MapViewMode>(mapViewMode);
+  mapViewModeRef.current = mapViewMode;
+  const lastNonChatModeRef = useRef<'live' | 'trails' | 'places'>('live');
+  if (mapViewMode !== 'chat') {
+    lastNonChatModeRef.current = mapViewMode;
+  }
 
   const isTimelapseFocus = mapViewMode === 'trails' && timelapseFocusMode;
   const focusFadeClass = isTimelapseFocus
@@ -336,26 +328,7 @@ export default function HomePage() {
   const [messages, setMessages] = useState<ClientChatMessage[]>([]);
   const [readCursors, setReadCursors] = useState<GroupChatReadCursor[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const lastMarkedReadRef = useRef<string | null>(null);
-  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
-  const [uploadingAttachmentCount, setUploadingAttachmentCount] = useState(0);
-  const [chatAttachmentError, setChatAttachmentError] = useState<string | null>(null);
-  const [chatDragOver, setChatDragOver] = useState(false);
-  const [voiceRecording, setVoiceRecording] = useState(false);
-  const [voiceRecordMs, setVoiceRecordMs] = useState(0);
-  const [voiceLevels, setVoiceLevels] = useState<number[]>(() => Array(12).fill(0.08));
   const [lightboxImage, setLightboxImage] = useState<{ url: string; filename: string } | null>(null);
-  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
-  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
-  const voiceStreamRef = useRef<MediaStream | null>(null);
-  const voiceChunksRef = useRef<Blob[]>([]);
-  const voiceStartedAtRef = useRef<number>(0);
-  const voiceTimerRef = useRef<number | null>(null);
-  const voiceCancelOnStopRef = useRef<boolean>(false);
-  const voiceAudioCtxRef = useRef<AudioContext | null>(null);
-  const voiceAnalyserRef = useRef<AnalyserNode | null>(null);
-  const voiceRafRef = useRef<number | null>(null);
 
   const [locationVideos, setLocationVideos] = useState<LocationVideoSnippet[]>([]);
   const [trailsMoments, setTrailsMoments] = useState<LocationVideoSnippet[]>([]);
@@ -450,6 +423,7 @@ export default function HomePage() {
       placeTransitions?: PlaceTransitionEvent[];
       locationRequests?: LocationRequestItem[];
       myPrivacyOverrideUntil?: string | null;
+      locationVideos?: LocationVideoSnippet[];
     }>(),
   );
   const [placeName, setPlaceName] = useState('');
@@ -499,7 +473,9 @@ export default function HomePage() {
   const [zoomAction, setZoomAction] = useState<{ delta: 1 | -1; nonce: number } | null>(null);
   const [resetNorthNonce, setResetNorthNonce] = useState(0);
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
+  const [mobileControlsView, setMobileControlsView] = useState<'main' | 'customizations'>('main');
   const [desktopMapOptionsOpen, setDesktopMapOptionsOpen] = useState(false);
+  const [desktopControlsView, setDesktopControlsView] = useState<'main' | 'customizations'>('main');
   const [mapRegions, setMapRegions] = useState<MapRegion[]>([]);
   const [mapRegionsLoaded, setMapRegionsLoaded] = useState(false);
   const [regionsRevision, setRegionsRevision] = useState(0);
@@ -778,6 +754,7 @@ export default function HomePage() {
     }, 6000);
   }, []);
 
+  const playSoundCueRef = useRef<(eventId: SoundEventId) => Promise<boolean>>(async () => false);
   const playSoundCue = useCallback(async (eventId: SoundEventId): Promise<boolean> => {
     const prefs = soundPrefsRef.current;
     const effectivePrefs = chatAlertsEnabledRef.current ? prefs : { ...prefs, muted: true };
@@ -789,6 +766,7 @@ export default function HomePage() {
       customClips: customSoundClipsRef.current,
     });
   }, []);
+  playSoundCueRef.current = playSoundCue;
 
   useEffect(() => {
     const handleFirstGesture = () => {
@@ -1032,13 +1010,117 @@ export default function HomePage() {
     };
   }, [groupPopoverOpen, menuOpen, mobileControlsOpen, desktopMapOptionsOpen]);
 
+  useEffect(() => {
+    if (!mobileControlsOpen) {
+      setMobileControlsView('main');
+    }
+  }, [mobileControlsOpen]);
+
+  useEffect(() => {
+    if (!desktopMapOptionsOpen) {
+      setDesktopControlsView('main');
+    }
+  }, [desktopMapOptionsOpen]);
+
+  function renderQuickCustomizationsSubView(surface: 'mobile' | 'desktop') {
+    const closeSurface = () => {
+      if (surface === 'mobile') {
+        setMobileControlsOpen(false);
+      } else {
+        setDesktopMapOptionsOpen(false);
+      }
+    };
+
+    return (
+      <CustomizationsSubView
+        username={session?.user.username ?? 'user'}
+        avatarUrl={session?.user.avatarUrl}
+        mapThemePreference={mapThemePreference}
+        resolvedMapTheme={resolvedMapTheme}
+        accentColor={resolvedInterfaceTokens.accentBg}
+        soundMuted={soundPrefs.muted}
+        soundVolume={soundPrefs.volume}
+        onChangeMapTheme={handleChangeMapTheme}
+        onBack={() => {
+          if (surface === 'mobile') {
+            setMobileControlsView('main');
+          } else {
+            setDesktopControlsView('main');
+          }
+        }}
+        onClose={surface === 'desktop' ? closeSurface : undefined}
+        onOpenInterfaceTheme={() => {
+          closeSurface();
+          setCustomizeTab('interface');
+          setCustomizeOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenMapColors={() => {
+          closeSurface();
+          setCustomizeTab('map');
+          setCustomizeOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenSounds={() => {
+          void sharedAudioEngine.unlock();
+          closeSurface();
+          setSoundsOpen(true);
+          void playSoundCue('ui_open');
+        }}
+        onOpenAccount={() => {
+          closeSurface();
+          setAccountSettingsOpen(true);
+          void playSoundCue('ui_open');
+        }}
+      />
+    );
+  }
+
   function openChatTab() {
     setGroupPopoverOpen(false);
     setMenuOpen(false);
-    setRightOpen(true);
-    setInspectorTab('chat');
     setUnreadChatCount(0);
     setChatToast(null);
+    if (mapViewModeRef.current === 'chat') {
+      return;
+    }
+    setRightOpen(true);
+    setInspectorTab('chat');
+  }
+
+  function openChatFocus() {
+    setGroupPopoverOpen(false);
+    setMenuOpen(false);
+    setMobileControlsOpen(false);
+    setDesktopMapOptionsOpen(false);
+    setCloseTrailPopoversNonce((n) => n + 1);
+    setRightOpen(false);
+    setMapViewMode('chat');
+    setUnreadChatCount(0);
+    setChatToast(null);
+  }
+
+  function handleSelectSharedPlaceFromChat(msg: ClientChatMessage) {
+    const placeMeta = msg.metadata;
+    if (placeMeta?.placeId) {
+      setSelectedPlaceId(placeMeta.placeId);
+    }
+    if (
+      typeof placeMeta?.latitude === 'number' &&
+      typeof placeMeta?.longitude === 'number'
+    ) {
+      setFocusCoords({
+        latitude: placeMeta.latitude,
+        longitude: placeMeta.longitude,
+        zoom: 15,
+        nonce: Date.now(),
+      });
+    }
+    if (mapViewModeRef.current === 'chat') {
+      setMapViewMode(lastNonChatModeRef.current);
+      setRightOpen(true);
+    }
+    setInspectorTab('places');
   }
 
   const refreshMapRegions = useCallback(async (bumpRevision = false) => {
@@ -1239,14 +1321,29 @@ export default function HomePage() {
   );
   const activeGroupNameRef = useRef<string>('');
   activeGroupNameRef.current = activeGroup?.name ?? 'Group Chat';
+  const chatController = useMemo(
+    () =>
+      new GroupChatController(
+        createWebChatTransport({
+          getAccessToken: () => sessionTokenRef.current,
+          getSocket: () => socketRef.current,
+        }),
+        {
+          onSoundCue: (cue) => {
+            void playSoundCueRef.current(cue);
+          },
+        },
+      ),
+    [],
+  );
 
   useEffect(() => {
     const clearIfViewingChat = () => {
       if (
         typeof document !== 'undefined' &&
         !document.hidden &&
-        rightOpenRef.current &&
-        inspectorTabRef.current === 'chat'
+        (mapViewModeRef.current === 'chat' ||
+          (rightOpenRef.current && inspectorTabRef.current === 'chat'))
       ) {
         setUnreadChatCount(0);
         setChatToast(null);
@@ -1260,7 +1357,7 @@ export default function HomePage() {
       window.removeEventListener('focus', clearIfViewingChat);
       document.removeEventListener('visibilitychange', clearIfViewingChat);
     };
-  }, [rightOpen, inspectorTab, activeGroup?.id]);
+  }, [mapViewMode, rightOpen, inspectorTab, activeGroup?.id]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1274,38 +1371,11 @@ export default function HomePage() {
   }, [unreadChatCount]);
 
   useEffect(() => {
-    if (rightOpen && inspectorTab === 'chat') {
-      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages.length, rightOpen, inspectorTab]);
-
-  const chatMessagesById = useMemo(
-    () => new Map(messages.map((m) => [m.id, m])),
-    [messages],
-  );
-
-  useEffect(() => {
-    if (!session || !activeGroup || !rightOpen || inspectorTab !== 'chat') return;
+    if (!session || !activeGroup) return;
+    if (mapViewMode !== 'chat' && (!rightOpen || inspectorTab !== 'chat')) return;
     const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    if (!isVisible) return;
-    const latestServerMsg = [...messages]
-      .reverse()
-      .find((m) => m.deliveryState !== 'sending' && m.deliveryState !== 'failed');
-    if (!latestServerMsg) return;
-    if (lastMarkedReadRef.current === latestServerMsg.id) return;
-    lastMarkedReadRef.current = latestServerMsg.id;
-
-    if (socketRef.current?.connected) {
-      socketRef.current.emit('chat:read', {
-        groupId: activeGroup.id,
-        lastReadMessageId: latestServerMsg.id,
-      });
-    } else {
-      void apiMarkGroupChatRead(session.accessToken, activeGroup.id, latestServerMsg.id).catch(
-        () => {},
-      );
-    }
-  }, [session, activeGroup, rightOpen, inspectorTab, messages]);
+    chatController.syncReadCursor(activeGroup.id, messages, isVisible);
+  }, [session, activeGroup, mapViewMode, rightOpen, inspectorTab, messages, chatController]);
 
   const isPickingPlace =
     rightOpen && inspectorTab === 'places' && activeGroup?.myRole === 'ADMIN';
@@ -1597,8 +1667,8 @@ export default function HomePage() {
       const viewingChatRightNow =
         typeof document !== 'undefined' &&
         !document.hidden &&
-        rightOpenRef.current &&
-        inspectorTabRef.current === 'chat';
+        (mapViewModeRef.current === 'chat' ||
+          (rightOpenRef.current && inspectorTabRef.current === 'chat'));
 
       if (viewingChatRightNow) return;
 
@@ -1751,6 +1821,14 @@ export default function HomePage() {
     });
 
     socket.on('location:video:created', (snippet: LocationVideoSnippet) => {
+      for (const gid of snippet.groupIds) {
+        const entry = groupCacheRef.current.get(gid);
+        if (entry?.locationVideos !== undefined && !entry.locationVideos.some((v) => v.id === snippet.id)) {
+          groupCacheRef.current.patch(gid, {
+            locationVideos: [snippet, ...entry.locationVideos],
+          });
+        }
+      }
       if (activeGroup && !snippet.groupIds.includes(activeGroup.id)) return;
       setLocationVideos((prev) =>
         prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
@@ -1763,6 +1841,12 @@ export default function HomePage() {
     socket.on(
       'location:video:deleted',
       (evt: { groupId: string; snippetId: string }) => {
+        const cachedGroup = groupCacheRef.current.get(evt.groupId);
+        if (cachedGroup?.locationVideos !== undefined) {
+          groupCacheRef.current.patch(evt.groupId, {
+            locationVideos: cachedGroup.locationVideos.filter((v) => v.id !== evt.snippetId),
+          });
+        }
         if (activeGroup && evt.groupId !== activeGroup.id) return;
         setLocationVideos((prev) => prev.filter((v) => v.id !== evt.snippetId));
         setTrailsMoments((prev) => prev.filter((v) => v.id !== evt.snippetId));
@@ -1855,7 +1939,6 @@ export default function HomePage() {
       setLocationVideos([]);
       setTrailsMoments([]);
       setMessages([]);
-      setPendingAttachments([]);
       setMessagesLoading(false);
       setLocationRequests([]);
       setRequestsLoading(false);
@@ -1866,7 +1949,7 @@ export default function HomePage() {
       return;
     }
 
-    void apiEnsureMediaSession(session.accessToken);
+    const mediaSessionPromise = apiEnsureMediaSession(session.accessToken).catch(() => {});
 
     const groupId = activeGroup.id;
     socketRef.current?.emit('group:join', groupId);
@@ -1880,6 +1963,13 @@ export default function HomePage() {
     setTrails([]);
     setMatchedTrails([]);
     setTrailsMeta(null);
+    setTrailsMoments([]);
+
+    if (cached?.locationVideos !== undefined) {
+      setLocationVideos(cached.locationVideos);
+    } else {
+      setLocationVideos([]);
+    }
 
     if (cached?.locations !== undefined) {
       setLocations(cached.locations);
@@ -1898,7 +1988,7 @@ export default function HomePage() {
       setReadCursors([]);
       setMessagesLoading(true);
     }
-    lastMarkedReadRef.current = null;
+    chatController.clearReadTracking(groupId);
 
     if (cached?.locationRequests !== undefined) {
       setLocationRequests(cached.locationRequests);
@@ -2002,12 +2092,19 @@ export default function HomePage() {
       .finally(() => {
         if (!cancelled) setPlacesLoading(false);
       });
-    void apiFetchGroupLocationVideos(session.accessToken, groupId)
-      .then((snippets) => {
-        if (!cancelled) setLocationVideos(snippets);
+    void Promise.all([
+      mediaSessionPromise,
+      apiFetchGroupLocationVideos(session.accessToken, groupId),
+    ])
+      .then(([, snippets]) => {
+        if (cancelled) return;
+        groupCacheRef.current.patch(groupId, { locationVideos: snippets });
+        setLocationVideos(snippets);
       })
       .catch(() => {
-        if (!cancelled) setLocationVideos([]);
+        if (!cancelled && cached?.locationVideos === undefined) {
+          setLocationVideos([]);
+        }
       });
 
     return () => {
@@ -2389,19 +2486,24 @@ export default function HomePage() {
     }
   }
 
+  async function createGroupByName(name: string) {
+    if (!session || !name.trim()) return;
+    const created = await withMinDelay(async () => {
+      const res = await apiCreateGroup(session.accessToken, name.trim());
+      await refreshGroups(session.accessToken);
+      return res;
+    });
+    setActiveGroupId(created.id);
+  }
+
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();
     if (!session || !newGroupName.trim()) return;
     setCreatingGroup(true);
     try {
-      const created = await withMinDelay(async () => {
-        const res = await apiCreateGroup(session.accessToken, newGroupName.trim());
-        await refreshGroups(session.accessToken);
-        return res;
-      });
+      await createGroupByName(newGroupName);
       setNewGroupName('');
       setShowNewGroupForm(false);
-      setActiveGroupId(created.id);
     } finally {
       setCreatingGroup(false);
     }
@@ -2453,265 +2555,6 @@ export default function HomePage() {
     }
   }
 
-  async function uploadFilesToChat(files: FileList | File[]) {
-    if (!session || !activeGroup) return;
-    const list = Array.from(files);
-    if (list.length === 0) return;
-    const remainingSlots = Math.max(0, 6 - pendingAttachments.length);
-    if (remainingSlots === 0) {
-      setChatAttachmentError('Up to 6 attachments can be sent per message.');
-      return;
-    }
-    const batch = list.slice(0, remainingSlots);
-    setChatAttachmentError(null);
-    setUploadingAttachmentCount((c) => c + batch.length);
-    try {
-      const uploaded: MessageAttachment[] = [];
-      for (const file of batch) {
-        const att = await apiUploadChatAttachment(session.accessToken, activeGroup.id, file);
-        uploaded.push(att);
-      }
-      setPendingAttachments((prev) => [...prev, ...uploaded].slice(0, 6));
-    } catch (err) {
-      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload attachment');
-    } finally {
-      setUploadingAttachmentCount((c) => Math.max(0, c - batch.length));
-    }
-  }
-
-  function stopVoiceMemoCleanup() {
-    if (voiceRafRef.current !== null) {
-      window.cancelAnimationFrame(voiceRafRef.current);
-      voiceRafRef.current = null;
-    }
-    voiceAnalyserRef.current = null;
-    if (voiceAudioCtxRef.current) {
-      void voiceAudioCtxRef.current.close().catch(() => {});
-      voiceAudioCtxRef.current = null;
-    }
-    if (voiceTimerRef.current !== null) {
-      window.clearInterval(voiceTimerRef.current);
-      voiceTimerRef.current = null;
-    }
-    if (voiceStreamRef.current) {
-      for (const track of voiceStreamRef.current.getTracks()) {
-        track.stop();
-      }
-      voiceStreamRef.current = null;
-    }
-    voiceRecorderRef.current = null;
-    setVoiceRecording(false);
-    setVoiceRecordMs(0);
-    setVoiceLevels(Array(12).fill(0.08));
-  }
-
-  async function handleStartVoiceMemo() {
-    if (!session || !activeGroup || voiceRecording) return;
-    setChatAttachmentError(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setChatAttachmentError('Microphone voice recording is unavailable in this browser.');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      voiceStreamRef.current = stream;
-      voiceChunksRef.current = [];
-      voiceCancelOnStopRef.current = false;
-
-      // Live Web Audio amplitude sampler for responsive equalizer feedback bars
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          if (ctx.state === 'suspended') {
-            void ctx.resume().catch(() => {});
-          }
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 64;
-          analyser.smoothingTimeConstant = 0.65;
-          source.connect(analyser);
-          voiceAudioCtxRef.current = ctx;
-          voiceAnalyserRef.current = analyser;
-
-          const freqData = new Uint8Array(analyser.frequencyBinCount);
-          const timeData = new Uint8Array(analyser.fftSize);
-          let lastUiTick = 0;
-
-          const sampleLevels = (now: number) => {
-            if (!voiceAnalyserRef.current) return;
-            if (now - lastUiTick >= 45) {
-              lastUiTick = now;
-              analyser.getByteFrequencyData(freqData);
-              analyser.getByteTimeDomainData(timeData);
-              let sumSq = 0;
-              for (let i = 0; i < timeData.length; i += 1) {
-                const norm = (timeData[i]! - 128) / 128;
-                sumSq += norm * norm;
-              }
-              const rms = Math.sqrt(sumSq / timeData.length);
-              const boost = Math.min(1, rms * 5.2);
-              const nextBars = Array.from({ length: 12 }, (_, idx) => {
-                const bin = freqData[Math.min(freqData.length - 1, idx + 1)] ?? 0;
-                const freqNorm = bin / 255;
-                const centerBias = 1 - Math.abs(idx - 5.5) / 8.5;
-                const combined = Math.max(boost * (0.55 + centerBias * 0.45), freqNorm * 0.9);
-                return Math.max(0.08, Math.min(1, combined));
-              });
-              setVoiceLevels(nextBars);
-            }
-            voiceRafRef.current = window.requestAnimationFrame(sampleLevels);
-          };
-          voiceRafRef.current = window.requestAnimationFrame(sampleLevels);
-        }
-      } catch {
-        // Ignore AudioContext visualizer failures and keep recording working
-      }
-      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
-      const mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const cancelled = voiceCancelOnStopRef.current;
-        const durationMs = Math.max(500, Date.now() - voiceStartedAtRef.current);
-        const recMime = (recorder.mimeType || mimeType || 'audio/webm').split(';')[0]!.trim() || 'audio/webm';
-        const ext = recMime.includes('ogg') ? 'ogg' : recMime.includes('mp4') ? 'm4a' : 'webm';
-        const voiceFilename = `voice-memo-${Date.now()}.${ext}`;
-        const voiceFile = new File(voiceChunksRef.current, voiceFilename, { type: recMime });
-        stopVoiceMemoCleanup();
-        if (cancelled || !session || !activeGroup) return;
-        if (voiceFile.size === 0) {
-          setChatAttachmentError('No audio recorded — try recording a little longer.');
-          return;
-        }
-        setUploadingAttachmentCount((c) => c + 1);
-        void apiUploadChatAttachment(session.accessToken, activeGroup.id, voiceFile, {
-          filename: voiceFilename,
-          durationMs,
-        })
-          .then((att) => {
-            setPendingAttachments((prev) => [...prev, att].slice(0, 6));
-          })
-          .catch((err) => {
-            setChatAttachmentError(err instanceof Error ? err.message : 'Failed to upload voice memo');
-          })
-          .finally(() => {
-            setUploadingAttachmentCount((c) => Math.max(0, c - 1));
-          });
-      };
-      voiceRecorderRef.current = recorder;
-      voiceStartedAtRef.current = Date.now();
-      setVoiceRecording(true);
-      setVoiceRecordMs(0);
-      recorder.start(250);
-      voiceTimerRef.current = window.setInterval(() => {
-        const elapsed = Date.now() - voiceStartedAtRef.current;
-        setVoiceRecordMs(elapsed);
-        if (elapsed >= 120_000 && recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-      }, 200);
-    } catch (err) {
-      stopVoiceMemoCleanup();
-      setChatAttachmentError(err instanceof Error ? err.message : 'Microphone permission denied');
-    }
-  }
-
-  function handleStopVoiceMemo(cancel = false) {
-    voiceCancelOnStopRef.current = cancel;
-    const rec = voiceRecorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      rec.stop();
-    } else {
-      stopVoiceMemoCleanup();
-    }
-  }
-
-  async function handleSendChat(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeGroup || !session) return;
-    const trimmed = chatInput.trim();
-    const sentAttachments = pendingAttachments;
-    const attachmentIds = sentAttachments.map((a) => a.id);
-    if (!trimmed && attachmentIds.length === 0) return;
-
-    setChatAttachmentError(null);
-    const clientTempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const optimistic: ClientChatMessage = {
-      id: clientTempId,
-      clientTempId,
-      groupId: activeGroup.id,
-      senderId: session.user.id,
-      senderUsername: session.user.username,
-      senderAvatarUrl: session.user.avatarUrl ?? null,
-      content: trimmed,
-      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
-      kind: 'text',
-      createdAt: new Date().toISOString(),
-      deliveryState: 'sending',
-    };
-    setMessages((prev) => [...prev, optimistic]);
-    setChatInput('');
-    setPendingAttachments([]);
-    void playSoundCue('chat_send');
-
-    if (socketRef.current?.connected) {
-      socketRef.current.emit(
-        'chat:send',
-        {
-          groupId: activeGroup.id,
-          content: trimmed,
-          ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-        },
-        (ack?: { ok?: boolean; message?: ChatMessage; error?: string }) => {
-          if (ack?.ok && ack.message) {
-            const persisted = ack.message;
-            setMessages((prev) => {
-              if (prev.some((m) => m.id === persisted.id)) {
-                return prev.filter((m) => m.id !== clientTempId);
-              }
-              return prev.map((m) =>
-                m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
-              );
-            });
-          } else {
-            void playSoundCue('action_error');
-            if (ack?.error) setChatAttachmentError(ack.error);
-            setMessages((prev) =>
-              prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
-            );
-          }
-        },
-      );
-      return;
-    }
-
-    try {
-      const persisted = await apiSendChatMessage(session.accessToken, activeGroup.id, {
-        content: trimmed,
-        ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-      });
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === persisted.id)) {
-          return prev.filter((m) => m.id !== clientTempId);
-        }
-        return prev.map((m) =>
-          m.id === clientTempId ? { ...persisted, deliveryState: 'sent' } : m,
-        );
-      });
-    } catch (err) {
-      void playSoundCue('action_error');
-      setChatAttachmentError(err instanceof Error ? err.message : 'Failed to send message');
-      setMessages((prev) =>
-        prev.map((m) => (m.id === clientTempId ? { ...m, deliveryState: 'failed' } : m)),
-      );
-    }
-  }
-
   function handleSignOut() {
     const token = loadSession()?.accessToken;
     void unsubscribeFromWebPush(token);
@@ -2734,7 +2577,7 @@ export default function HomePage() {
     setShareVideoOpen(false);
     setPickingVideoCoords(false);
     setMessages([]);
-    setPendingAttachments([]);
+    chatController.reset();
     setUnreadChatCount(0);
     setChatToast(null);
     setLocationRequests([]);
@@ -3491,11 +3334,14 @@ export default function HomePage() {
         draftPlace={draftPlace}
         pickingPlace={isPickingPlace}
         pickingVideoCoords={pickingVideoCoords}
+        activeGroupId={activeGroup?.id ?? null}
         locationVideos={mapViewMode === 'trails' ? trailsMoments : locationVideos}
         activeMomentSnippetId={activeMomentSnippet?.id ?? null}
         onSelectLocationVideo={(snippet) => {
           if (!activeGroup) return;
-          setActiveVideoModal({ snippet, groupId: activeGroup.id, fromStory: false });
+          const streamGroupId = resolveLocationVideoStreamGroupId(snippet, activeGroup.id);
+          if (!streamGroupId) return;
+          setActiveVideoModal({ snippet, groupId: streamGroupId, fromStory: false });
         }}
         labelLanguage={labelLanguage}
         mapTheme={resolvedMapTheme}
@@ -3775,6 +3621,7 @@ export default function HomePage() {
       )}
 
       {/* Top-Left Calm Capsule & Progressive Disclosure Popovers */}
+      {mapViewMode !== 'chat' && (
       <div
         ref={leftDockRef}
         aria-hidden={isTimelapseFocus}
@@ -4614,8 +4461,11 @@ export default function HomePage() {
           </div>
         )}
       </div>
+      )}
 
       {/* Top-Right Single Inspector Toggle & Floating Tabbed Inspector */}
+      {mapViewMode !== 'chat' && (
+      <>
       <div
         aria-hidden={isTimelapseFocus}
         className={`pointer-events-none absolute bottom-[calc(4.25rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] right-[calc(0.75rem+var(--lo-safe-right,0px))] flex flex-col items-end gap-2.5 transition-all duration-300 sm:bottom-auto sm:left-auto sm:right-[calc(1rem+var(--lo-safe-right,0px))] sm:top-[calc(1rem+var(--lo-safe-top,0px))] sm:w-[316px] md:w-[340px] lg:w-[350px] ${
@@ -4806,444 +4656,25 @@ export default function HomePage() {
 
             {/* Chat Tab */}
             {inspectorTab === 'chat' && (
-              <div
-                key="tab-chat"
-                onDragOver={(e) => {
-                  if (e.dataTransfer?.types.includes('Files')) {
-                    e.preventDefault();
-                    setChatDragOver(true);
-                  }
+              <GroupChatPanel
+                variant="compact"
+                sessionUser={session.user}
+                activeGroup={activeGroup}
+                messages={messages}
+                messagesLoading={messagesLoading}
+                readCursors={readCursors}
+                setMessages={setMessages}
+                controller={chatController}
+                alerts={{
+                  enabled: chatAlertsEnabled,
+                  browserPermission: browserNotifyPermission,
+                  onToggle: handleToggleChatAlerts,
+                  onEnableBrowserNotifications: () => void handleEnableBrowserNotifications(),
                 }}
-                onDragLeave={() => setChatDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setChatDragOver(false);
-                  if (e.dataTransfer?.files?.length) {
-                    void uploadFilesToChat(e.dataTransfer.files);
-                  }
-                }}
-                className={`lo-tab-enter relative flex min-h-[260px] flex-1 flex-col overflow-hidden ${
-                  chatDragOver ? 'ring-2 ring-inset ring-emerald-500/70' : ''
-                }`}
-              >
-                {chatDragOver && (
-                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/85 text-xs font-semibold text-zinc-900 backdrop-blur-sm dark:bg-zinc-900/85 dark:text-zinc-100">
-                    Drop photos, audio, video, or files to attach
-                  </div>
-                )}
-                <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                  <button
-                    type="button"
-                    onClick={handleToggleChatAlerts}
-                    className="lo-press flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    title={chatAlertsEnabled ? 'Mute sound and notification alerts' : 'Unmute sound and notification alerts'}
-                  >
-                    {chatAlertsEnabled ? (
-                      <Bell className="h-3 w-3 text-zinc-950 dark:text-zinc-100" />
-                    ) : (
-                      <BellOff className="h-3 w-3 text-zinc-400 dark:text-zinc-500" />
-                    )}
-                    {chatAlertsEnabled ? 'Alerts on' : 'Muted'}
-                  </button>
-                  {browserNotifyPermission === 'default' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleEnableBrowserNotifications()}
-                      className="lo-press rounded-md bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-                    >
-                      Enable notification alerts
-                    </button>
-                  )}
-                  {browserNotifyPermission === 'granted' && (
-                    <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                      Notification alerts ready
-                    </span>
-                  )}
-                  {browserNotifyPermission === 'denied' && (
-                    <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                      Notifications blocked
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex-1 space-y-2 overflow-y-auto p-3">
-                  {messages.map((m) => {
-                    if (m.kind === 'system_place_created') {
-                      const placeMeta = m.metadata;
-                      return (
-                        <div key={m.id} className="my-1 flex justify-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (placeMeta?.placeId) {
-                                setSelectedPlaceId(placeMeta.placeId);
-                              }
-                              if (
-                                typeof placeMeta?.latitude === 'number' &&
-                                typeof placeMeta?.longitude === 'number'
-                              ) {
-                                setFocusCoords({
-                                  latitude: placeMeta.latitude,
-                                  longitude: placeMeta.longitude,
-                                  zoom: 15,
-                                  nonce: Date.now(),
-                                });
-                              }
-                              setInspectorTab('places');
-                            }}
-                            className="lo-press inline-flex max-w-[92%] items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 px-3 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                          >
-                            <MapPin className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                            <span className="truncate">{m.content}</span>
-                            <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                              · {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    const mine = m.senderId === session.user.id;
-                    const atts = m.attachments ?? [];
-                    const standaloneAtts = atts.filter(
-                      (att) =>
-                        att.kind === 'image' ||
-                        att.kind === 'video' ||
-                        att.kind === 'audio',
-                    );
-                    const bubbleAtts = atts.filter(
-                      (att) =>
-                        att.kind !== 'image' &&
-                        att.kind !== 'video' &&
-                        att.kind !== 'audio',
-                    );
-                    const receipt = mine
-                      ? resolveMessageDeliveryStatus(m, readCursors, session.user.id, chatMessagesById)
-                      : null;
-                    return (
-                      <div
-                        key={m.id}
-                        className={`flex flex-col gap-1.5 ${mine ? 'items-end' : 'items-start'}`}
-                      >
-                        <div className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                          {m.senderUsername} · {new Date(m.createdAt).toLocaleTimeString()}
-                        </div>
-                        {standaloneAtts.length > 0 && (
-                          <div className={`flex max-w-[88%] flex-col gap-1.5 ${mine ? 'items-end' : 'items-start'}`}>
-                            {standaloneAtts.map((att) => {
-                              const url = getChatAttachmentUrl(m.groupId, att.id);
-                              if (att.kind === 'image') {
-                                return (
-                                  <button
-                                    key={att.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setLightboxImage({ url, filename: att.originalFilename })
-                                    }
-                                    className="block overflow-hidden rounded-none border-0 bg-transparent p-0 focus:outline-none"
-                                  >
-                                    <img
-                                      src={url}
-                                      alt={att.originalFilename}
-                                      loading="lazy"
-                                      className="block max-h-40 w-full max-w-[210px] rounded-none object-cover transition hover:opacity-95 sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
-                                    />
-                                  </button>
-                                );
-                              }
-                              if (att.kind === 'audio') {
-                                const isVoiceMemo = att.originalFilename.startsWith('voice-memo-');
-                                const timerLabel = formatAudioTimer(att.durationMs);
-                                return (
-                                  <div
-                                    key={att.id}
-                                    className={`flex flex-col gap-0.5 ${mine ? 'items-end' : 'items-start'}`}
-                                  >
-                                    <div className="flex w-full items-center justify-between gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
-                                      {!isVoiceMemo && (
-                                        <span className="truncate font-medium">
-                                          {att.originalFilename}
-                                        </span>
-                                      )}
-                                      {(isVoiceMemo ||
-                                        (typeof att.durationMs === 'number' && att.durationMs > 0)) && (
-                                        <span className={`font-mono ${isVoiceMemo ? 'ml-auto' : ''}`}>
-                                          {timerLabel}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <audio
-                                      controls
-                                      preload="metadata"
-                                      src={url}
-                                      className="block h-8 w-52 max-w-full"
-                                    />
-                                  </div>
-                                );
-                              }
-                              return (
-                                <video
-                                  key={att.id}
-                                  controls
-                                  preload="metadata"
-                                  playsInline
-                                  src={url}
-                                  className="block max-h-40 w-full max-w-[210px] rounded-none bg-transparent sm:max-h-44 sm:max-w-[224px] md:max-h-48 md:max-w-[240px]"
-                                />
-                              );
-                            })}
-                          </div>
-                        )}
-                        {(bubbleAtts.length > 0 || m.content) && (
-                          <div
-                            className={`max-w-[88%] space-y-2 rounded-lg px-3 py-2 text-xs ${
-                              mine
-                                ? 'lo-chat-mine bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                                : 'border border-zinc-200/80 bg-zinc-50 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100'
-                            }`}
-                          >
-                            {bubbleAtts.length > 0 && (
-                              <div className="space-y-1.5">
-                                {bubbleAtts.map((att) => {
-                                  const url = getChatAttachmentUrl(m.groupId, att.id);
-                                  return (
-                                    <a
-                                      key={att.id}
-                                      href={url}
-                                      download={att.originalFilename}
-                                      className="flex items-center gap-2 rounded-md bg-black/10 px-2.5 py-1.5 text-[11px] hover:bg-black/15 dark:bg-white/10 dark:hover:bg-white/15"
-                                    >
-                                      <FileText className="h-3.5 w-3.5 shrink-0" />
-                                      <span className="min-w-0 flex-1 truncate font-medium">
-                                        {att.originalFilename}
-                                      </span>
-                                      <span className="shrink-0 font-mono text-[10px] opacity-75">
-                                        {formatBytes(att.byteSize)}
-                                      </span>
-                                      <Download className="h-3 w-3 shrink-0" />
-                                    </a>
-                                  );
-                                })}
-                              </div>
-                            )}
-                            {m.content && <div className="whitespace-pre-wrap break-words">{m.content}</div>}
-                          </div>
-                        )}
-                        {receipt && (
-                          <div
-                            title={
-                              receipt.status === 'read'
-                                ? `Read by ${receipt.readers.map((r) => r.username).join(', ')}`
-                                : receipt.status
-                            }
-                            className="mt-0.5 flex items-center gap-1 text-[10px] text-zinc-400 dark:text-zinc-500"
-                          >
-                            {receipt.status === 'sending' && <span>Sending…</span>}
-                            {receipt.status === 'failed' && (
-                              <span className="text-rose-500">Failed to send</span>
-                            )}
-                            {receipt.status === 'sent' && (
-                              <>
-                                <Check className="h-3 w-3" />
-                                <span>Sent</span>
-                              </>
-                            )}
-                            {receipt.status === 'read' && (
-                              <>
-                                <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                                <span>
-                                  Read by{' '}
-                                  {receipt.readers
-                                    .slice(0, 2)
-                                    .map((r) => r.username)
-                                    .join(', ')}
-                                  {receipt.readers.length > 2
-                                    ? ` +${receipt.readers.length - 2}`
-                                    : ''}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {messagesLoading && messages.length === 0 && (
-                    <LoadingListSkeleton
-                      rows={3}
-                      variant="chat"
-                      label="Loading messages…"
-                    />
-                  )}
-                  {!messagesLoading && messages.length === 0 && (
-                    <div className="py-8 text-center text-xs text-zinc-400 dark:text-zinc-500">
-                      No messages yet.
-                    </div>
-                  )}
-                  <div ref={chatBottomRef} />
-                </div>
-
-                {(pendingAttachments.length > 0 || uploadingAttachmentCount > 0 || chatAttachmentError) && (
-                  <div className="space-y-1.5 border-t border-zinc-100 bg-zinc-50/80 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900/70">
-                    {chatAttachmentError && (
-                      <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                        {chatAttachmentError}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-1.5">
-                      {pendingAttachments.map((att) => (
-                        <span
-                          key={att.id}
-                          className="inline-flex max-w-[180px] items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                        >
-                          {att.kind === 'image' ? (
-                            <ImageIcon className="h-3 w-3 shrink-0" />
-                          ) : att.kind === 'audio' ? (
-                            <Mic className="h-3 w-3 shrink-0" />
-                          ) : att.kind === 'video' ? (
-                            <Play className="h-3 w-3 shrink-0" />
-                          ) : (
-                            <FileText className="h-3 w-3 shrink-0" />
-                          )}
-                          <span className="truncate">
-                            {att.kind === 'audio' && att.originalFilename.startsWith('voice-memo-')
-                              ? formatAudioTimer(att.durationMs)
-                              : att.originalFilename}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${att.originalFilename}`}
-                            onClick={() =>
-                              setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
-                            }
-                            className="ml-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      ))}
-                      {uploadingAttachmentCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-zinc-200/70 px-2 py-0.5 text-[10px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          Uploading ({uploadingAttachmentCount})…
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <form
-                  onSubmit={(e) => void handleSendChat(e)}
-                  className="flex items-center gap-1.5 border-t border-zinc-100 p-2.5 dark:border-zinc-800"
-                >
-                  <input
-                    ref={chatFileInputRef}
-                    type="file"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        void uploadFilesToChat(e.target.files);
-                      }
-                      e.target.value = '';
-                    }}
-                  />
-                  {!voiceRecording ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!activeGroup}
-                        onClick={() => chatFileInputRef.current?.click()}
-                        title="Attach photo, audio, video, or file"
-                        aria-label="Attach photo or file"
-                        className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-                      >
-                        <Paperclip className="h-3.5 w-3.5" />
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={!activeGroup}
-                        onClick={() => void handleStartVoiceMemo()}
-                        title="Record voice memo"
-                        aria-label="Record voice memo"
-                        className="lo-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-                      >
-                        <Mic className="h-3.5 w-3.5" />
-                      </button>
-
-                      <input
-                        type="text"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        onPaste={(e) => {
-                          const files = e.clipboardData?.files;
-                          if (files && files.length > 0) {
-                            e.preventDefault();
-                            void uploadFilesToChat(files);
-                          }
-                        }}
-                        disabled={!activeGroup}
-                        placeholder={activeGroup ? 'Message or paste image...' : 'Select a group'}
-                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-800"
-                      />
-                      <button
-                        type="submit"
-                        disabled={
-                          !activeGroup ||
-                          uploadingAttachmentCount > 0 ||
-                          (!chatInput.trim() && pendingAttachments.length === 0)
-                        }
-                        className="lo-press flex h-8 shrink-0 items-center justify-center rounded-lg bg-zinc-950 px-3 text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                      </button>
-                    </>
-                  ) : (
-                    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300">
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
-                        <span className="font-mono tabular-nums">{formatAudioTimer(voiceRecordMs)}</span>
-                      </div>
-
-                      <div
-                        aria-hidden="true"
-                        className="flex h-5 min-w-0 flex-1 items-center justify-center gap-[3px] px-1"
-                      >
-                        {voiceLevels.map((lvl, idx) => (
-                          <span
-                            key={idx}
-                            className="w-[3px] rounded-full bg-rose-500 transition-[height] duration-75 dark:bg-rose-400"
-                            style={{ height: `${Math.max(3, Math.round(lvl * 20))}px` }}
-                          />
-                        ))}
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleStopVoiceMemo(false)}
-                          title="Stop and attach voice memo"
-                          aria-label="Stop and attach voice memo"
-                          className="lo-press flex h-6 items-center gap-1 rounded-md bg-rose-600 px-2 text-[10px] font-semibold text-white hover:bg-rose-500"
-                        >
-                          <Square className="h-2.5 w-2.5 fill-current" />
-                          <span>Done</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStopVoiceMemo(true)}
-                          title="Cancel voice memo"
-                          aria-label="Cancel voice memo"
-                          className="rounded-md p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-800 dark:hover:bg-rose-900/50 dark:hover:text-rose-200"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </form>
-              </div>
+                onOpenLightbox={(img) => setLightboxImage(img)}
+                onSelectSharedPlace={handleSelectSharedPlaceFromChat}
+                onExpandFocus={openChatFocus}
+              />
             )}
 
             {/* Places Tab */}
@@ -5693,6 +5124,8 @@ export default function HomePage() {
           </button>
         </div>
       </div>
+      </>
+      )}
 
       {/* Trails Time-Range, Trip Explorer & Synchronized Timelapse Overlay */}
       {mapViewMode === 'trails' && (
@@ -5743,9 +5176,11 @@ export default function HomePage() {
           storyModalOpen={Boolean(activeVideoModal)}
           onOpenMoment={(snippet, opts) => {
             if (!activeGroup) return;
+            const streamGroupId = resolveLocationVideoStreamGroupId(snippet, activeGroup.id);
+            if (!streamGroupId) return;
             setActiveVideoModal({
               snippet,
-              groupId: activeGroup.id,
+              groupId: streamGroupId,
               fromStory: opts?.fromStory,
             });
           }}
@@ -5768,10 +5203,59 @@ export default function HomePage() {
         />
       )}
 
+      {/* Messenger-Style Full-Focus Group Chat */}
+      {mapViewMode === 'chat' && (
+        <MessengerFocusView
+          sessionUser={session.user}
+          groups={groups}
+          activeGroup={activeGroup}
+          locations={locations}
+          unreadChatCount={unreadChatCount}
+          messages={messages}
+          messagesLoading={messagesLoading}
+          readCursors={readCursors}
+          setMessages={setMessages}
+          controller={chatController}
+          alerts={{
+            enabled: chatAlertsEnabled,
+            browserPermission: browserNotifyPermission,
+            onToggle: handleToggleChatAlerts,
+            onEnableBrowserNotifications: () => void handleEnableBrowserNotifications(),
+          }}
+          onSelectGroup={(groupId) => setActiveGroupId(groupId)}
+          onCreateGroup={createGroupByName}
+          onOpenJoinQr={() => {
+            setJoinQrOnboardingPrompt(false);
+            setJoinQrOpen(true);
+          }}
+          onOpenShareVideo={() => setShareVideoOpen(true)}
+          onLocateMember={(loc) => {
+            setSelectedUserId(loc.userId);
+            setFocusCoords({
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+              zoom: 15,
+              nonce: Date.now(),
+            });
+            setMapViewMode('live');
+          }}
+          onCollapseToInspector={() => {
+            setMapViewMode(lastNonChatModeRef.current);
+            setRightOpen(true);
+            setInspectorTab('chat');
+          }}
+          onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
+          onOpenLightbox={(img) => setLightboxImage(img)}
+          onSelectSharedPlace={handleSelectSharedPlaceFromChat}
+        />
+      )}
+
       {/* Bottom-Center Floating Map View Mode Switcher */}
       <div
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-auto absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-1/2 z-20 flex max-w-[calc(100vw-7rem)] -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:bottom-[calc(1rem+var(--lo-safe-bottom,0px))] sm:max-w-none ${
+        className={`pointer-events-auto absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:bottom-[calc(1rem+var(--lo-safe-bottom,0px))] sm:max-w-none ${
+          mapViewMode === 'chat' ? 'max-w-[calc(100vw-1.5rem)]' : 'max-w-[calc(100vw-6.75rem)]'
+        } ${
           isTimelapseFocus ? 'translate-y-4 opacity-0 pointer-events-none [&_*]:!pointer-events-none' : ''
         }`}
       >
@@ -5781,23 +5265,35 @@ export default function HomePage() {
               ['live', 'Live', MapPin],
               ['trails', 'Trails', Route],
               ['places', 'Places', Layers],
+              ['chat', 'Chat', MessageSquare],
             ] as const
           ).map(([mode, label, Icon]) => (
             <button
               key={mode}
               type="button"
-              onClick={() => setMapViewMode(mode)}
-              className={`lo-press flex items-center gap-1 rounded-lg px-2 py-1.5 transition sm:gap-1.5 sm:px-3.5 ${
+              onClick={() => {
+                if (mode === 'chat') {
+                  openChatFocus();
+                } else {
+                  setMapViewMode(mode);
+                }
+              }}
+              className={`lo-press relative flex items-center gap-1 rounded-lg px-1.5 py-1.5 transition sm:gap-1.5 sm:px-3.5 ${
                 mapViewMode === mode
                   ? 'bg-zinc-950 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-950'
                   : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
-              {label}
+              <span>{label}</span>
+              {mode === 'chat' && mapViewMode !== 'chat' && unreadChatCount > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-bold text-white">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
             </button>
           ))}
-          {(locations.length > 0 || selfLocation) && (
+          {mapViewMode !== 'chat' && (locations.length > 0 || selfLocation) && (
             <>
               <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-zinc-700" aria-hidden="true" />
               <button
@@ -5810,7 +5306,7 @@ export default function HomePage() {
                   setMapViewMode((prev) => (prev === 'places' ? 'live' : prev));
                   setFitAllNonce((n) => n + 1);
                 }}
-                className="lo-press flex items-center gap-1 rounded-lg px-2 py-1.5 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                className="lo-press flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 sm:px-2"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Fit All</span>
@@ -5821,14 +5317,20 @@ export default function HomePage() {
       </div>
 
       {/* Mobile Portrait (< sm): Bottom-Left Progressive Disclosure Controls (GPS + Zoom + North + Map Options) */}
+      {mapViewMode !== 'chat' && (
+      <>
       <div
         ref={mobileControlsRef}
         aria-hidden={isTimelapseFocus}
         className={`pointer-events-none absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-[calc(0.75rem+var(--lo-safe-left,0px))] z-20 flex flex-col items-start gap-2 transition-all duration-300 sm:hidden ${focusFadeClass}`}
       >
         {mobileControlsOpen && (
-          <div className="lo-float-in pointer-events-auto w-[min(18rem,calc(100vw-1.5rem))] space-y-3 rounded-xl border border-zinc-200/85 bg-white/95 p-3 shadow-[0_14px_40px_rgba(9,9,11,0.16)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
-            {/* Live GPS Controls */}
+          <div className="lo-float-in pointer-events-auto max-h-[calc(100dvh-7.5rem)] w-[min(18rem,calc(100vw-1.5rem))] space-y-3 overflow-y-auto rounded-xl border border-zinc-200/85 bg-white/95 p-3 shadow-[0_14px_40px_rgba(9,9,11,0.16)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+            {mobileControlsView === 'customizations' ? (
+              renderQuickCustomizationsSubView('mobile')
+            ) : (
+              <>
+                {/* Live GPS Controls */}
             <div className="space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                 Location Beacon
@@ -5967,41 +5469,6 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Map Theme */}
-            <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {resolvedMapTheme === 'dark' ? (
-                  <Moon className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                )}
-                Theme
-              </span>
-              <div className="flex items-center gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
-                {(
-                  [
-                    ['system', 'Auto', Monitor],
-                    ['light', 'Light', Sun],
-                    ['dark', 'Dark', Moon],
-                  ] as const
-                ).map(([pref, label, Icon]) => (
-                  <button
-                    key={pref}
-                    type="button"
-                    onClick={() => handleChangeMapTheme(pref)}
-                    className={`lo-press flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                      mapThemePreference === pref
-                        ? 'bg-zinc-950 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Map Labels */}
             <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
               <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200">Labels</span>
@@ -6029,22 +5496,13 @@ export default function HomePage() {
             </div>
 
             <div className="border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileControlsOpen(false);
-                  setCustomizeTab('map');
-                  setCustomizeOpen(true);
-                }}
-                className="flex w-full items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Palette className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                  Trail &amp; Map Colors
-                </span>
-                <span className="text-[10px] text-zinc-500 dark:text-zinc-400">Customize →</span>
-              </button>
+              <CustomizationsTriggerRow
+                accentColor={resolvedInterfaceTokens.accentBg}
+                onOpen={() => setMobileControlsView('customizations')}
+              />
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -6124,8 +5582,12 @@ export default function HomePage() {
         } ${focusFadeClass}`}
       >
         {desktopMapOptionsOpen && (
-          <div className="lo-float-in pointer-events-auto w-[280px] space-y-3 rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
-            <div className="flex items-center justify-between">
+          <div className="lo-float-in pointer-events-auto max-h-[calc(100dvh-7.5rem)] w-[280px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+            {desktopControlsView === 'customizations' ? (
+              renderQuickCustomizationsSubView('desktop')
+            ) : (
+              <>
+                <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                 Map Options
               </span>
@@ -6195,41 +5657,6 @@ export default function HomePage() {
               </button>
             </div>
 
-            {/* Map Theme */}
-            <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <span className="flex items-center gap-2 text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {resolvedMapTheme === 'dark' ? (
-                  <Moon className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                ) : (
-                  <Sun className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                )}
-                Theme
-              </span>
-              <div className="flex items-center gap-0.5 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
-                {(
-                  [
-                    ['system', 'Auto', Monitor],
-                    ['light', 'Light', Sun],
-                    ['dark', 'Dark', Moon],
-                  ] as const
-                ).map(([pref, label, Icon]) => (
-                  <button
-                    key={pref}
-                    type="button"
-                    onClick={() => handleChangeMapTheme(pref)}
-                    className={`lo-press flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
-                      mapThemePreference === pref
-                        ? 'bg-zinc-950 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Map Labels */}
             <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
               <span className="flex items-center gap-2 text-xs font-medium text-zinc-800 dark:text-zinc-200">
@@ -6260,21 +5687,10 @@ export default function HomePage() {
             </div>
 
             <div className="border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setDesktopMapOptionsOpen(false);
-                  setCustomizeTab('map');
-                  setCustomizeOpen(true);
-                }}
-                className="flex w-full items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Palette className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                  Trail &amp; Map Colors
-                </span>
-                <span className="text-[10px] text-zinc-500 dark:text-zinc-400">Customize →</span>
-              </button>
+              <CustomizationsTriggerRow
+                accentColor={resolvedInterfaceTokens.accentBg}
+                onOpen={() => setDesktopControlsView('customizations')}
+              />
             </div>
 
             {/* Location Beacon Actions */}
@@ -6308,6 +5724,8 @@ export default function HomePage() {
                 </p>
               )}
             </div>
+              </>
+            )}
           </div>
         )}
 
@@ -6395,6 +5813,8 @@ export default function HomePage() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       <QrJoinModal
         open={joinQrOpen}
@@ -6531,6 +5951,14 @@ export default function HomePage() {
         }}
         onCreated={(snippet) => {
           setPickedVideoCoords(null);
+          for (const gid of snippet.groupIds) {
+            const entry = groupCacheRef.current.get(gid);
+            if (entry?.locationVideos !== undefined && !entry.locationVideos.some((v) => v.id === snippet.id)) {
+              groupCacheRef.current.patch(gid, {
+                locationVideos: [snippet, ...entry.locationVideos],
+              });
+            }
+          }
           if (activeGroup && snippet.groupIds.includes(activeGroup.id)) {
             setLocationVideos((prev) =>
               prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
@@ -6551,6 +5979,15 @@ export default function HomePage() {
         currentUserRole={session.user.role}
         onClose={() => setActiveVideoModal(null)}
         onDeleted={(snippetId) => {
+          const targetGroupIds = activeVideoModal?.snippet.groupIds ?? (activeGroup ? [activeGroup.id] : []);
+          for (const gid of targetGroupIds) {
+            const entry = groupCacheRef.current.get(gid);
+            if (entry?.locationVideos !== undefined) {
+              groupCacheRef.current.patch(gid, {
+                locationVideos: entry.locationVideos.filter((v) => v.id !== snippetId),
+              });
+            }
+          }
           setLocationVideos((prev) => prev.filter((v) => v.id !== snippetId));
           setTrailsMoments((prev) => prev.filter((v) => v.id !== snippetId));
         }}

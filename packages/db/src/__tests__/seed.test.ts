@@ -10,10 +10,13 @@ import {
   DEFAULT_DEMO_PASSWORD,
   DEFAULT_FALLBACK_CENTER,
   DEMO_ACCOUNT_IDS,
+  DEMO_GROUP_IDS,
   detectMapCenter,
   getBundledFixturesDir,
+  INTERNATIONAL_MIN_SEPARATION_METERS,
   parseSeedCliArgs,
   promptForHostAdminInput,
+  resolveInternationalHubs,
   resolveSeedAssets,
   seedDatabase,
   seedUuid,
@@ -291,20 +294,39 @@ describe('seed-core unit tests', () => {
     expect(summary.hostAdminCreated).toBe(false);
     expect(summary.hostAdmin.email).toBe('owner@real.org');
     expect(summary.demoPassword).toBe(DEFAULT_DEMO_PASSWORD);
-    expect(summary.accounts.length).toBe(6);
+    expect(summary.accounts.length).toBe(11);
+    expect(summary.groups.map((g) => g.name)).toEqual([
+      'Family Circle',
+      'Weekend Escape',
+      'Global Travels',
+    ]);
+    expect(summary.internationalHubs.map((h) => h.country)).toEqual([
+      'France',
+      'Japan',
+      'United States of America',
+      'United Kingdom',
+      'Brazil',
+    ]);
     expect(summary.redisSeeded).toBe(true);
     expect(store.has('config:resource_limits')).toBe(true);
     expect(store.has('config:log_retention')).toBe(true);
 
-    // Ensure notice + HOST_ADMIN preservation message printed
+    // Ensure notice + HOST_ADMIN preservation message + global hubs printed
     expect(outputText).toContain('Existing database detected: 2 Account(s)');
     expect(outputText).toContain('Existing HOST_ADMIN preserved: realowner (owner@real.org)');
+    expect(outputText).toContain('Global Hubs:');
 
-    // Ensure reset delete query explicitly excluded HOST_ADMIN and never upserted existing HOST_ADMIN
+    // Ensure reset delete query explicitly excluded HOST_ADMIN, included international demo users/group, and never upserted existing HOST_ADMIN
     const resetUserDelete = queries.find((q) =>
       q.sql.includes("DELETE FROM users WHERE id = ANY($1::uuid[]) AND role <> 'HOST_ADMIN'"),
     );
     expect(resetUserDelete).toBeDefined();
+    expect(resetUserDelete?.params[0]).toContain(DEMO_ACCOUNT_IDS.felix);
+    expect(resetUserDelete?.params[0]).toContain(DEMO_ACCOUNT_IDS.mateo);
+    const resetGroupDelete = queries.find((q) =>
+      q.sql.includes('DELETE FROM groups WHERE id = ANY($1::uuid[])'),
+    );
+    expect(resetGroupDelete?.params[0]).toContain(DEMO_GROUP_IDS.global);
     const userUpserts = queries.filter((q) => q.sql.includes('INSERT INTO users'));
     expect(userUpserts.every((q) => q.params[0] !== existingAdmin.id)).toBe(true);
 
@@ -317,5 +339,28 @@ describe('seed-core unit tests', () => {
       ),
     );
     expect(stat.size).toBeGreaterThan(1000);
+  });
+
+  it('swaps any international hub that overlaps the active PMTiles mapCenter', async () => {
+    const { haversineMeters } = await import('@loved-ones/shared');
+    const parisCenter = { lat: 48.8566, lon: 2.3522 };
+    const resolved = resolveInternationalHubs(parisCenter);
+    expect(resolved).toHaveLength(5);
+
+    const felix = resolved.find((h) => h.username === 'felix')!;
+    expect(felix.city).not.toBe('Paris');
+    expect(felix.swappedFromCity).toBe('Paris');
+    expect(new Set(resolved.map((h) => h.city)).size).toBe(5);
+
+    for (const hub of resolved) {
+      expect(
+        haversineMeters(parisCenter.lat, parisCenter.lon, hub.lat, hub.lon),
+      ).toBeGreaterThanOrEqual(INTERNATIONAL_MIN_SEPARATION_METERS);
+    }
+
+    const tokyoCenter = { lat: 35.6762, lon: 139.6503 };
+    const tokyoResolved = resolveInternationalHubs(tokyoCenter);
+    expect(tokyoResolved.find((h) => h.username === 'hana')?.swappedFromCity).toBe('Tokyo');
+    expect(new Set(tokyoResolved.map((h) => h.city)).size).toBe(5);
   });
 });

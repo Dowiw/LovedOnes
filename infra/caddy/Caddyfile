@@ -52,6 +52,13 @@
 		reverse_proxy auth-admin-service:4001
 	}
 
+	@realtimeMedia {
+		path /api/realtime/groups/*/attachments/* /api/realtime/groups/*/location-videos/*/stream
+	}
+	handle @realtimeMedia {
+		reverse_proxy realtime-service:4002
+	}
+
 	@realtime path /api/realtime/* /socket.io/*
 	handle @realtime {
 		encode zstd gzip
