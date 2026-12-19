@@ -13,6 +13,7 @@ import {
   DEFAULT_FUZZ_CIRCLE_COLOR,
   DEFAULT_FUZZED_HALO_COLOR,
   FUZZED_AREA_RADIUS_METERS,
+  haversineMeters,
   hexToRgba,
   isSafeAvatarUrl,
   isSafeHexColor,
@@ -45,8 +46,8 @@ import {
   CLUSTER_SPREAD_MAX_ZOOM,
   computeClusterGeoBounds,
   createCollapsedClusterElement,
+  findCountryAtCoordinates,
   formatZoomBreadcrumbLabel,
-  getPreferredGeoKindsForZoom,
   MAX_CAMERA_BREADCRUMBS,
   normalizeProtomapsPlaceKind,
   pickZoomAwareClusterLabel,
@@ -442,98 +443,90 @@ function resolveHumanLocationContext(
   return label ? { prefix: 'Located near', label } : null;
 }
 
-const GEO_KIND_MAX_RADIUS_PX: Record<'country' | 'region' | 'locality' | 'neighborhood', number> = {
-  country: 520,
-  region: 460,
-  locality: 320,
-  neighborhood: 220,
+const GEO_KIND_MAX_RADIUS_METERS: Record<
+  'country' | 'region' | 'locality' | 'neighborhood',
+  number
+> = {
+  country: 600_000,
+  region: 220_000,
+  locality: 60_000,
+  neighborhood: 12_000,
 };
 
 function queryClusterGeoCandidates(
   map: maplibregl.Map,
   lon: number,
   lat: number,
-  zoom: number,
   lang: MapLabelLanguage,
-): ClusterGeoCandidate[] {
-  if (!map.isStyleLoaded()) return [];
-  const pt = map.project([lon, lat]);
-  if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return [];
+  options?: { countryHint?: string | null; includeNonCountry?: boolean },
+): { candidates: ClusterGeoCandidate[]; localizedCountryName: string | null } {
+  const candidates: ClusterGeoCandidate[] = [];
+  if (!map.isStyleLoaded() || !map.getSource('openmaptiles')) {
+    return { candidates, localizedCountryName: null };
+  }
+
+  let sourceFeatures: ReturnType<maplibregl.Map['querySourceFeatures']>;
+  try {
+    sourceFeatures = map.querySourceFeatures('openmaptiles', {
+      sourceLayer: 'places',
+    });
+  } catch {
+    return { candidates, localizedCountryName: null };
+  }
 
   const byKey = new Map<string, ClusterGeoCandidate>();
-  const recordFeature = (
-    geom: unknown,
-    props: Record<string, unknown> | undefined,
-    sourceFallbackDist = 0,
-  ) => {
-    const label = pickFeatureLabel(props, lang);
-    const kind = normalizeProtomapsPlaceKind(props?.kind);
-    if (!label || !kind) return;
+  const countryHintLower = options?.countryHint?.trim().toLowerCase() || '';
+  const includeNonCountry = options?.includeNonCountry ?? true;
+  let localizedCountryName: string | null = null;
 
-    let dist = sourceFallbackDist;
-    if (
-      geom &&
-      typeof geom === 'object' &&
-      (geom as { type?: string }).type === 'Point' &&
-      Array.isArray((geom as { coordinates?: unknown }).coordinates)
-    ) {
-      const coords = (geom as { coordinates: unknown[] }).coordinates;
-      const fLon = Number(coords[0]);
-      const fLat = Number(coords[1]);
-      if (Number.isFinite(fLon) && Number.isFinite(fLat)) {
-        const fPt = map.project([fLon, fLat]);
-        if (Number.isFinite(fPt.x) && Number.isFinite(fPt.y)) {
-          dist = Math.hypot(fPt.x - pt.x, fPt.y - pt.y);
-        }
+  for (const f of sourceFeatures) {
+    const props = f.properties as Record<string, unknown> | undefined;
+    const kind = normalizeProtomapsPlaceKind(props?.kind);
+    if (!kind) continue;
+
+    if (kind === 'country' && countryHintLower && lang === 'local') {
+      const enName = typeof props?.['name:en'] === 'string' ? props['name:en'].trim() : '';
+      const rawName = typeof props?.name === 'string' ? props.name.trim() : '';
+      if (
+        (enName && enName.toLowerCase() === countryHintLower) ||
+        (rawName && rawName.toLowerCase() === countryHintLower)
+      ) {
+        localizedCountryName = rawName || enName || localizedCountryName;
       }
     }
 
-    if (dist > GEO_KIND_MAX_RADIUS_PX[kind]) return;
+    if (!includeNonCountry && kind !== 'country') continue;
+    if (kind === 'country' && countryHintLower) continue;
+
+    const geom = f.geometry;
+    if (
+      !geom ||
+      typeof geom !== 'object' ||
+      (geom as { type?: string }).type !== 'Point' ||
+      !Array.isArray((geom as { coordinates?: unknown }).coordinates)
+    ) {
+      continue;
+    }
+
+    const coords = (geom as { coordinates: unknown[] }).coordinates;
+    const fLon = Number(coords[0]);
+    const fLat = Number(coords[1]);
+    if (!Number.isFinite(fLon) || !Number.isFinite(fLat)) continue;
+
+    const distMeters = haversineMeters(lat, lon, fLat, fLon);
+    if (distMeters > GEO_KIND_MAX_RADIUS_METERS[kind]) continue;
+
+    const label = pickFeatureLabel(props, lang);
+    if (!label) continue;
+
     const dedupeKey = `${kind}|${label.toLowerCase()}`;
     const existing = byKey.get(dedupeKey);
-    if (!existing || dist < existing.distancePx) {
-      byKey.set(dedupeKey, { kind, label, distancePx: dist });
-    }
-  };
-
-  const activeLayers = [...CONTEXT_CITY_LAYERS, ...CONTEXT_NEIGHBORHOOD_LAYERS].filter((id) =>
-    Boolean(map.getLayer(id)),
-  );
-  const queryRadius = zoom < 9.5 ? 280 : 220;
-  if (activeLayers.length > 0) {
-    try {
-      const rendered = map.queryRenderedFeatures(
-        [
-          [pt.x - queryRadius, pt.y - queryRadius],
-          [pt.x + queryRadius, pt.y + queryRadius],
-        ],
-        { layers: activeLayers },
-      );
-      for (const f of rendered) {
-        recordFeature(f.geometry, f.properties as Record<string, unknown> | undefined);
-      }
-    } catch {
-      // Ignore transient style reload errors
+    if (!existing || distMeters < existing.distanceMeters) {
+      byKey.set(dedupeKey, { kind, label, distanceMeters: distMeters });
     }
   }
 
-  // Fallback to raw source features when label collision hides the preferred zoom-tier feature
-  const preferredTop = getPreferredGeoKindsForZoom(zoom)[0];
-  const hasTopPreferred = [...byKey.values()].some((c) => c.kind === preferredTop);
-  if (!hasTopPreferred && map.getSource('openmaptiles')) {
-    try {
-      const sourceFeatures = map.querySourceFeatures('openmaptiles', {
-        sourceLayer: 'places',
-      });
-      for (const f of sourceFeatures) {
-        recordFeature(f.geometry, f.properties as Record<string, unknown> | undefined, Number.POSITIVE_INFINITY);
-      }
-    } catch {
-      // Ignore transient tile source errors
-    }
-  }
-
-  return [...byKey.values()];
+  return { candidates: [...byKey.values()], localizedCountryName };
 }
 
 function buildPopupDetailsHtml(params: {
@@ -1058,7 +1051,6 @@ export function MapCanvas({
   const clusteredKeysRef = useRef<Set<string>>(new Set());
   const clusterPopupRef = useRef<maplibregl.Popup | null>(null);
   const cameraHistoryRef = useRef<CameraBreadcrumb[]>([]);
-  const geoLabelCacheRef = useRef<Map<string, ClusterGeoCandidate[]>>(new Map());
   const autoRevealKeyRef = useRef<string | null>(null);
   const reconcileRafRef = useRef<number | null>(null);
   const reconcileClustersRef = useRef<() => void>(() => {});
@@ -1368,25 +1360,43 @@ export function MapCanvas({
         return false;
       });
 
-    const lang = labelLanguageRef.current;
-    const zoomBucket = Math.floor(zoom);
-    const latStep = zoom < 6 ? 1 : zoom < 11 ? 0.1 : 0.01;
-    const cacheKey = `${zoomBucket}|${lang}|${Math.round(cluster.anchorLatitude / latStep)}|${Math.round(cluster.anchorLongitude / latStep)}`;
+    const canUseStreetPlace =
+      !onlyFuzzed && hasPlaceInCluster && Boolean(singlePlaceLabel?.trim()) && zoom >= 16;
+    if (canUseStreetPlace) {
+      return pickZoomAwareClusterLabel({
+        zoom,
+        fallbackLabel: cluster.summary.primaryLabel,
+        hasPlaceInCluster,
+        placeLabel: singlePlaceLabel,
+        candidates: [],
+        onlyFuzzed,
+      });
+    }
 
-    let candidates = geoLabelCacheRef.current.get(cacheKey);
-    if (!candidates && map.isStyleLoaded()) {
-      candidates = queryClusterGeoCandidates(
+    const lang = labelLanguageRef.current;
+    const countryPolygon = findCountryAtCoordinates(
+      cluster.anchorLatitude,
+      cluster.anchorLongitude,
+    );
+
+    let candidates: ClusterGeoCandidate[] = [];
+    let resolvedCountryName = countryPolygon;
+
+    const needsSourceQuery = zoom >= 6 || !countryPolygon || lang === 'local';
+    if (needsSourceQuery && map.isStyleLoaded()) {
+      const result = queryClusterGeoCandidates(
         map,
         cluster.anchorLongitude,
         cluster.anchorLatitude,
-        zoom,
         lang,
+        {
+          countryHint: countryPolygon,
+          includeNonCountry: zoom >= 6 || !countryPolygon,
+        },
       );
-      if (candidates.length > 0) {
-        if (geoLabelCacheRef.current.size >= 64) {
-          geoLabelCacheRef.current.clear();
-        }
-        geoLabelCacheRef.current.set(cacheKey, candidates);
+      candidates = result.candidates;
+      if (result.localizedCountryName) {
+        resolvedCountryName = result.localizedCountryName;
       }
     }
 
@@ -1395,7 +1405,8 @@ export function MapCanvas({
       fallbackLabel: cluster.summary.primaryLabel,
       hasPlaceInCluster,
       placeLabel: singlePlaceLabel,
-      candidates: candidates ?? [],
+      countryName: resolvedCountryName,
+      candidates,
       onlyFuzzed,
     });
   }
@@ -1873,6 +1884,11 @@ export function MapCanvas({
         }
       }
       reconcileClustersRef.current();
+    });
+    map.on('sourcedata', (ev) => {
+      if (ev.sourceId === 'openmaptiles' && ev.isSourceLoaded) {
+        scheduleReconcile();
+      }
     });
     const interruptFollowIfManual = (e: { originalEvent?: unknown }) => {
       if (e.originalEvent && followUserIdRef.current) {
@@ -3271,7 +3287,6 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    geoLabelCacheRef.current.clear();
     if (styleReadyRef.current || map.isStyleLoaded()) {
       applyMapLabelLanguage(map, labelLanguage);
     }
@@ -3376,7 +3391,6 @@ export function MapCanvas({
     if (regionsRevision <= 0 && !changed && !initialHasSecondary) return;
 
     const refreshSource = () => {
-      geoLabelCacheRef.current.clear();
       const source = map.getSource('openmaptiles') as maplibregl.VectorTileSource | undefined;
       if (source && typeof source.setUrl === 'function') {
         const revTag = `${regionsRevision}-${Date.now()}`;

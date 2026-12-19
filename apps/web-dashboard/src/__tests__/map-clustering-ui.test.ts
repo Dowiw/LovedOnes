@@ -5,6 +5,7 @@ import {
   computeAnchoredPopoverPosition,
   computeClusterGeoBounds,
   createCollapsedClusterElement,
+  findCountryAtCoordinates,
   formatClusterSectionSummary,
   formatZoomBreadcrumbLabel,
   getPreferredGeoKindsForZoom,
@@ -211,28 +212,45 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
     expect(getPreferredGeoKindsForZoom(14.5)[0]).toBe('neighborhood');
 
     const candidates = [
-      { kind: 'country' as const, label: 'Germany', distancePx: 80 },
-      { kind: 'region' as const, label: 'Brandenburg', distancePx: 40 },
-      { kind: 'locality' as const, label: 'Berlin', distancePx: 25 },
-      { kind: 'neighborhood' as const, label: 'Mitte', distancePx: 12 },
+      { kind: 'country' as const, label: 'France', distanceMeters: 180_000 },
+      { kind: 'region' as const, label: 'Brandenburg', distanceMeters: 25_000 },
+      { kind: 'locality' as const, label: 'Berlin', distanceMeters: 8_000 },
+      { kind: 'locality' as const, label: 'Potsdam', distanceMeters: 29_000 },
+      { kind: 'neighborhood' as const, label: 'Mitte', distanceMeters: 1_500 },
     ];
 
+    // Exact country polygon (Germany) always beats a neighboring country centroid (France)
     expect(
       pickZoomAwareClusterLabel({
         zoom: 4,
         fallbackLabel: 'Home Base',
         hasPlaceInCluster: true,
         placeLabel: 'Home Base',
+        countryName: 'Germany',
         candidates,
       }),
     ).toEqual({ label: 'Germany', heading: 'At Germany', isGeographic: true, kind: 'country' });
 
+    // Offline country fallback still resolves cleanly when vector tiles are absent
+    expect(
+      pickZoomAwareClusterLabel({
+        zoom: 2.5,
+        fallbackLabel: 'Home Base',
+        hasPlaceInCluster: true,
+        placeLabel: 'Home Base',
+        countryName: 'Germany',
+        candidates: [],
+      }),
+    ).toEqual({ label: 'Germany', heading: 'At Germany', isGeographic: true, kind: 'country' });
+
+    // Closest geographic locality wins in meters
     expect(
       pickZoomAwareClusterLabel({
         zoom: 12,
         fallbackLabel: 'Home Base',
         hasPlaceInCluster: true,
         placeLabel: 'Home Base',
+        countryName: 'Germany',
         candidates,
       }),
     ).toEqual({ label: 'Berlin', heading: 'At Berlin', isGeographic: true, kind: 'locality' });
@@ -243,6 +261,7 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
         fallbackLabel: 'Morning Café',
         hasPlaceInCluster: true,
         placeLabel: 'Morning Café',
+        countryName: 'Germany',
         candidates,
       }),
     ).toEqual({ label: 'Mitte', heading: 'At Mitte', isGeographic: true, kind: 'neighborhood' });
@@ -253,6 +272,7 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
         fallbackLabel: 'Morning Café',
         hasPlaceInCluster: true,
         placeLabel: 'Morning Café',
+        countryName: 'Germany',
         candidates,
       }),
     ).toEqual({ label: 'Morning Café', heading: 'At Morning Café', isGeographic: false, kind: 'place' });
@@ -264,12 +284,13 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
         fallbackLabel: 'ben',
         hasPlaceInCluster: true,
         placeLabel: 'Home Base',
+        countryName: 'Germany',
         candidates,
         onlyFuzzed: true,
       }),
     ).toEqual({ label: 'Mitte', heading: 'At Mitte', isGeographic: true, kind: 'neighborhood' });
 
-    // Without cached tiles, member fallback avoids "At alice"
+    // Without polygon match or cached tiles, member fallback avoids "At alice"
     expect(
       pickZoomAwareClusterLabel({
         zoom: 12,
@@ -278,5 +299,19 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
         candidates: [],
       }),
     ).toEqual({ label: 'alice', heading: 'alice', isGeographic: false, kind: 'fallback' });
+  });
+
+  it('resolves exact countries offline from bundled WORLD_LAND_GEOJSON polygons', () => {
+    expect(findCountryAtCoordinates(52.52, 13.405)).toBe('Germany');
+    expect(findCountryAtCoordinates(48.1351, 11.582)).toBe('Germany');
+    expect(findCountryAtCoordinates(48.8566, 2.3522)).toBe('France');
+    expect(findCountryAtCoordinates(51.5072, -0.1276)).toBe('United Kingdom');
+    expect(findCountryAtCoordinates(35.6762, 139.6503)).toBe('Japan');
+    // Longitude wrap-around
+    expect(findCountryAtCoordinates(52.52, 13.405 + 360)).toBe('Germany');
+    // Open Atlantic ocean & invalid coordinates
+    expect(findCountryAtCoordinates(45, -35)).toBeNull();
+    expect(findCountryAtCoordinates(95, 0)).toBeNull();
+    expect(findCountryAtCoordinates(Number.NaN, 13.4)).toBeNull();
   });
 });
