@@ -29,6 +29,7 @@ import {
   type TrailActivityMode,
   type UserCustomization,
 } from '@loved-ones/shared';
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { ColorPickerSheet } from './ColorPickerSheet';
 import {
   getOnboardingPalette,
@@ -481,6 +482,88 @@ export function MobileCustomizeModal({
                 )}
               </View>
 
+              {/* Map Opacity (20%–100%, default 90%, exact web parity) */}
+              <View style={s.card}>
+                <View style={s.sectionRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.sectionHeading}>Map Opacity</Text>
+                    <Text style={s.hintText}>
+                      Blend the base map softly with your theme canvas
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      s.fieldLabel,
+                      { fontVariant: ['tabular-nums'], fontSize: 13 },
+                    ]}
+                  >
+                    {Math.round(customization.visualStyle.mapOpacity)}%
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    height: 6,
+                    borderRadius: 999,
+                    backgroundColor: ui.surfaceChip,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <View
+                    style={{
+                      height: '100%',
+                      width: `${Math.max(20, Math.min(100, customization.visualStyle.mapOpacity))}%`,
+                      backgroundColor: tokens.accentBg,
+                      borderRadius: 999,
+                    }}
+                  />
+                </View>
+
+                <View style={s.stepRow}>
+                  {([-10, -5, 5, 10] as const).map((delta) => (
+                    <TouchableOpacity
+                      key={delta}
+                      style={s.stepBtn}
+                      onPress={() =>
+                        onUpdate((prev) => ({
+                          ...prev,
+                          visualStyle: {
+                            ...prev.visualStyle,
+                            mapOpacity: Math.max(
+                              20,
+                              Math.min(100, Math.round(prev.visualStyle.mapOpacity + delta)),
+                            ),
+                          },
+                        }))
+                      }
+                    >
+                      <Text style={s.stepBtnText}>{delta > 0 ? `+${delta}%` : `${delta}%`}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity
+                    style={[
+                      s.stepBtn,
+                      customization.visualStyle.mapOpacity === 90 && s.miniPillActive,
+                    ]}
+                    onPress={() =>
+                      onUpdate((prev) => ({
+                        ...prev,
+                        visualStyle: { ...prev.visualStyle, mapOpacity: 90 },
+                      }))
+                    }
+                  >
+                    <Text
+                      style={[
+                        s.stepBtnText,
+                        customization.visualStyle.mapOpacity === 90 && s.miniPillTextActive,
+                      ]}
+                    >
+                      90%
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
               {/* Progressive Disclosure: Visual Style */}
               <View style={s.card}>
                 <TouchableOpacity
@@ -494,7 +577,11 @@ export function MobileCustomizeModal({
                       {customization.visualStyle.density}
                     </Text>
                   </View>
-                  <Text style={s.expandText}>{visualStyleExpanded ? 'Hide ▲' : 'Show ▼'}</Text>
+                  {visualStyleExpanded ? (
+                    <ChevronUp size={16} color={ui.inkMuted} />
+                  ) : (
+                    <ChevronDown size={16} color={ui.inkMuted} />
+                  )}
                 </TouchableOpacity>
 
                 {visualStyleExpanded && (
