@@ -623,7 +623,7 @@ export function CustomizeAppearanceModal({
                   </div>
                 </div>
                 <span className="font-mono text-[11px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">
-                  {Math.round(customization.visualStyle.mapOpacity ?? 100)}%
+                  {Math.round(customization.visualStyle.mapOpacity ?? 90)}%
                 </span>
               </div>
               <input
@@ -632,7 +632,7 @@ export function CustomizeAppearanceModal({
                 max={100}
                 step={5}
                 aria-label="Map opacity"
-                value={customization.visualStyle.mapOpacity ?? 100}
+                value={customization.visualStyle.mapOpacity ?? 90}
                 onChange={(e) => {
                   const mapOpacity = Number(e.target.value);
                   onUpdate((prev) => ({

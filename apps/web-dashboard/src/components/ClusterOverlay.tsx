@@ -28,6 +28,7 @@ interface ClusterOverlayProps {
   itemMetaMap: ReadonlyMap<string, ClusterItemDisplayMeta>;
   cameraHistory: readonly CameraBreadcrumb[];
   onBackCamera: () => void;
+  onDismissBackBreadcrumb?: () => void;
   onSelectItem: (item: ClusterableMapItem) => void;
   onCloseCluster: () => void;
   popoverRef?: RefObject<HTMLDivElement | null>;
@@ -109,6 +110,7 @@ export function ClusterOverlay({
   itemMetaMap,
   cameraHistory,
   onBackCamera,
+  onDismissBackBreadcrumb,
   onSelectItem,
   onCloseCluster,
   popoverRef,
@@ -118,6 +120,7 @@ export function ClusterOverlay({
   const [collapsedSections, setCollapsedSections] = useState<Set<MapClusterItemKind>>(
     () => new Set(),
   );
+  const [isBackHovered, setIsBackHovered] = useState(false);
   const internalPopoverRef = useRef<HTMLDivElement | null>(null);
   const activePopoverRef = popoverRef ?? internalPopoverRef;
 
@@ -140,6 +143,24 @@ export function ClusterOverlay({
 
   const topBreadcrumb =
     cameraHistory.length > 0 ? cameraHistory[cameraHistory.length - 1] : null;
+  const topBreadcrumbKey = topBreadcrumb
+    ? `${topBreadcrumb.label}:${topBreadcrumb.zoom}:${topBreadcrumb.center[0]}:${topBreadcrumb.center[1]}`
+    : null;
+
+  useEffect(() => {
+    if (!topBreadcrumbKey) {
+      setIsBackHovered(false);
+    }
+  }, [topBreadcrumbKey]);
+
+  // Auto-dismiss the floating "Back to <label>" breadcrumb if ignored for 5 seconds.
+  useEffect(() => {
+    if (!topBreadcrumbKey || !onDismissBackBreadcrumb || isBackHovered) return;
+    const timer = window.setTimeout(() => {
+      onDismissBackBreadcrumb();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [topBreadcrumbKey, isBackHovered, onDismissBackBreadcrumb]);
 
   const isPhone = containerSize.width > 0 && containerSize.width < 640;
   const groups = openCluster ? groupClusterItemsBySection(openCluster.items) : [];
@@ -209,6 +230,10 @@ export function ClusterOverlay({
         <div className="pointer-events-auto absolute bottom-[calc(4.5rem+var(--lo-safe-bottom,0px))] left-1/2 -translate-x-1/2 sm:bottom-[calc(4.75rem+var(--lo-safe-bottom,0px))]">
           <button
             type="button"
+            onPointerEnter={() => setIsBackHovered(true)}
+            onPointerLeave={() => setIsBackHovered(false)}
+            onFocus={() => setIsBackHovered(true)}
+            onBlur={() => setIsBackHovered(false)}
             onClick={(e) => {
               e.stopPropagation();
               onBackCamera();
@@ -350,6 +375,10 @@ export function ClusterOverlay({
               {topBreadcrumb ? (
                 <button
                   type="button"
+                  onPointerEnter={() => setIsBackHovered(true)}
+                  onPointerLeave={() => setIsBackHovered(false)}
+                  onFocus={() => setIsBackHovered(true)}
+                  onBlur={() => setIsBackHovered(false)}
                   onClick={(e) => {
                     e.stopPropagation();
                     onBackCamera();

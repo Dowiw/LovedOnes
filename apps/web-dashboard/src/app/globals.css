@@ -237,7 +237,7 @@ html.dark * {
 }
 
 .lo-map-canvas .maplibregl-canvas {
-  opacity: var(--lo-map-opacity, 1);
+  opacity: var(--lo-map-opacity, 0.9);
   transition: opacity 150ms ease;
 }
 

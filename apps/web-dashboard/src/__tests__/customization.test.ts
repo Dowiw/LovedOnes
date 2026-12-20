@@ -53,6 +53,7 @@ describe('per-user web customization storage & CSS variable sync', () => {
       };
 
       expect(readUserCustomization(null)).toEqual(DEFAULT_USER_CUSTOMIZATION);
+      expect(DEFAULT_USER_CUSTOMIZATION.visualStyle.mapOpacity).toBe(90);
 
       const userAPrefs = persistUserCustomization('user-a', {
         ...DEFAULT_USER_CUSTOMIZATION,
@@ -88,6 +89,7 @@ describe('per-user web customization storage & CSS variable sync', () => {
       expect(signedOutPrefs).toEqual(DEFAULT_USER_CUSTOMIZATION);
       applyDocumentCustomization(signedOutPrefs, 'dark');
       expect(root.dataset.loCustomTheme).toBe('off');
+      expect(cssProps.get('--lo-map-opacity')).toBe('0.9');
     } finally {
       (globalThis as unknown as { window: unknown }).window = origWindow;
       (globalThis as unknown as { document: unknown }).document = origDocument;

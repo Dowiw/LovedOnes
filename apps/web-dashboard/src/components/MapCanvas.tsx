@@ -1535,6 +1535,12 @@ export function MapCanvas({
   }
   closeOpenClusterRef.current = closeOpenCluster;
 
+  const handleDismissBackBreadcrumb = useCallback((): void => {
+    if (cameraHistoryRef.current.length === 0) return;
+    cameraHistoryRef.current = [];
+    setCameraHistory([]);
+  }, []);
+
   function handleBackCamera(): void {
     const map = mapRef.current;
     const prev = cameraHistoryRef.current[cameraHistoryRef.current.length - 1];
@@ -3868,6 +3874,7 @@ export function MapCanvas({
         itemMetaMap={openClusterView?.metaMap ?? new Map()}
         cameraHistory={cameraHistory}
         onBackCamera={handleBackCamera}
+        onDismissBackBreadcrumb={handleDismissBackBreadcrumb}
         onSelectItem={handleSelectClusterItem}
         onCloseCluster={closeOpenCluster}
         popoverRef={openPopoverElRef}

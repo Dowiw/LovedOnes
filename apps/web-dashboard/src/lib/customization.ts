@@ -89,7 +89,7 @@ export function applyDocumentCustomization(
   style.setProperty('--lo-blur-px', prefs.visualStyle.glassBlur ? '20px' : '0px');
   style.setProperty(
     '--lo-map-opacity',
-    String(Math.min(100, Math.max(20, prefs.visualStyle.mapOpacity ?? 100)) / 100),
+    String(Math.min(100, Math.max(20, prefs.visualStyle.mapOpacity ?? 90)) / 100),
   );
 
   root.dataset.loCustomTheme = tokens.isDefaultMonochrome ? 'off' : 'on';
