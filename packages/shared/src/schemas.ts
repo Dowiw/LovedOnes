@@ -657,7 +657,7 @@ export const CreateLocationVideoSnippetSchema = z.object({
   placeId: z.string().uuid().nullable().optional(),
   locationLabel: z.string().trim().max(120).nullable().optional(),
   caption: z.string().trim().max(280).nullable().optional(),
-  durationMs: z.number().int().min(1).max(60_000).default(1000),
+  durationMs: z.number().int().min(0).max(60_000).default(0),
   recordedAt: z.string().datetime({ offset: true }).optional(),
   groupIds: z.array(z.string().uuid()).min(1).max(50),
 });

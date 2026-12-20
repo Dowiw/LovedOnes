@@ -5217,11 +5217,10 @@ export default function HomePage() {
       )}
 
       {/* Bottom-Center Floating Map View Mode Switcher */}
+      {mapViewMode !== 'chat' && (
       <div
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-auto absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:bottom-[calc(1rem+var(--lo-safe-bottom,0px))] sm:max-w-none ${
-          mapViewMode === 'chat' ? 'max-w-[calc(100vw-1.5rem)]' : 'max-w-[calc(100vw-6.75rem)]'
-        } ${
+        className={`pointer-events-auto absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-1/2 z-30 flex max-w-[calc(100vw-6.75rem)] -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:bottom-[calc(1rem+var(--lo-safe-bottom,0px))] sm:max-w-none ${
           isTimelapseFocus ? 'translate-y-4 opacity-0 pointer-events-none [&_*]:!pointer-events-none' : ''
         }`}
       >
@@ -5255,14 +5254,14 @@ export default function HomePage() {
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{label}</span>
-              {mode === 'chat' && mapViewMode !== 'chat' && unreadChatCount > 0 && (
+              {mode === 'chat' && unreadChatCount > 0 && (
                 <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-bold text-white">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
             </button>
           ))}
-          {mapViewMode !== 'chat' && (locations.length > 0 || selfLocation) && (
+          {(locations.length > 0 || selfLocation) && (
             <>
               <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-zinc-700" aria-hidden="true" />
               <button
@@ -5284,6 +5283,7 @@ export default function HomePage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Mobile Portrait (< sm): Bottom-Left Progressive Disclosure Controls (GPS + Zoom + North + Map Options) */}
       {mapViewMode !== 'chat' && (

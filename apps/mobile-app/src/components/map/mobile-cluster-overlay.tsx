@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ArrowLeft, ChevronDown, ChevronUp, MapPin, Play, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, ChevronDown, ChevronUp, MapPin, Play, X } from 'lucide-react-native';
 import {
   isSafeAvatarUrl,
   isSafeHexColor,
@@ -108,6 +108,7 @@ function ItemThumb({
   }
 
   if (item.kind === 'video') {
+    const isPhoto = meta?.badge === 'Photo';
     return (
       <View
         style={[
@@ -121,7 +122,11 @@ function ItemThumb({
           },
         ]}
       >
-        <Play size={12} color="#ffffff" fill="#ffffff" />
+        {isPhoto ? (
+          <Camera size={12} color="#ffffff" strokeWidth={2.2} />
+        ) : (
+          <Play size={12} color="#ffffff" fill="#ffffff" />
+        )}
       </View>
     );
   }

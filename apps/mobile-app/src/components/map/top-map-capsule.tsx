@@ -24,7 +24,6 @@ import {
   Shield,
   User,
   Users,
-  Video,
   X,
 } from 'lucide-react-native';
 import { isSafeAvatarUrl, type GroupRole, type PrivacyMode } from '@loved-ones/shared';
@@ -65,7 +64,6 @@ export interface TopMapCapsuleProps {
   onCreateGroup: (name: string) => Promise<void>;
   onChangePrivacy: (mode: PrivacyMode) => void;
   onOpenJoinQr: () => void;
-  onOpenShareVideo: () => void;
   onOpenOfflineMaps: () => void;
   onOpenShareLinks: () => void;
   onOpenLocationPermission: () => void;
@@ -103,7 +101,6 @@ export function TopMapCapsule({
   onCreateGroup,
   onChangePrivacy,
   onOpenJoinQr,
-  onOpenShareVideo,
   onOpenOfflineMaps,
   onOpenShareLinks,
   onOpenLocationPermission,
@@ -230,24 +227,6 @@ export function TopMapCapsule({
         </Pressable>
 
         <View style={styles.rightActions}>
-          {activeGroup && activeGroup.myRole !== 'SPECTATOR' && (
-            <Pressable
-              testID="capsule-video-btn"
-              onPress={onOpenShareVideo}
-              accessibilityRole="button"
-              accessibilityLabel="Share location video moment"
-              style={({ pressed }) => [
-                styles.capsuleIconBtn,
-                {
-                  borderRadius: tokens.radius.control,
-                  backgroundColor: pressed ? tokens.trackBg : 'transparent',
-                },
-              ]}
-            >
-              <Video size={16} color={tokens.palette.inkSubtle} strokeWidth={2.1} />
-            </Pressable>
-          )}
-
           <Pressable
             testID="capsule-menu-btn"
             onPress={onToggleMenu}

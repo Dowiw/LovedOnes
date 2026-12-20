@@ -263,7 +263,7 @@ export function MessengerFocusView({
   return (
     <section
       aria-label="Full-focus group chat"
-      className="lo-float-in pointer-events-auto absolute inset-0 z-20 flex flex-col bg-zinc-50/96 pb-[calc(4.15rem+var(--lo-safe-bottom,0px))] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-xl dark:bg-zinc-950/96 sm:pb-[calc(4.5rem+var(--lo-safe-bottom,0px))]"
+      className="lo-float-in pointer-events-auto absolute inset-0 z-20 flex flex-col bg-zinc-50/96 pb-[var(--lo-safe-bottom,0px)] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-xl dark:bg-zinc-950/96"
     >
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <aside className="hidden w-64 shrink-0 border-r border-zinc-200/80 bg-white/85 dark:border-zinc-800 dark:bg-zinc-900/75 md:flex md:flex-col lg:w-72">

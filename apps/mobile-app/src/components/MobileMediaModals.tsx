@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,8 +15,21 @@ import {
   View,
 } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import {
+  CameraView,
+  useCameraPermissions,
+  useMicrophonePermissions,
+  type CameraMode,
+  type CameraType,
+} from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import {
+  Image as ImageIcon,
+  MapPin,
+  SwitchCamera,
+  X,
+} from 'lucide-react-native';
 import type {
   GroupPlace,
   GroupRole,
@@ -304,15 +320,24 @@ export function MobileLocationVideoPlayerModal({
               )}
               <TouchableOpacity
                 onPress={onClose}
-                style={[styles.doneBtn, { backgroundColor: ui.surfaceChip }]}
+                accessibilityLabel="Close moment"
+                style={[styles.doneBtn, { backgroundColor: ui.errorBg }]}
               >
-                <Text style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>Close</Text>
+                <X size={16} color={ui.errorText} />
               </TouchableOpacity>
             </View>
           </View>
 
           <View style={styles.videoBox}>
-            <MobileVideoPlayerBody uri={streamUri} accessToken={accessToken} />
+            {snippet.mimeType.startsWith('image/') ? (
+              <Image
+                source={{ uri: streamUri, headers: { Authorization: `Bearer ${accessToken}` } }}
+                resizeMode="contain"
+                style={styles.videoPlayerView}
+              />
+            ) : (
+              <MobileVideoPlayerBody uri={streamUri} accessToken={accessToken} />
+            )}
           </View>
 
           {(snippet.caption || fromStory || error) && (
@@ -333,6 +358,39 @@ export function MobileLocationVideoPlayerModal({
     </Modal>
   );
 }
+
+function MomentPreviewVideo({ uri }: { uri: string }) {
+  const player = useVideoPlayer({ uri }, (p) => {
+    p.loop = true;
+    p.play();
+  });
+
+  return (
+    <VideoView
+      player={player}
+      style={StyleSheet.absoluteFill}
+      contentFit="cover"
+      nativeControls={false}
+    />
+  );
+}
+
+interface CapturedMomentAsset {
+  kind: 'photo' | 'video';
+  uri: string;
+  name: string;
+  mimeType: string;
+  durationMs: number;
+}
+
+function formatRecordingClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+const HOLD_TO_RECORD_MS = 260;
 
 export function MobileShareVideoModal({
   visible,
@@ -374,30 +432,66 @@ export function MobileShareVideoModal({
     [shareableGroups],
   );
 
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [micPermission, requestMicPermission] = useMicrophonePermissions();
+  const cameraRef = useRef<CameraView | null>(null);
+  const [cameraFacing, setCameraFacing] = useState<CameraType>('back');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('picture');
+  const [cameraReady, setCameraReady] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [capturing, setCapturing] = useState(false);
+
+  const cameraReadyWaiterRef = useRef<(() => void) | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingActiveRef = useRef(false);
+  const holdTriggeredRef = useRef(false);
+  const pressReleasedBeforeStartRef = useRef(false);
+  const recordStartedAtRef = useRef(0);
+  const shutterScaleAnim = useRef(new Animated.Value(1)).current;
+
   const [locationSource, setLocationSource] = useState<'gps' | 'map' | 'place'>('gps');
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>('');
   const [locationLabel, setLocationLabel] = useState('');
   const [caption, setCaption] = useState('');
-
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [selectionMode, setSelectionMode] = useState<'all' | 'custom'>('all');
-
-  const [videoAsset, setVideoAsset] = useState<{
-    uri: string;
-    name: string;
-    mimeType: string;
-    durationMs: number;
-  } | null>(null);
+  const [capturedAsset, setCapturedAsset] = useState<CapturedMomentAsset | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      if (holdTimerRef.current) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      if (recordTimerRef.current) {
+        clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (recordingActiveRef.current) {
+        try {
+          cameraRef.current?.stopRecording();
+        } catch {
+          // ignore
+        }
+        recordingActiveRef.current = false;
+      }
+      setIsRecording(false);
+      setRecordingSeconds(0);
+      setCameraReady(false);
+      return;
+    }
     setError(null);
     void loadCachedVideoShareGroups(shareableGroupIds, activeGroupId).then((pref) => {
       setSelectionMode(pref.mode);
       setSelectedGroupIds(pref.groupIds);
     });
+    if (cameraPermission && !cameraPermission.granted && cameraPermission.canAskAgain) {
+      void requestCameraPermission();
+    }
   }, [visible, shareableGroupIds, activeGroupId]);
 
   useEffect(() => {
@@ -411,6 +505,31 @@ export function MobileShareVideoModal({
       if (!selectedPlaceId) setSelectedPlaceId(places[0]!.id);
     }
   }, [visible, pickedCoords, selfCoord, places]);
+
+  const handleCameraReady = useCallback(() => {
+    setCameraReady(true);
+    const waiter = cameraReadyWaiterRef.current;
+    if (waiter) {
+      cameraReadyWaiterRef.current = null;
+      waiter();
+    }
+  }, []);
+
+  const waitForCameraReady = useCallback(
+    (timeoutMs = 2200) =>
+      new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          cameraReadyWaiterRef.current = null;
+          resolve();
+        };
+        cameraReadyWaiterRef.current = finish;
+        setTimeout(finish, timeoutMs);
+      }),
+    [],
+  );
 
   const isAllSelected =
     shareableGroupIds.length > 0 &&
@@ -437,52 +556,206 @@ export function MobileShareVideoModal({
     });
   };
 
-  const pickVideo = async (fromCamera: boolean) => {
+  const pickFromGallery = async () => {
     setError(null);
     try {
-      const perm = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        setError(fromCamera ? 'Camera permission denied.' : 'Media library permission denied.');
+        setError('Media library permission denied.');
         return;
       }
-      const res = fromCamera
-        ? await ImagePicker.launchCameraAsync({
-            mediaTypes: ['videos'],
-            videoMaxDuration: 60,
-            quality: 0.7,
-          })
-        : await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['videos'],
-            videoMaxDuration: 60,
-            quality: 0.7,
-          });
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        videoMaxDuration: 60,
+        quality: 0.85,
+      });
       if (res.canceled || !res.assets?.length) return;
       const asset = res.assets[0]!;
-      const durationMs =
-        typeof asset.duration === 'number' && asset.duration > 0
-          ? Math.min(60_000, Math.round(asset.duration))
-          : 1000;
-      const name = asset.fileName || `moment-${Date.now()}.mp4`;
-      const mimeType = asset.mimeType || (name.endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
-      setVideoAsset({
-        uri: asset.uri,
-        name,
-        mimeType,
-        durationMs,
-      });
+      const isVideo =
+        asset.type === 'video' || (asset.mimeType?.startsWith('video/') ?? false);
+      if (isVideo) {
+        const durationMs =
+          typeof asset.duration === 'number' && asset.duration > 0
+            ? Math.min(60_000, Math.round(asset.duration))
+            : 1000;
+        const name = asset.fileName || `moment-${Date.now()}.mp4`;
+        const mimeType =
+          asset.mimeType || (name.endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
+        setCapturedAsset({
+          kind: 'video',
+          uri: asset.uri,
+          name,
+          mimeType,
+          durationMs,
+        });
+      } else {
+        const name = asset.fileName || `moment-${Date.now()}.jpg`;
+        const mimeType = asset.mimeType || 'image/jpeg';
+        setCapturedAsset({
+          kind: 'photo',
+          uri: asset.uri,
+          name,
+          mimeType,
+          durationMs: 0,
+        });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to select video');
+      setError(err instanceof Error ? err.message : 'Unable to select media');
+    }
+  };
+
+  const takePhoto = async () => {
+    if (!cameraRef.current || capturing || recordingActiveRef.current) return;
+    setError(null);
+    setCapturing(true);
+    try {
+      if (cameraMode !== 'picture') {
+        setCameraReady(false);
+        setCameraMode('picture');
+        await waitForCameraReady(1800);
+      }
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.85,
+        skipProcessing: false,
+      });
+      if (photo?.uri) {
+        setCapturedAsset({
+          kind: 'photo',
+          uri: photo.uri,
+          name: `moment-${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+          durationMs: 0,
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to capture photo');
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  const startVideoRecording = async () => {
+    if (!cameraRef.current || recordingActiveRef.current) return;
+    setError(null);
+    if (micPermission && !micPermission.granted && micPermission.canAskAgain) {
+      await requestMicPermission().catch(() => null);
+    }
+    if (cameraMode !== 'video') {
+      setCameraReady(false);
+      setCameraMode('video');
+      await waitForCameraReady(2200);
+    }
+    if (pressReleasedBeforeStartRef.current || !cameraRef.current) {
+      setCameraMode('picture');
+      return;
+    }
+
+    recordingActiveRef.current = true;
+    recordStartedAtRef.current = Date.now();
+    setIsRecording(true);
+    setRecordingSeconds(0);
+    Animated.spring(shutterScaleAnim, {
+      toValue: 1.22,
+      friction: 6,
+      tension: 160,
+      useNativeDriver: true,
+    }).start();
+
+    recordTimerRef.current = setInterval(() => {
+      setRecordingSeconds((Date.now() - recordStartedAtRef.current) / 1000);
+    }, 150);
+
+    try {
+      const video = await cameraRef.current.recordAsync({ maxDuration: 60 });
+      const elapsedMs = Math.min(
+        60_000,
+        Math.max(1000, Math.round(Date.now() - recordStartedAtRef.current)),
+      );
+      if (video?.uri) {
+        const mimeType =
+          video.uri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4';
+        setCapturedAsset({
+          kind: 'video',
+          uri: video.uri,
+          name: `moment-${Date.now()}.${mimeType === 'video/quicktime' ? 'mov' : 'mp4'}`,
+          mimeType,
+          durationMs: elapsedMs,
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record video');
+    } finally {
+      recordingActiveRef.current = false;
+      setIsRecording(false);
+      setRecordingSeconds(0);
+      if (recordTimerRef.current) {
+        clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      Animated.spring(shutterScaleAnim, {
+        toValue: 1,
+        friction: 6,
+        tension: 160,
+        useNativeDriver: true,
+      }).start();
+      setCameraMode('picture');
+    }
+  };
+
+  const handleShutterPressIn = () => {
+    if (capturing) return;
+    holdTriggeredRef.current = false;
+    pressReleasedBeforeStartRef.current = false;
+    Animated.timing(shutterScaleAnim, {
+      toValue: 0.92,
+      duration: 120,
+      useNativeDriver: true,
+    }).start();
+    holdTimerRef.current = setTimeout(() => {
+      holdTriggeredRef.current = true;
+      void startVideoRecording();
+    }, HOLD_TO_RECORD_MS);
+  };
+
+  const handleShutterPressOut = () => {
+    pressReleasedBeforeStartRef.current = true;
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (recordingActiveRef.current) {
+      try {
+        cameraRef.current?.stopRecording();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    Animated.spring(shutterScaleAnim, {
+      toValue: 1,
+      friction: 6,
+      tension: 180,
+      useNativeDriver: true,
+    }).start();
+    if (!holdTriggeredRef.current) {
+      void takePhoto();
     }
   };
 
   const resolvedLoc = (() => {
     if (locationSource === 'gps' && selfCoord) {
-      return { latitude: selfCoord[1], longitude: selfCoord[0], placeId: null as string | null };
+      return {
+        latitude: selfCoord[1],
+        longitude: selfCoord[0],
+        placeId: null as string | null,
+      };
     }
     if (locationSource === 'map' && pickedCoords) {
-      return { latitude: pickedCoords.latitude, longitude: pickedCoords.longitude, placeId: null as string | null };
+      return {
+        latitude: pickedCoords.latitude,
+        longitude: pickedCoords.longitude,
+        placeId: null as string | null,
+      };
     }
     if (locationSource === 'place' && selectedPlaceId) {
       const p = places.find((item) => item.id === selectedPlaceId);
@@ -492,8 +765,8 @@ export function MobileShareVideoModal({
   })();
 
   const handleSubmit = async () => {
-    if (!videoAsset) {
-      setError('Record or choose a video clip first.');
+    if (!capturedAsset) {
+      setError('Capture or choose a photo or video first.');
       return;
     }
     if (!resolvedLoc) {
@@ -515,7 +788,7 @@ export function MobileShareVideoModal({
       const parameters: Record<string, string> = {
         latitude: String(resolvedLoc.latitude),
         longitude: String(resolvedLoc.longitude),
-        durationMs: String(videoAsset.durationMs),
+        durationMs: String(capturedAsset.kind === 'photo' ? 0 : capturedAsset.durationMs),
         groupIds: JSON.stringify(selectedGroupIds),
         recordedAt: new Date().toISOString(),
       };
@@ -529,16 +802,16 @@ export function MobileShareVideoModal({
       }>({
         url: `${serverUrl}/api/realtime/location-videos`,
         accessToken,
-        fileUri: videoAsset.uri,
+        fileUri: capturedAsset.uri,
         fieldName: 'video',
-        mimeType: videoAsset.mimeType,
+        mimeType: capturedAsset.mimeType,
         parameters,
       });
       const body = res.body ?? {};
       if (!res.ok || !body.snippet) {
         throw new Error(body.error || `Upload failed (HTTP ${res.status})`);
       }
-      setVideoAsset(null);
+      setCapturedAsset(null);
       setCaption('');
       setLocationLabel('');
       onCreated(body.snippet);
@@ -551,245 +824,410 @@ export function MobileShareVideoModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: ui.canvas,
-          paddingTop: Math.max(topInset + 8, 44),
-          paddingBottom: Math.max(bottomInset, 16),
-        }}
-      >
-        <View style={[styles.shareHeader, { borderBottomColor: ui.border }]}>
-          <Text style={{ color: ui.ink, fontSize: 17, fontFamily: APP_FONTS.bold }}>
-            Share Location Video Moment
-          </Text>
-          <TouchableOpacity
-            onPress={onClose}
-            style={[styles.doneBtn, { backgroundColor: ui.surfaceChip }]}
-          >
-            <Text style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+      <View style={styles.storyRoot}>
+        {capturedAsset ? (
+          /* Preview & Share Overlay Stage */
+          <View style={styles.storyRoot}>
+            {capturedAsset.kind === 'photo' ? (
+              <Image
+                source={{ uri: capturedAsset.uri }}
+                resizeMode="cover"
+                style={StyleSheet.absoluteFill}
+              />
+            ) : (
+              <MomentPreviewVideo uri={capturedAsset.uri} />
+            )}
 
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <TouchableOpacity
-              onPress={() => void pickVideo(true)}
-              style={[styles.pickVideoBtn, { backgroundColor: ui.surface, borderColor: ui.border }]}
-            >
-              <Text style={{ color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold }}>
-                Record Video (≤60s)
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => void pickVideo(false)}
-              style={[styles.pickVideoBtn, { backgroundColor: ui.surface, borderColor: ui.border }]}
-            >
-              <Text style={{ color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold }}>
-                Choose from Library
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {videoAsset && (
+            <View style={styles.storyTopScrim} pointerEvents="box-none" />
             <View
-              style={{
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: ui.border,
-                backgroundColor: ui.surface,
-                padding: 10,
-              }}
-            >
-              <Text numberOfLines={1} style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold }}>
-                Selected: {videoAsset.name} ({Math.max(1, Math.round(videoAsset.durationMs / 1000))}s)
-              </Text>
-            </View>
-          )}
-
-          <Text style={[styles.sectionLabel, { color: ui.inkMuted }]}>LOCATION PIN</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TouchableOpacity
-              disabled={!selfCoord}
-              onPress={() => setLocationSource('gps')}
               style={[
-                styles.locChip,
-                {
-                  backgroundColor: locationSource === 'gps' ? ui.ctaBg : ui.surfaceChip,
-                  opacity: selfCoord ? 1 : 0.45,
-                },
+                styles.storyTopBar,
+                { paddingTop: Math.max(topInset + 8, 22) },
               ]}
+              pointerEvents="box-none"
             >
-              <Text style={{ color: locationSource === 'gps' ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>
-                My GPS
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                setLocationSource('map');
-                onStartPickOnMap();
-              }}
-              style={[
-                styles.locChip,
-                { backgroundColor: locationSource === 'map' ? ui.ctaBg : ui.surfaceChip },
-              ]}
-            >
-              <Text style={{ color: locationSource === 'map' ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>
-                Tap Map
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              disabled={places.length === 0}
-              onPress={() => {
-                setLocationSource('place');
-                if (!selectedPlaceId && places[0]) setSelectedPlaceId(places[0].id);
-              }}
-              style={[
-                styles.locChip,
-                {
-                  backgroundColor: locationSource === 'place' ? ui.ctaBg : ui.surfaceChip,
-                  opacity: places.length > 0 ? 1 : 0.45,
-                },
-              ]}
-            >
-              <Text style={{ color: locationSource === 'place' ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>
-                Place
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {locationSource === 'gps' && selfCoord && (
-            <Text style={{ color: ui.inkMuted, fontSize: 12 }}>
-              GPS: {selfCoord[1].toFixed(5)}, {selfCoord[0].toFixed(5)}
-            </Text>
-          )}
-          {locationSource === 'map' && (
-            <Text style={{ color: ui.inkMuted, fontSize: 12 }}>
-              {pickedCoords
-                ? `Pinned: ${pickedCoords.latitude.toFixed(5)}, ${pickedCoords.longitude.toFixed(5)}`
-                : 'Tap "Tap Map" above to choose coordinates on the map.'}
-            </Text>
-          )}
-          {locationSource === 'place' && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {places.map((p) => {
-                const active = selectedPlaceId === p.id;
-                return (
-                  <TouchableOpacity
-                    key={p.id}
-                    onPress={() => setSelectedPlaceId(p.id)}
-                    style={[
-                      styles.groupChip,
-                      {
-                        backgroundColor: active ? ui.ctaBg : ui.surfaceChip,
-                        borderColor: active ? ui.ctaBg : ui.border,
-                      },
-                    ]}
-                  >
-                    <Text style={{ color: active ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold }}>
-                      {p.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
-
-          <TextInput
-            value={locationLabel}
-            onChangeText={setLocationLabel}
-            placeholder="Location label (optional)"
-            placeholderTextColor={ui.placeholder}
-            style={[
-              styles.textInput,
-              { backgroundColor: ui.surface, borderColor: ui.border, color: ui.ink },
-            ]}
-          />
-          <TextInput
-            value={caption}
-            onChangeText={setCaption}
-            placeholder="Caption (optional)"
-            placeholderTextColor={ui.placeholder}
-            style={[
-              styles.textInput,
-              { backgroundColor: ui.surface, borderColor: ui.border, color: ui.ink },
-            ]}
-          />
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={[styles.sectionLabel, { color: ui.inkMuted }]}>
-              SHARE WITH GROUPS ({selectedGroupIds.length}/{shareableGroupIds.length})
-            </Text>
-            {shareableGroups.length > 0 && (
               <TouchableOpacity
-                onPress={toggleSelectAll}
+                onPress={() => {
+                  setCapturedAsset(null);
+                  setError(null);
+                }}
+                accessibilityLabel="Retake moment"
+                style={styles.storyCircleBtn}
+              >
+                <X size={20} color="#fb7185" strokeWidth={2.3} />
+              </TouchableOpacity>
+              <View style={styles.storyBadgePill}>
+                <Text style={styles.storyBadgeText}>
+                  {capturedAsset.kind === 'photo'
+                    ? 'Photo Moment'
+                    : `${Math.max(1, Math.round(capturedAsset.durationMs / 1000))}s Video`}
+                </Text>
+              </View>
+              <View style={{ width: 42 }} />
+            </View>
+
+            <KeyboardAvoidingView
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+              style={styles.storyPreviewBottomWrap}
+              pointerEvents="box-none"
+            >
+              <View
                 style={[
-                  styles.selectAllBtn,
-                  { backgroundColor: isAllSelected ? ui.ctaBg : ui.surfaceChip },
+                  styles.storyShareSheet,
+                  { paddingBottom: Math.max(bottomInset + 10, 18) },
                 ]}
               >
-                <Text
-                  style={{
-                    color: isAllSelected ? ui.ctaText : ui.ink,
-                    fontSize: 11,
-                    fontFamily: APP_FONTS.bold,
-                  }}
-                >
-                  {isAllSelected ? 'All Selected ✓' : 'Select All'}
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <TouchableOpacity
+                    disabled={!selfCoord}
+                    onPress={() => setLocationSource('gps')}
+                    style={[
+                      styles.storyLocChip,
+                      locationSource === 'gps' && styles.storyLocChipActive,
+                      !selfCoord && { opacity: 0.4 },
+                    ]}
+                  >
+                    <MapPin
+                      size={12}
+                      color={locationSource === 'gps' ? '#09090b' : '#f4f4f5'}
+                    />
+                    <Text
+                      style={[
+                        styles.storyLocChipText,
+                        locationSource === 'gps' && styles.storyLocChipTextActive,
+                      ]}
+                    >
+                      GPS
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setLocationSource('map');
+                      onStartPickOnMap();
+                    }}
+                    style={[
+                      styles.storyLocChip,
+                      locationSource === 'map' && styles.storyLocChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.storyLocChipText,
+                        locationSource === 'map' && styles.storyLocChipTextActive,
+                      ]}
+                    >
+                      Tap Map
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={places.length === 0}
+                    onPress={() => {
+                      setLocationSource('place');
+                      if (!selectedPlaceId && places[0]) setSelectedPlaceId(places[0].id);
+                    }}
+                    style={[
+                      styles.storyLocChip,
+                      locationSource === 'place' && styles.storyLocChipActive,
+                      places.length === 0 && { opacity: 0.4 },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.storyLocChipText,
+                        locationSource === 'place' && styles.storyLocChipTextActive,
+                      ]}
+                    >
+                      Place
+                    </Text>
+                  </TouchableOpacity>
+                </View>
 
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {shareableGroups.map((g) => {
-              const checked = selectedGroupIds.includes(g.id);
-              return (
+                {locationSource === 'place' && places.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {places.map((p) => {
+                      const active = selectedPlaceId === p.id;
+                      return (
+                        <TouchableOpacity
+                          key={p.id}
+                          onPress={() => setSelectedPlaceId(p.id)}
+                          style={[
+                            styles.storyGroupChip,
+                            active && styles.storyGroupChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.storyGroupChipText,
+                              active && styles.storyGroupChipTextActive,
+                            ]}
+                          >
+                            {p.name}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+
+                {locationSource === 'map' && (
+                  <Text style={styles.storyMetaHint}>
+                    {pickedCoords
+                      ? `Pinned: ${pickedCoords.latitude.toFixed(4)}, ${pickedCoords.longitude.toFixed(4)}`
+                      : 'Tap "Tap Map" to pin on the map.'}
+                  </Text>
+                )}
+
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TextInput
+                    value={caption}
+                    onChangeText={setCaption}
+                    placeholder="Add a caption…"
+                    placeholderTextColor="rgba(255,255,255,0.55)"
+                    style={[styles.storyInput, { flex: 1.4 }]}
+                  />
+                  <TextInput
+                    value={locationLabel}
+                    onChangeText={setLocationLabel}
+                    placeholder="Spot label"
+                    placeholderTextColor="rgba(255,255,255,0.55)"
+                    style={[styles.storyInput, { flex: 1 }]}
+                  />
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6, alignItems: 'center' }}
+                >
+                  {shareableGroups.length > 1 && (
+                    <TouchableOpacity
+                      onPress={toggleSelectAll}
+                      style={[
+                        styles.storyGroupChip,
+                        isAllSelected && styles.storyGroupChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.storyGroupChipText,
+                          isAllSelected && styles.storyGroupChipTextActive,
+                        ]}
+                      >
+                        {isAllSelected ? 'All ✓' : 'All'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                  {shareableGroups.map((g) => {
+                    const checked = selectedGroupIds.includes(g.id);
+                    return (
+                      <TouchableOpacity
+                        key={g.id}
+                        onPress={() => toggleGroup(g.id)}
+                        style={[
+                          styles.storyGroupChip,
+                          checked && styles.storyGroupChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.storyGroupChipText,
+                            checked && styles.storyGroupChipTextActive,
+                          ]}
+                        >
+                          {g.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
+                {error ? (
+                  <Text style={styles.storyErrorText}>{error}</Text>
+                ) : null}
+
                 <TouchableOpacity
-                  key={g.id}
-                  onPress={() => toggleGroup(g.id)}
+                  disabled={uploading || selectedGroupIds.length === 0}
+                  onPress={() => void handleSubmit()}
                   style={[
-                    styles.groupChip,
+                    styles.storyShareBtn,
                     {
-                      backgroundColor: checked ? ui.ctaBg : ui.surface,
-                      borderColor: checked ? ui.ctaBg : ui.border,
+                      backgroundColor: ui.ctaBg === '#09090b' ? '#ffffff' : ui.ctaBg,
+                      opacity: uploading || selectedGroupIds.length === 0 ? 0.55 : 1,
                     },
                   ]}
                 >
+                  {uploading && (
+                    <ActivityIndicator
+                      size="small"
+                      color={ui.ctaBg === '#09090b' ? '#09090b' : ui.ctaText}
+                    />
+                  )}
                   <Text
-                    style={{
-                      color: checked ? ui.ctaText : ui.ink,
-                      fontSize: 12,
-                      fontFamily: APP_FONTS.semibold,
-                    }}
+                    style={[
+                      styles.storyShareBtnText,
+                      { color: ui.ctaBg === '#09090b' ? '#09090b' : ui.ctaText },
+                    ]}
                   >
-                    {g.name} ({g.myPrivacy ?? 'EXACT'})
+                    {uploading ? 'Sharing…' : 'Share Moment'}
                   </Text>
                 </TouchableOpacity>
-              );
-            })}
+              </View>
+            </KeyboardAvoidingView>
           </View>
+        ) : (
+          /* Instagram Stories-style Full-Screen Live Camera Stage */
+          <View style={styles.storyRoot}>
+            {cameraPermission?.granted ? (
+              <CameraView
+                ref={cameraRef}
+                style={StyleSheet.absoluteFill}
+                facing={cameraFacing}
+                mode={cameraMode}
+                onCameraReady={handleCameraReady}
+              />
+            ) : (
+              <View style={styles.storyPermissionBox}>
+                <Text style={styles.storyPermissionTitle}>Camera Access Needed</Text>
+                <Text style={styles.storyPermissionSub}>
+                  Allow camera access to snap photos or hold to record video moments—or choose one from your gallery below.
+                </Text>
+                <TouchableOpacity
+                  onPress={() => void requestCameraPermission()}
+                  style={styles.storyPermissionBtn}
+                >
+                  <Text style={styles.storyPermissionBtnText}>Enable Camera</Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
-          {error ? <Text style={{ color: '#e11d48', fontSize: 12, fontFamily: APP_FONTS.semibold }}>{error}</Text> : null}
+            {/* Top Bar */}
+            <View
+              style={[
+                styles.storyTopBar,
+                { paddingTop: Math.max(topInset + 8, 22) },
+              ]}
+              pointerEvents="box-none"
+            >
+              <TouchableOpacity
+                onPress={onClose}
+                accessibilityLabel="Close camera"
+                style={styles.storyCircleBtn}
+              >
+                <X size={20} color="#fb7185" strokeWidth={2.3} />
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            disabled={uploading || !videoAsset || selectedGroupIds.length === 0}
-            onPress={() => void handleSubmit()}
-            style={[
-              styles.submitBtn,
-              {
-                backgroundColor: ui.ctaBg,
-                opacity: uploading || !videoAsset || selectedGroupIds.length === 0 ? 0.5 : 1,
-              },
-            ]}
-          >
-            {uploading && <ActivityIndicator size="small" color={ui.ctaText} />}
-            <Text style={{ color: ui.ctaText, fontSize: 14, fontFamily: APP_FONTS.bold }}>
-              {uploading ? 'Uploading…' : 'Share Video Moment'}
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
+              {isRecording ? (
+                <View style={styles.storyRecTimerPill}>
+                  <View style={styles.storyRecDot} />
+                  <Text style={styles.storyRecTimerText}>
+                    {formatRecordingClock(recordingSeconds)} / 1:00
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.storyModeSwitch}>
+                  {(['picture', 'video'] as const).map((m) => {
+                    const active = cameraMode === m;
+                    return (
+                      <TouchableOpacity
+                        key={m}
+                        onPress={() => {
+                          if (cameraMode !== m) {
+                            setCameraReady(false);
+                            setCameraMode(m);
+                          }
+                        }}
+                        style={[
+                          styles.storyModePill,
+                          active && styles.storyModePillActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.storyModePillText,
+                            active && styles.storyModePillTextActive,
+                          ]}
+                        >
+                          {m === 'picture' ? 'Photo' : 'Video'}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
+              <View style={{ width: 42 }} />
+            </View>
+
+            {/* Bottom Stories Camera Controls */}
+            <View
+              style={[
+                styles.storyBottomBar,
+                { paddingBottom: Math.max(bottomInset + 16, 26) },
+              ]}
+              pointerEvents="box-none"
+            >
+              {error ? <Text style={styles.storyErrorText}>{error}</Text> : null}
+
+              <View style={styles.storyControlsRow}>
+                {/* Bottom-Left: Gallery Picker (pre-captured photo or video) */}
+                <TouchableOpacity
+                  onPress={() => void pickFromGallery()}
+                  accessibilityLabel="Attach photo or video from gallery"
+                  style={styles.storyGalleryBtn}
+                >
+                  <ImageIcon size={22} color="#ffffff" strokeWidth={2} />
+                </TouchableOpacity>
+
+                {/* Bottom-Center: Tap for Photo, Long-Press for Video Shutter */}
+                <Pressable
+                  onPressIn={handleShutterPressIn}
+                  onPressOut={handleShutterPressOut}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tap to take photo, hold to record video"
+                >
+                  <Animated.View
+                    style={[
+                      styles.storyShutterOuter,
+                      isRecording && styles.storyShutterOuterRec,
+                      { transform: [{ scale: shutterScaleAnim }] },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.storyShutterInner,
+                        isRecording && styles.storyShutterInnerRec,
+                      ]}
+                    />
+                  </Animated.View>
+                </Pressable>
+
+                {/* Bottom-Right: Flip Camera (back ↔ front) */}
+                <TouchableOpacity
+                  onPress={() =>
+                    setCameraFacing((prev) => (prev === 'back' ? 'front' : 'back'))
+                  }
+                  accessibilityLabel="Switch camera between back and front"
+                  style={styles.storyCircleBtn}
+                >
+                  <SwitchCamera size={22} color="#ffffff" strokeWidth={2} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.storyShutterHint}>
+                {isRecording
+                  ? 'Release to stop recording'
+                  : !cameraReady && cameraPermission?.granted
+                    ? 'Preparing camera…'
+                    : 'Tap photo · Hold video'}
+              </Text>
+            </View>
+          </View>
+        )}
       </View>
     </Modal>
   );
@@ -921,5 +1359,278 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     marginTop: 6,
+  },
+  storyRoot: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  storyTopScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 110,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  storyTopBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    zIndex: 10,
+  },
+  storyCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: 'rgba(9,9,11,0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyBadgePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(9,9,11,0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  storyBadgeText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontFamily: APP_FONTS.semibold,
+  },
+  storyModeSwitch: {
+    flexDirection: 'row',
+    borderRadius: 999,
+    backgroundColor: 'rgba(9,9,11,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    padding: 3,
+    gap: 2,
+  },
+  storyModePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  storyModePillActive: {
+    backgroundColor: '#ffffff',
+  },
+  storyModePillText: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 11,
+    fontFamily: APP_FONTS.semibold,
+  },
+  storyModePillTextActive: {
+    color: '#09090b',
+  },
+  storyRecTimerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(225,29,72,0.88)',
+  },
+  storyRecDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+  },
+  storyRecTimerText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontFamily: APP_FONTS.monoSemiBold,
+    fontVariant: ['tabular-nums'],
+  },
+  storyBottomBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    gap: 12,
+    zIndex: 10,
+  },
+  storyControlsRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  storyGalleryBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.85)',
+    backgroundColor: 'rgba(9,9,11,0.52)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyShutterOuter: {
+    width: 78,
+    height: 78,
+    borderRadius: 999,
+    borderWidth: 4,
+    borderColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  storyShutterOuterRec: {
+    borderColor: '#f43f5e',
+    backgroundColor: 'rgba(244,63,94,0.22)',
+  },
+  storyShutterInner: {
+    width: 60,
+    height: 60,
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+  },
+  storyShutterInnerRec: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: '#f43f5e',
+  },
+  storyShutterHint: {
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 12,
+    fontFamily: APP_FONTS.medium,
+  },
+  storyPermissionBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    gap: 12,
+  },
+  storyPermissionTitle: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontFamily: APP_FONTS.bold,
+    textAlign: 'center',
+  },
+  storyPermissionSub: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 13,
+    fontFamily: APP_FONTS.regular,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  storyPermissionBtn: {
+    marginTop: 4,
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+  },
+  storyPermissionBtnText: {
+    color: '#09090b',
+    fontSize: 13,
+    fontFamily: APP_FONTS.bold,
+  },
+  storyPreviewBottomWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 10,
+  },
+  storyShareSheet: {
+    backgroundColor: 'rgba(9,9,11,0.78)',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    gap: 10,
+  },
+  storyLocChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderRadius: 999,
+    paddingVertical: 7,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  storyLocChipActive: {
+    backgroundColor: '#ffffff',
+  },
+  storyLocChipText: {
+    color: '#f4f4f5',
+    fontSize: 11,
+    fontFamily: APP_FONTS.bold,
+  },
+  storyLocChipTextActive: {
+    color: '#09090b',
+  },
+  storyMetaHint: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 11,
+    fontFamily: APP_FONTS.mono,
+  },
+  storyInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: '#ffffff',
+    fontSize: 13,
+    fontFamily: APP_FONTS.regular,
+  },
+  storyGroupChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  storyGroupChipActive: {
+    backgroundColor: '#ffffff',
+    borderColor: '#ffffff',
+  },
+  storyGroupChipText: {
+    color: '#f4f4f5',
+    fontSize: 11,
+    fontFamily: APP_FONTS.semibold,
+  },
+  storyGroupChipTextActive: {
+    color: '#09090b',
+  },
+  storyErrorText: {
+    color: '#fda4af',
+    fontSize: 12,
+    fontFamily: APP_FONTS.semibold,
+    textAlign: 'center',
+  },
+  storyShareBtn: {
+    borderRadius: 999,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  storyShareBtnText: {
+    fontSize: 14,
+    fontFamily: APP_FONTS.bold,
   },
 });

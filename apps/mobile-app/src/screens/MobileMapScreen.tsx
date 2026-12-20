@@ -3438,11 +3438,12 @@ export function MobileMapScreen({
         ? trailsMoments.filter((v) => !activeTrailUserId || v.userId === activeTrailUserId)
         : locationVideos;
     for (const snippet of activeVideos) {
+      const isPhoto = snippet.mimeType.startsWith('image/');
       const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
       const key = `video:${snippet.id}`;
       metaMap.set(key, {
         isFuzzed: snippet.isFuzzed,
-        badge: snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`,
+        badge: isPhoto ? 'Photo' : snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`,
         subtitle: `by ${snippet.username}`,
       });
       rawItems.push({
@@ -4759,10 +4760,13 @@ export function MobileMapScreen({
           const isActiveMoment = Boolean(
             drawerMode === 'trails' && activeMobileMoment?.id === snippet.id,
           );
+          const isPhotoMoment = snippet.mimeType.startsWith('image/');
           const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
           const contextLabel = snippet.isFuzzed
             ? '~1 km zone'
-            : snippet.placeName || snippet.locationLabel || 'Video moment';
+            : snippet.placeName ||
+              snippet.locationLabel ||
+              (isPhotoMoment ? 'Photo moment' : 'Video moment');
           return (
             <Marker
               key={`vid-${snippet.id}`}
@@ -4777,7 +4781,9 @@ export function MobileMapScreen({
                 {isActiveMoment && (
                   <View style={styles.videoCalloutCard}>
                     <Text style={styles.videoCalloutTitle} numberOfLines={1}>
-                      {snippet.username} · {durSec}s
+                      {isPhotoMoment
+                        ? `${snippet.username} · Photo`
+                        : `${snippet.username} · ${durSec}s`}
                     </Text>
                     <Text style={styles.videoCalloutSub} numberOfLines={1}>
                       {snippet.caption?.trim() ? snippet.caption.trim() : contextLabel}
@@ -4791,10 +4797,14 @@ export function MobileMapScreen({
                     isActiveMoment && styles.videoPinActive,
                   ]}
                 >
-                  <Text style={styles.videoPinPlayText}>▶</Text>
+                  {isPhotoMoment ? (
+                    <CameraIcon size={13} color="#ffffff" strokeWidth={2.2} />
+                  ) : (
+                    <Text style={styles.videoPinPlayText}>▶</Text>
+                  )}
                 </View>
                 <Text style={styles.videoPinDuration}>
-                  {snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`}
+                  {isPhotoMoment ? 'Photo' : snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`}
                 </Text>
               </TouchableOpacity>
             </Marker>
@@ -4934,10 +4944,6 @@ export function MobileMapScreen({
           onOpenJoinQr={() => {
             setGroupPopoverOpen(false);
             openJoinQrModal(false);
-          }}
-          onOpenShareVideo={() => {
-            closeAllFloatingOverlays();
-            setShareVideoModalOpen(true);
           }}
           onOpenOfflineMaps={() => {
             setMenuOpen(false);
@@ -5972,7 +5978,7 @@ export function MobileMapScreen({
         <MobileMessengerFocusView
           tokens={mobileTokens}
           topInset={Math.max(insets.top + 4, 12)}
-          bottomDockAllowance={64}
+          bottomDockAllowance={Math.max(insets.bottom, 8)}
           groups={groups}
           activeGroup={activeGroup}
           visibleMemberCount={locations.length}
@@ -6082,38 +6088,40 @@ export function MobileMapScreen({
           )}
 
           {/* Bottom-Center: Floating Map View Mode Switcher (Live | Trails | Places | Chat | Fit All) */}
-          <View
-            pointerEvents="box-none"
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 12,
-              zIndex: 27,
-              alignItems: 'center',
-            }}
-          >
-            <BottomModeDock
-              tokens={mobileTokens}
-              mode={mapViewMode}
-              unreadChatCount={unreadChatCount}
-              showFitAll={locations.length > 0 || Boolean(selfCoord)}
-              onSelectMode={handleSelectMapViewMode}
-              onFitAll={() => {
-                setSelectedMemberId(null);
-                setSelectedPlaceId(null);
-                setOpenClusterId(null);
-                if (mapViewMode === 'places') {
-                  setMapViewMode('live');
-                  lastNonChatModeRef.current = 'live';
-                  setDrawerMode('people');
-                }
-                handleFitAllMembers();
+          {mapViewMode !== 'chat' && (
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 12,
+                zIndex: 27,
+                alignItems: 'center',
               }}
-            />
-          </View>
+            >
+              <BottomModeDock
+                tokens={mobileTokens}
+                mode={mapViewMode}
+                unreadChatCount={unreadChatCount}
+                showFitAll={locations.length > 0 || Boolean(selfCoord)}
+                onSelectMode={handleSelectMapViewMode}
+                onFitAll={() => {
+                  setSelectedMemberId(null);
+                  setSelectedPlaceId(null);
+                  setOpenClusterId(null);
+                  if (mapViewMode === 'places') {
+                    setMapViewMode('live');
+                    lastNonChatModeRef.current = 'live';
+                    setDrawerMode('people');
+                  }
+                  handleFitAllMembers();
+                }}
+              />
+            </View>
+          )}
 
-          {/* Bottom-Right: 40×40 Inspector Panel Toggle (< sm exact web copy) */}
+          {/* Bottom-Right: Record Moment stacked cleanly above 40×40 Inspector Panel Toggle */}
           {mapViewMode !== 'chat' && (
             <View
               pointerEvents="box-none"
@@ -6122,8 +6130,31 @@ export function MobileMapScreen({
                 right: 12,
                 bottom: 12,
                 zIndex: 28,
+                alignItems: 'center',
+                gap: 8,
               }}
             >
+              {activeGroup &&
+                activeGroup.myRole !== 'SPECTATOR' &&
+                !inspectorOpen &&
+                !trailsPanelOpen && (
+                  <FloatingIconButton
+                    testID="mobile-record-moment-btn"
+                    tokens={mobileTokens}
+                    accessibilityLabel="Record photo or video moment"
+                    onPress={() => {
+                      closeAllFloatingOverlays();
+                      setShareVideoModalOpen(true);
+                    }}
+                    icon={
+                      <CameraIcon
+                        size={17}
+                        color={mobileTokens.palette.ink}
+                        strokeWidth={2.1}
+                      />
+                    }
+                  />
+                )}
               <FloatingIconButton
                 testID="mobile-inspector-trigger"
                 tokens={mobileTokens}

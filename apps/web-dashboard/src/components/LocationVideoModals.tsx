@@ -780,7 +780,8 @@ export function LocationVideoPlayerModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              aria-label="Close moment"
+              className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             >
               <X className="h-4 w-4" />
             </button>
@@ -788,15 +789,25 @@ export function LocationVideoPlayerModal({
         </div>
 
         <div className="bg-black">
-          <video
-            key={`${snippet.id}-${snippet.byteSize}`}
-            src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
-            controls
-            autoPlay
-            playsInline
-            onError={() => setError('Unable to play this video clip in your browser.')}
-            className="max-h-[65dvh] w-full object-contain"
-          />
+          {snippet.mimeType.startsWith('image/') ? (
+            <img
+              key={`${snippet.id}-${snippet.byteSize}`}
+              src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+              alt={snippet.caption || `${snippet.username}'s moment`}
+              onError={() => setError('Unable to load this photo moment in your browser.')}
+              className="mx-auto max-h-[65dvh] w-full object-contain"
+            />
+          ) : (
+            <video
+              key={`${snippet.id}-${snippet.byteSize}`}
+              src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+              controls
+              autoPlay
+              playsInline
+              onError={() => setError('Unable to play this video clip in your browser.')}
+              className="max-h-[65dvh] w-full object-contain"
+            />
+          )}
         </div>
 
         {(snippet.caption || fromStory || error) && (
