@@ -1729,7 +1729,10 @@ export async function apiUploadLocationVideoSnippet(
   fd.append('video', input.file, filename);
   fd.append('latitude', String(input.latitude));
   fd.append('longitude', String(input.longitude));
-  fd.append('durationMs', String(Math.max(1, Math.round(input.durationMs))));
+  fd.append(
+    'durationMs',
+    String(input.durationMs <= 0 ? 0 : Math.max(1, Math.round(input.durationMs))),
+  );
   fd.append('groupIds', JSON.stringify(input.groupIds));
   if (input.placeId) fd.append('placeId', input.placeId);
   if (input.locationLabel) fd.append('locationLabel', input.locationLabel);

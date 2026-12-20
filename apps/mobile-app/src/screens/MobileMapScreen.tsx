@@ -35,6 +35,16 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { io, Socket } from 'socket.io-client';
 import {
+  ArrowUp,
+  Camera as CameraIcon,
+  Mic,
+  PanelRight,
+  Paperclip,
+  Route as RouteIcon,
+  Square,
+  X,
+} from 'lucide-react-native';
+import {
   alignMomentsToTimelapse,
   averageNearbyTrailPings,
   buildExternalMapsUrls,
@@ -75,8 +85,10 @@ import {
   type GroupPlace,
   type GroupRole,
   type LocationBroadcast,
+  type LocationRequestItem,
   type LocationShareLinkItem,
   type LocationVideoSnippet,
+  type ClusterableMapItem,
   type MapDownloadJob,
   type MapRegion,
   type MatchedUserTrail,
@@ -99,14 +111,37 @@ import {
   type MobileCustomizeTab,
 } from '../components/MobileCustomizeModal';
 import {
-  ChatTabIcon,
-  CompassNeedleIcon,
-  FitAllIcon,
-  LocationPinIcon,
-  MapOptionsIcon,
-  PlacesTabIcon,
-  TrailsTabIcon,
-} from '../components/MapControlsIcons';
+  BottomModeDock,
+  type MobileMapViewMode,
+} from '../components/map/bottom-mode-dock';
+import {
+  GroupInspectorSheet,
+  type MobileInspectorTab,
+} from '../components/map/group-inspector-sheet';
+import { InspectorRequestsTab } from '../components/map/inspector-requests-tab';
+import {
+  MapControlsPopover,
+  type MobileControlsViewMode,
+} from '../components/map/map-controls-popover';
+import {
+  AnimatedClusterMarker,
+  MobileClusterOverlay,
+  type MobileCameraBreadcrumb,
+  type MobileClusterItemMeta,
+} from '../components/map/mobile-cluster-overlay';
+import {
+  buildMobileScreenClusters,
+  computeClusterSpreadBounds,
+  reconcileAnimatedClusters,
+  type AnimatedClusterSlot,
+  type MobileCameraSnapshot,
+} from '../components/map/mobile-map-clustering';
+import { MobileMessengerFocusView } from '../components/map/mobile-messenger-focus-view';
+import { TopMapCapsule } from '../components/map/top-map-capsule';
+import { FloatingIconButton, FloatingSurface } from '../components/ui/floating-surface';
+import { APP_FONTS } from '../components/ui/fonts';
+import { buildMobileUiTokens } from '../components/ui/m3-tokens';
+import { AnimatedPresence } from '../components/ui/motion';
 import {
   formatDateAndClock,
   MobileTimelapseBar,
@@ -148,6 +183,11 @@ import {
   normalizeBearingDegrees,
 } from '../services/memberDetails';
 import { sendLocalNotification } from '../services/notifications';
+import { uploadMultipartFile } from '../services/multipartUpload';
+import {
+  flushOfflineMoments,
+  getPendingMomentCount,
+} from '../services/offlineMomentQueue';
 import {
   enqueueLocationPoints,
   flushOfflineLocations,
@@ -257,8 +297,12 @@ export function MobileMapScreen({
     [customization, resolvedInterfaceTokens, resolvedMapTheme],
   );
   const styles = useMemo(() => createMobileStyles(resolvedMapTheme, ui), [resolvedMapTheme, ui]);
+  const mobileTokens = useMemo(
+    () => buildMobileUiTokens(resolvedMapTheme, customization),
+    [resolvedMapTheme, customization],
+  );
   const fonts = getGeometricFonts(Platform.OS);
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
   const serverUrl = (config.serverUrl ?? '').replace(/\/$/, '');
   const [accessToken, setAccessToken] = useState(config.accessToken ?? '');
@@ -321,6 +365,39 @@ export function MobileMapScreen({
   const dragStartHeightRef = useRef(peekHeight);
   const [drawerSnap, setDrawerSnap] = useState<DrawerSnap>('peek');
   const [drawerMode, setDrawerMode] = useState<DrawerMode>('people');
+
+  // Web-aligned small-screen chrome state (#38)
+  const [mapViewMode, setMapViewMode] = useState<MobileMapViewMode>('live');
+  const lastNonChatModeRef = useRef<'live' | 'trails' | 'places'>('live');
+  const [groupPopoverOpen, setGroupPopoverOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
+  const [mobileControlsView, setMobileControlsView] =
+    useState<MobileControlsViewMode>('main');
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<MobileInspectorTab>('people');
+  const [trailsPanelOpen, setTrailsPanelOpen] = useState(false);
+  const [chatFilter, setChatFilter] = useState<'all' | 'media'>('all');
+
+  // Location check-in requests for Inspector Alerts tab
+  const [locationRequests, setLocationRequests] = useState<LocationRequestItem[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [requestActionBusyId, setRequestActionBusyId] = useState<string | null>(null);
+  const [sendingRequestTargetId, setSendingRequestTargetId] = useState<string | null>(null);
+
+  // Screen-space clustering + Zoom-to-Spread camera breadcrumb
+  const [cameraSnapshot, setCameraSnapshot] = useState<MobileCameraSnapshot>({
+    center: [13.4448, 52.5069],
+    zoom: 11,
+    bearing: 0,
+  });
+  const [openClusterId, setOpenClusterId] = useState<string | null>(null);
+  const lastClusterPressAtRef = useRef(0);
+  const lastClusterSnapshotAtRef = useRef(0);
+  const clusterTransitionIdRef = useRef(0);
+  const prevClusterSlotsRef = useRef<AnimatedClusterSlot[]>([]);
+  const [animatedClusterSlots, setAnimatedClusterSlots] = useState<AnimatedClusterSlot[]>([]);
+  const [cameraHistory, setCameraHistory] = useState<MobileCameraBreadcrumb[]>([]);
 
   // Member inspection & Trails / Timelapse
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -403,10 +480,8 @@ export function MobileMapScreen({
   const activeGroupIdRef = useRef<string>(activeGroupId);
   activeGroupIdRef.current = activeGroupId;
 
-  // Google Maps-style Profile Hub, Group Switcher, Permissions Prompt
-  const [profileHubOpen, setProfileHubOpen] = useState(false);
+  // Permissions Prompt & workspace feedback
   const [hubStatusMsg, setHubStatusMsg] = useState<string | null>(null);
-  const [groupSwitcherOpen, setGroupSwitcherOpen] = useState(false);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
   const [locationPromptBusy, setLocationPromptBusy] = useState<'always' | 'once' | null>(null);
   const [locationPromptMsg, setLocationPromptMsg] = useState<string | null>(null);
@@ -486,8 +561,8 @@ export function MobileMapScreen({
   const [labelLanguage, setLabelLanguage] = useState<MapLabelLanguage>('en');
   const [showTerminator, setShowTerminator] = useState(true);
   const [terminatorTick, setTerminatorTick] = useState(0);
-  const [mapOptionsOpen, setMapOptionsOpen] = useState(false);
   const [queuedCount, setQueuedCount] = useState(0);
+  const [queuedMomentCount, setQueuedMomentCount] = useState(0);
   const [localPmtilesUri, setLocalPmtilesUri] = useState<string | null>(null);
   const [mapRegions, setMapRegions] = useState<MapRegion[]>([]);
   const [mapRegionsLoaded, setMapRegionsLoaded] = useState(false);
@@ -565,7 +640,7 @@ export function MobileMapScreen({
   }, [serverUrl, accessToken, shareLinksLoaded]);
 
   const handleOpenShareLinksModal = useCallback(() => {
-    setProfileHubOpen(false);
+    setMenuOpen(false);
     setShareError(null);
     setShareModalOpen(true);
     void refreshShareLinks();
@@ -1046,9 +1121,42 @@ export function MobileMapScreen({
     }
   }, [viewportHydrated, locations, selfCoord, handleFitAllMembers]);
 
+  const flushQueuedMomentsIfPossible = useCallback(async () => {
+    if (!serverUrl || !accessToken) return;
+    try {
+      const pending = await getPendingMomentCount();
+      setQueuedMomentCount(pending);
+      if (pending === 0) return;
+      const res = await flushOfflineMoments({
+        serverUrl,
+        accessToken,
+        onUploaded: (snippet) => {
+          const currentGroupId = activeGroupIdRef.current;
+          if (currentGroupId && snippet.groupIds.includes(currentGroupId)) {
+            setLocationVideos((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+            setTrailsMoments((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+          }
+        },
+      });
+      setQueuedMomentCount(res.remaining);
+      if (res.uploaded > 0) {
+        setHubStatusMsg(
+          `Uploaded ${res.uploaded} queued ${res.uploaded === 1 ? 'moment' : 'moments'}.`,
+        );
+      }
+    } catch {
+      // Leave queued on device until next reconnect
+    }
+  }, [serverUrl, accessToken]);
+
   useEffect(() => {
     void checkServerAppVersion(false);
     void authedFetch('/api/auth/me').catch(() => {});
+    void flushQueuedMomentsIfPossible();
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         persistCurrentViewport();
@@ -1056,10 +1164,11 @@ export function MobileMapScreen({
         void checkServerAppVersion(false);
         void authedFetch('/api/auth/me').catch(() => {});
         void getLocationPermissionStatus().then(setPermissionInfo).catch(() => {});
+        void flushQueuedMomentsIfPossible();
       }
     });
     return () => sub.remove();
-  }, [checkServerAppVersion, persistCurrentViewport]);
+  }, [checkServerAppVersion, persistCurrentViewport, flushQueuedMomentsIfPossible]);
 
   const fetchGroups = useCallback(async () => {
     if (!serverUrl || !accessToken) return;
@@ -1211,6 +1320,7 @@ export function MobileMapScreen({
 
     socket.on('connect', () => {
       void checkServerAppVersion(false);
+      void flushQueuedMomentsIfPossible();
     });
 
     socket.on('connect_error', (err) => {
@@ -1837,18 +1947,22 @@ export function MobileMapScreen({
     setActiveTrailUserId(member.userId);
     setFocusedTrip(null);
     setDrawerMode('trails');
-    if (drawerSnapRef.current === 'peek') {
-      snapDrawer('mid');
-    }
+    setMapViewMode('trails');
+    lastNonChatModeRef.current = 'trails';
+    setInspectorOpen(false);
+    setTrailsPanelOpen(true);
     await fetchGroupTrails(trailTimeRange, member.userId, { fitOnLoad: true });
   }
 
   function handleSelectMember(loc: LocationBroadcast) {
     setSelectedMemberId(loc.userId);
     setDrawerMode('people');
-    if (drawerSnapRef.current === 'peek') {
-      snapDrawer('mid');
-    }
+    setGroupPopoverOpen(false);
+    setMenuOpen(false);
+    setMobileControlsOpen(false);
+    setOpenClusterId(null);
+    setInspectorTab('people');
+    setInspectorOpen(true);
     if (activeTrailUserId && activeTrailUserId !== loc.userId) {
       setActiveTrailUserId(null);
       setMemberTrailPoints([]);
@@ -2153,33 +2267,28 @@ export function MobileMapScreen({
     setUploadingAttachment(true);
     setChatAttachmentError(null);
     try {
-      const fd = new FormData();
-      fd.append('file', {
-        uri: file.uri,
-        name: file.name,
-        type: file.mimeType,
-      } as unknown as Blob);
+      const parameters: Record<string, string> = {};
       if (typeof file.width === 'number' && file.width > 0) {
-        fd.append('width', String(Math.round(file.width)));
+        parameters.width = String(Math.round(file.width));
       }
       if (typeof file.height === 'number' && file.height > 0) {
-        fd.append('height', String(Math.round(file.height)));
+        parameters.height = String(Math.round(file.height));
       }
       if (typeof file.durationMs === 'number' && file.durationMs >= 0) {
-        fd.append('durationMs', String(Math.round(file.durationMs)));
+        parameters.durationMs = String(Math.round(file.durationMs));
       }
-      const res = await fetch(
-        `${serverUrl}/api/realtime/groups/${activeGroup.id}/attachments`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${accessToken}` },
-          body: fd,
-        },
-      );
-      const data = (await res.json().catch(() => ({}))) as {
+      const res = await uploadMultipartFile<{
         attachment?: MessageAttachment;
         error?: string;
-      };
+      }>({
+        url: `${serverUrl}/api/realtime/groups/${activeGroup.id}/attachments`,
+        accessToken,
+        fileUri: file.uri,
+        fieldName: 'file',
+        mimeType: file.mimeType,
+        parameters,
+      });
+      const data = res.body ?? {};
       if (!res.ok || !data.attachment) {
         throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
       }
@@ -3104,15 +3213,886 @@ export function MobileMapScreen({
     return buildSolarTerminatorGeoJson(new Date(), { polarCapLat: 85.0 });
   }, [terminatorTick]);
 
-  const showCompassBtn = Math.abs(mapBearing) > 2;
+  // Keep chatOpen synchronized so read-cursor & unread badge logic works in full-focus Chat.
+  useEffect(() => {
+    const activeChatSurface = mapViewMode === 'chat';
+    setChatOpen(activeChatSurface);
+    if (activeChatSurface) {
+      setUnreadChatCount(0);
+      setChatBanner(null);
+    }
+  }, [mapViewMode]);
+
+  // Fetch location check-in requests for the active group (for Inspector Alerts tab)
+  const authedFetchRef = useRef(authedFetch);
+  authedFetchRef.current = authedFetch;
+
+  const fetchLocationRequests = useCallback(async () => {
+    if (!activeGroup?.id || !serverUrl || !accessToken) {
+      setLocationRequests([]);
+      return;
+    }
+    setRequestsLoading(true);
+    try {
+      const res = await authedFetchRef.current(
+        `/api/realtime/groups/${activeGroup.id}/location-requests`,
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { requests?: LocationRequestItem[] };
+      if (Array.isArray(data.requests)) {
+        setLocationRequests(data.requests);
+      }
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setRequestsLoading(false);
+    }
+  }, [activeGroup?.id, serverUrl, accessToken]);
+
+  useEffect(() => {
+    void fetchLocationRequests();
+  }, [fetchLocationRequests]);
+
+  const handleRespondLocationRequest = useCallback(
+    async (
+      requestId: string,
+      action: 'accept' | 'decline',
+      durationMinutes?: number,
+    ) => {
+      if (!activeGroup?.id) return;
+      setRequestActionBusyId(requestId);
+      try {
+        const res = await authedFetchRef.current(
+          `/api/realtime/groups/${activeGroup.id}/location-requests/${requestId}/respond`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ action, durationMinutes }),
+          },
+        );
+        if (res.ok) {
+          await fetchLocationRequests();
+        }
+      } finally {
+        setRequestActionBusyId(null);
+      }
+    },
+    [activeGroup?.id, fetchLocationRequests],
+  );
+
+  const handleCreateLocationRequest = useCallback(
+    async (targetUserId: string) => {
+      if (!activeGroup?.id) return;
+      setSendingRequestTargetId(targetUserId);
+      try {
+        const res = await authedFetchRef.current(
+          `/api/realtime/groups/${activeGroup.id}/location-requests`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ targetUserId, suggestedDurationMinutes: 15 }),
+          },
+        );
+        if (res.ok) {
+          await fetchLocationRequests();
+          setHubStatusMsg('Check-in request sent.');
+        }
+      } finally {
+        setSendingRequestTargetId(null);
+      }
+    },
+    [activeGroup?.id, fetchLocationRequests],
+  );
+
+  const handleCreateGroup = useCallback(
+    async (name: string) => {
+      const res = await authedFetchRef.current('/api/auth/groups', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setHubStatusMsg(formatUserError((body as { error?: string }).error ?? 'Failed to create group'));
+        return;
+      }
+      const data = (await res.json()) as { group?: { id: string } };
+      await fetchGroups();
+      if (data.group?.id) {
+        setActiveGroupId(data.group.id);
+        void saveStoredConfig({ activeGroupId: data.group.id });
+      }
+      setGroupPopoverOpen(false);
+    },
+    [fetchGroups],
+  );
+
+  const closeAllFloatingOverlays = useCallback(() => {
+    setGroupPopoverOpen(false);
+    setMenuOpen(false);
+    setMobileControlsOpen(false);
+    setMobileControlsView('main');
+    setInspectorOpen(false);
+    setTrailsPanelOpen(false);
+    setOpenClusterId(null);
+  }, []);
+
+  const handleSelectMapViewMode = useCallback(
+    (nextMode: MobileMapViewMode) => {
+      setGroupPopoverOpen(false);
+      setMenuOpen(false);
+      setMobileControlsOpen(false);
+      setOpenClusterId(null);
+      if (nextMode === 'chat') {
+        setInspectorOpen(false);
+        setTrailsPanelOpen(false);
+        setMapViewMode('chat');
+        return;
+      }
+      lastNonChatModeRef.current = nextMode;
+      setMapViewMode(nextMode);
+      if (nextMode === 'trails') {
+        setDrawerMode('trails');
+        setInspectorOpen(false);
+        setTrailsPanelOpen(true);
+        if (memberTrailPoints.length === 0) {
+          void fetchGroupTrails(trailTimeRange, activeTrailUserId, { fitOnLoad: true });
+        }
+      } else if (nextMode === 'places') {
+        setDrawerMode('places');
+        setTrailsPanelOpen(false);
+        setInspectorTab('places');
+        setInspectorOpen(true);
+      } else {
+        setDrawerMode('people');
+        setTrailsPanelOpen(false);
+      }
+    },
+    [memberTrailPoints.length, fetchGroupTrails, trailTimeRange, activeTrailUserId],
+  );
+
+  const handleZoomStep = useCallback((delta: -1 | 1) => {
+    const nextZoom = Math.max(1, Math.min(20, cameraViewRef.current.zoom + delta));
+    cameraRef.current?.easeTo({
+      center: cameraViewRef.current.center,
+      zoom: nextZoom,
+      bearing: cameraViewRef.current.bearing,
+      duration: 240,
+    });
+  }, []);
+
+  const handleResetNorth = useCallback(() => {
+    setMapBearing(0);
+    mapBearingRef.current = 0;
+    cameraRef.current?.easeTo({
+      center: cameraViewRef.current.center,
+      zoom: cameraViewRef.current.zoom,
+      bearing: 0,
+      duration: 320,
+    });
+  }, []);
+
+  const handleDismissBackBreadcrumb = useCallback(() => {
+    setCameraHistory([]);
+  }, []);
+
+  const handleBackCamera = useCallback(() => {
+    setCameraHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setOpenClusterId(null);
+      programmaticCameraMoveUntilRef.current = Date.now() + 700;
+      cameraRef.current?.flyTo({
+        center: target.center,
+        zoom: target.zoom,
+        duration: 480,
+      });
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const pendingIncomingRequestCount = useMemo(
+    () =>
+      locationRequests.filter(
+        (r) => r.targetUserId === myUserId && r.status === 'pending',
+      ).length,
+    [locationRequests, myUserId],
+  );
+
+  const mediaAttachmentCount = useMemo(
+    () => messages.reduce((acc, m) => acc + (m.attachments?.length ?? 0), 0),
+    [messages],
+  );
+
+  const visibleChatDisplayItems = useMemo(
+    () =>
+      chatFilter === 'media'
+        ? chatDisplayItems.filter((item) => (item.message.attachments?.length ?? 0) > 0)
+        : chatDisplayItems,
+    [chatFilter, chatDisplayItems],
+  );
+
+  // Screen-space clustering for Live/Places modes (matching web PR #75)
+  const clusteringActive = !(drawerMode === 'trails' && mobileTimelapseFrame);
+  const { screenClusters, clusteredKeys, clusterItemMetaMap } = useMemo(() => {
+    const metaMap = new globalThis.Map<string, MobileClusterItemMeta>();
+    if (!clusteringActive) {
+      return {
+        screenClusters: [],
+        clusteredKeys: new Set<string>(),
+        clusterItemMetaMap: metaMap,
+      };
+    }
+
+    const rawItems: Array<Omit<ClusterableMapItem, 'screen'>> = [];
+
+    for (const loc of locations) {
+      const rawHalo =
+        loc.haloColor ?? (loc.userId === myUserId ? userProfile?.haloColor : null) ?? null;
+      const accent = isSafeHexColor(rawHalo)
+        ? rawHalo
+        : loc.isFuzzed
+          ? DEFAULT_FUZZED_HALO_COLOR
+          : DEFAULT_EXACT_HALO_COLOR;
+      const pinAvatar =
+        loc.avatarUrl ?? (loc.userId === myUserId ? userProfile?.avatarUrl : null) ?? null;
+      const key = `member:${loc.userId}`;
+      metaMap.set(key, {
+        accentColor: accent,
+        avatarUrl: pinAvatar,
+        isFuzzed: loc.isFuzzed,
+        badge: formatLastSeenRelative(loc.recordedAt, presenceNowMs),
+        subtitle: loc.isFuzzed ? 'FUZZED (~1 km)' : 'EXACT',
+      });
+      rawItems.push({
+        key,
+        kind: 'member',
+        id: loc.userId,
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        label: loc.username,
+        previewColor: accent,
+        previewAvatarUrl: pinAvatar,
+      });
+    }
+
+    const activeVideos =
+      drawerMode === 'trails'
+        ? trailsMoments.filter((v) => !activeTrailUserId || v.userId === activeTrailUserId)
+        : locationVideos;
+    for (const snippet of activeVideos) {
+      const isPhoto = snippet.mimeType.startsWith('image/');
+      const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
+      const key = `video:${snippet.id}`;
+      metaMap.set(key, {
+        isFuzzed: snippet.isFuzzed,
+        badge: isPhoto ? 'Photo' : snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`,
+        subtitle: `by ${snippet.username}`,
+      });
+      rawItems.push({
+        key,
+        kind: 'video',
+        id: snippet.id,
+        latitude: snippet.latitude,
+        longitude: snippet.longitude,
+        label: snippet.caption?.trim() || `${snippet.username}'s moment`,
+      });
+    }
+
+    for (const place of places) {
+      const color = place.isPrivate
+        ? customization.mapAccents.privatePlaceColor
+        : customization.mapAccents.groupPlaceColor;
+      const key = `place:${place.id}`;
+      metaMap.set(key, {
+        accentColor: color,
+        badge: `${Math.round(place.radiusMeters)}m`,
+        subtitle: place.isPrivate ? 'Private' : place.groupName ?? activeGroup?.name ?? 'Group',
+      });
+      rawItems.push({
+        key,
+        kind: 'place',
+        id: place.id,
+        latitude: place.latitude,
+        longitude: place.longitude,
+        label: place.name,
+        previewColor: color,
+      });
+    }
+
+    const clusters = buildMobileScreenClusters(rawItems, cameraSnapshot, {
+      width: windowWidth,
+      height: windowHeight,
+    });
+    const hiddenKeys = new Set<string>();
+    for (const c of clusters) {
+      if (c.isCluster) {
+        for (const item of c.items) hiddenKeys.add(item.key);
+      }
+    }
+
+    return {
+      screenClusters: clusters,
+      clusteredKeys: hiddenKeys,
+      clusterItemMetaMap: metaMap,
+    };
+  }, [
+    clusteringActive,
+    locations,
+    myUserId,
+    userProfile?.haloColor,
+    userProfile?.avatarUrl,
+    presenceNowMs,
+    drawerMode,
+    trailsMoments,
+    activeTrailUserId,
+    locationVideos,
+    places,
+    customization.mapAccents.privatePlaceColor,
+    customization.mapAccents.groupPlaceColor,
+    activeGroup?.name,
+    cameraSnapshot,
+    windowWidth,
+    windowHeight,
+  ]);
+
+  // Reconcile collapsed cluster pills through the 3-pass blob-merge animator
+  useEffect(() => {
+    const collapsed = clusteringActive
+      ? screenClusters.filter((cluster) => cluster.isCluster)
+      : [];
+    clusterTransitionIdRef.current += 1;
+    const tid = clusterTransitionIdRef.current;
+    const nextSlots = reconcileAnimatedClusters(prevClusterSlotsRef.current, collapsed, {
+      nextTransitionId: tid,
+      reducedMotion: mobileTokens.reducedMotion,
+    });
+    prevClusterSlotsRef.current = nextSlots.filter((s) => !s.isGhost);
+    setAnimatedClusterSlots(nextSlots);
+
+    const hasGhosts = nextSlots.some((s) => s.isGhost);
+    if (!hasGhosts) return;
+
+    const cleanupTimer = setTimeout(() => {
+      setAnimatedClusterSlots((curr) =>
+        curr.filter((s) => !(s.isGhost && s.transitionId === tid)),
+      );
+    }, 240);
+    return () => clearTimeout(cleanupTimer);
+  }, [clusteringActive, screenClusters, mobileTokens.reducedMotion]);
+
+  const openCluster = useMemo(
+    () => screenClusters.find((c) => c.clusterId === openClusterId) ?? null,
+    [screenClusters, openClusterId],
+  );
+
+  const handlePressClusterPill = useCallback(
+    (cluster: (typeof screenClusters)[number]) => {
+      lastClusterPressAtRef.current = Date.now();
+      setGroupPopoverOpen(false);
+      setMenuOpen(false);
+      setMobileControlsOpen(false);
+      setInspectorOpen(false);
+
+      const bounds = computeClusterSpreadBounds(cluster, cameraViewRef.current.zoom);
+      if (bounds.hasSpread) {
+        const backLabel = activeGroup?.name ?? 'Map';
+        setCameraHistory((prev) => [
+          ...prev.slice(-3),
+          {
+            label: backLabel,
+            center: cameraViewRef.current.center,
+            zoom: cameraViewRef.current.zoom,
+          },
+        ]);
+        setOpenClusterId(null);
+        programmaticCameraMoveUntilRef.current = Date.now() + 800;
+        cameraRef.current?.fitBounds(
+          [bounds.minLon, bounds.minLat, bounds.maxLon, bounds.maxLat],
+          {
+            padding: { top: 100, right: 56, bottom: 130, left: 56 },
+            duration: 520,
+          },
+        );
+        return;
+      }
+
+      setOpenClusterId((prev) => (prev === cluster.clusterId ? null : cluster.clusterId));
+    },
+    [activeGroup?.name],
+  );
+
+  const handleSelectClusterItem = useCallback(
+    (item: ClusterableMapItem) => {
+      setOpenClusterId(null);
+      if (item.kind === 'member') {
+        const found = locations.find((l) => l.userId === item.id);
+        if (found) handleSelectMember(found);
+        return;
+      }
+      if (item.kind === 'video') {
+        const found =
+          locationVideos.find((v) => v.id === item.id) ??
+          trailsMoments.find((v) => v.id === item.id);
+        if (found) setActiveVideoModal({ snippet: found, fromStory: false });
+        return;
+      }
+      const place = places.find((p) => p.id === item.id);
+      if (place) {
+        setSelectedPlaceId(place.id);
+        setDrawerMode('places');
+        setInspectorTab('places');
+        setInspectorOpen(true);
+        cameraRef.current?.flyTo({
+          center: [place.longitude, place.latitude],
+          zoom: 15,
+          duration: 520,
+        });
+      }
+    },
+    [locations, locationVideos, trailsMoments, places],
+  );
+
+  const renderSharedChatStreamAndComposer = (compactMode: boolean) => (
+    <View style={styles.flexOne}>
+      <ScrollView
+        ref={chatScrollRef}
+        style={[styles.chatList, compactMode && { maxHeight: 248 }]}
+        contentContainerStyle={styles.chatListContent}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+      >
+        {messagesLoading && visibleChatDisplayItems.length === 0 ? (
+          <View style={[styles.chatEmptyWrap, { gap: 10 }]}>
+            <ActivityIndicator size="small" color={ui.ink} />
+            <Text style={styles.chatEmptyText}>
+              Loading messages for {activeGroup?.name ?? 'your group'}…
+            </Text>
+          </View>
+        ) : visibleChatDisplayItems.length === 0 ? (
+          <View style={styles.chatEmptyWrap}>
+            <Text style={styles.chatEmptyText}>
+              {chatFilter === 'media'
+                ? 'No shared media in this group yet.'
+                : `No messages yet. Say hello to ${activeGroup?.name ?? 'your group'}!`}
+            </Text>
+          </View>
+        ) : (
+          visibleChatDisplayItems.map((item) => {
+            if (item.isSystemAnnouncement) {
+              const placeMeta = item.message.metadata;
+              return (
+                <View key={item.message.id}>
+                  {item.showDateSeparator && (
+                    <View style={styles.dateSeparator}>
+                      <Text style={styles.dateSeparatorText}>{item.dateLabel}</Text>
+                    </View>
+                  )}
+                  <View style={styles.dateSeparator}>
+                    <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        if (placeMeta?.placeId) {
+                          setSelectedPlaceId(placeMeta.placeId);
+                        }
+                        if (
+                          typeof placeMeta?.latitude === 'number' &&
+                          typeof placeMeta?.longitude === 'number'
+                        ) {
+                          programmaticCameraMoveUntilRef.current = Date.now() + 900;
+                          cameraRef.current?.flyTo({
+                            center: [placeMeta.longitude, placeMeta.latitude],
+                            zoom: 15,
+                            duration: 600,
+                          });
+                        }
+                        if (mapViewMode === 'chat') {
+                          setMapViewMode(lastNonChatModeRef.current);
+                        }
+                        setInspectorOpen(false);
+                      }}
+                      style={[
+                        styles.dateSeparatorText,
+                        { borderWidth: 1, borderColor: ui.border, paddingVertical: 6 },
+                      ]}
+                    >
+                      <Text style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold }}>
+                        {item.message.content}
+                        {item.compactTime ? ` · ${item.compactTime}` : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            }
+
+            const avatarUri = isSafeAvatarUrl(item.message.senderAvatarUrl)
+              ? item.message.senderAvatarUrl
+              : null;
+            const receipt = item.isMine
+              ? resolveMessageDeliveryStatus(
+                  item.message,
+                  readCursors,
+                  userProfile?.id,
+                  chatMessagesById,
+                )
+              : null;
+            const receiptLabel =
+              receipt?.status === 'sending'
+                ? `${item.compactTime ? `${item.compactTime} · ` : ''}Sending…`
+                : receipt?.status === 'failed'
+                  ? 'Failed to send'
+                  : receipt?.status === 'read'
+                    ? `${item.compactTime ? `${item.compactTime} · ` : ''}✓✓ Read by ${receipt.readers
+                        .slice(0, 2)
+                        .map((r) => r.username)
+                        .join(', ')}${
+                        receipt.readers.length > 2 ? ` +${receipt.readers.length - 2}` : ''
+                      }`
+                    : `${item.compactTime ? `${item.compactTime} · ` : ''}✓ Sent`;
+
+            return (
+              <View key={item.message.id}>
+                {item.showDateSeparator && (
+                  <View style={styles.dateSeparator}>
+                    <Text style={styles.dateSeparatorText}>{item.dateLabel}</Text>
+                  </View>
+                )}
+                <View
+                  style={[
+                    styles.chatMessageRow,
+                    item.isMine ? styles.chatRowMine : styles.chatRowOther,
+                  ]}
+                >
+                  {!item.isMine && (
+                    <View style={styles.chatAvatarSlot}>
+                      {item.showSenderHeader ? (
+                        avatarUri ? (
+                          <Image source={{ uri: avatarUri }} style={styles.chatAvatarImg} />
+                        ) : (
+                          <View style={styles.chatAvatarFallback}>
+                            <Text style={styles.chatAvatarInitials}>
+                              {item.senderInitials}
+                            </Text>
+                          </View>
+                        )
+                      ) : null}
+                    </View>
+                  )}
+
+                  <View
+                    style={[
+                      styles.chatColumn,
+                      item.isMine ? styles.chatColumnMine : styles.chatColumnOther,
+                    ]}
+                  >
+                    {item.showSenderHeader && (
+                      <Text style={styles.chatMetaHeader}>
+                        {item.message.senderUsername} · {item.compactTime}
+                      </Text>
+                    )}
+                    <View
+                      style={[
+                        styles.chatBubble,
+                        item.isMine
+                          ? customization.mapAccents.chatBubbleStyle === 'tinted'
+                            ? {
+                                backgroundColor: resolvedInterfaceTokens.accentSoftBg,
+                                borderWidth: 1,
+                                borderColor: resolvedInterfaceTokens.accentBorder,
+                                borderBottomRightRadius: 4,
+                              }
+                            : styles.chatBubbleMine
+                          : styles.chatBubbleOther,
+                      ]}
+                    >
+                      {(item.message.attachments ?? []).length > 0 && (
+                        <View style={{ gap: 6, marginBottom: item.message.content ? 6 : 0 }}>
+                          {(item.message.attachments ?? []).map((att) => {
+                            const attUri = `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                              item.message.groupId,
+                            )}/attachments/${encodeURIComponent(att.id)}`;
+                            if (att.kind === 'image') {
+                              return (
+                                <TouchableOpacity
+                                  key={att.id}
+                                  activeOpacity={0.9}
+                                  onPress={() => setLightboxAttachment(att)}
+                                >
+                                  <Image
+                                    source={{
+                                      uri: attUri,
+                                      headers: { Authorization: `Bearer ${accessToken}` },
+                                    }}
+                                    style={styles.chatAttImage}
+                                    resizeMode="cover"
+                                  />
+                                </TouchableOpacity>
+                              );
+                            }
+                            if (att.kind === 'audio') {
+                              return (
+                                <MobileAudioAttachmentRow
+                                  key={att.id}
+                                  uri={attUri}
+                                  accessToken={accessToken}
+                                  filename={att.originalFilename}
+                                  durationMs={att.durationMs}
+                                  isMine={item.isMine}
+                                  ui={ui}
+                                />
+                              );
+                            }
+                            if (att.kind === 'video') {
+                              return (
+                                <TouchableOpacity
+                                  key={att.id}
+                                  activeOpacity={0.85}
+                                  onPress={() =>
+                                    setActiveVideoModal({
+                                      snippet: {
+                                        id: att.id,
+                                        userId: att.uploaderId,
+                                        username: item.message.senderUsername,
+                                        latitude: 0,
+                                        longitude: 0,
+                                        isFuzzed: false,
+                                        placeId: null,
+                                        placeName: null,
+                                        locationLabel: att.originalFilename,
+                                        caption: null,
+                                        mimeType: att.mimeType,
+                                        byteSize: att.byteSize,
+                                        durationMs: att.durationMs ?? 1000,
+                                        recordedAt: att.createdAt,
+                                        createdAt: att.createdAt,
+                                        groupIds: [att.groupId],
+                                      },
+                                      fromStory: false,
+                                    })
+                                  }
+                                  style={[
+                                    styles.chatAttFileCard,
+                                    item.isMine && styles.chatAttFileCardMine,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.chatAttFileName,
+                                      item.isMine && styles.chatBodyMine,
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    Video · {att.originalFilename}
+                                  </Text>
+                                  <Text
+                                    style={[
+                                      styles.chatAttFileSize,
+                                      item.isMine && styles.chatAttFileSizeMine,
+                                    ]}
+                                  >
+                                    {formatMobileBytes(att.byteSize)}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            }
+                            return (
+                              <TouchableOpacity
+                                key={att.id}
+                                activeOpacity={0.85}
+                                onPress={() => void Linking.openURL(attUri).catch(() => {})}
+                                style={[
+                                  styles.chatAttFileCard,
+                                  item.isMine && styles.chatAttFileCardMine,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.chatAttFileName,
+                                    item.isMine && styles.chatBodyMine,
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {att.originalFilename}
+                                </Text>
+                                <Text
+                                  style={[
+                                    styles.chatAttFileSize,
+                                    item.isMine && styles.chatAttFileSizeMine,
+                                  ]}
+                                >
+                                  {formatMobileBytes(att.byteSize)}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      )}
+                      {item.message.content ? (
+                        <Text
+                          selectable
+                          style={[
+                            styles.chatBody,
+                            item.isMine
+                              ? customization.mapAccents.chatBubbleStyle === 'tinted'
+                                ? { color: resolvedInterfaceTokens.accentSoftText }
+                                : styles.chatBodyMine
+                              : styles.chatBodyOther,
+                          ]}
+                        >
+                          {item.message.content}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {item.isMine || (!item.showSenderHeader && item.compactTime) ? (
+                      <Text
+                        style={[
+                          styles.chatTimeFooter,
+                          item.isMine && styles.chatTimeFooterMine,
+                        ]}
+                      >
+                        {item.isMine ? receiptLabel : item.compactTime}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            );
+          })
+        )}
+      </ScrollView>
+
+      {(pendingAttachments.length > 0 || uploadingAttachment || chatAttachmentError) && (
+        <View style={styles.pendingAttBar}>
+          {chatAttachmentError ? (
+            <Text selectable style={styles.errorText}>
+              {chatAttachmentError}
+            </Text>
+          ) : null}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6, alignItems: 'center' }}
+          >
+            {pendingAttachments.map((att) => (
+              <View key={att.id} style={styles.pendingAttChip}>
+                <Text numberOfLines={1} style={styles.pendingAttText}>
+                  {att.originalFilename}
+                </Text>
+                <TouchableOpacity
+                  onPress={() =>
+                    setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                  }
+                >
+                  <X size={12} color={ui.errorText} />
+                </TouchableOpacity>
+              </View>
+            ))}
+            {uploadingAttachment && (
+              <View style={styles.pendingAttChip}>
+                <ActivityIndicator size="small" color={ui.ink} />
+                <Text style={styles.pendingAttText}>Uploading…</Text>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      )}
+
+      <View
+        style={[
+          styles.chatComposer,
+          { paddingBottom: compactMode ? 10 : 12 },
+        ]}
+      >
+        <TouchableOpacity
+          style={styles.chatToolBtn}
+          disabled={!activeGroup || audioRecorderState.isRecording}
+          accessibilityLabel="Attach photo"
+          onPress={() =>
+            Alert.alert('Attach Photo', 'Choose photo source', [
+              { text: 'Photo Library', onPress: () => void handlePickChatPhoto(false) },
+              { text: 'Camera', onPress: () => void handlePickChatPhoto(true) },
+              { text: 'Cancel', style: 'cancel' },
+            ])
+          }
+        >
+          <CameraIcon size={16} color={ui.ink} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.chatToolBtn}
+          disabled={!activeGroup || audioRecorderState.isRecording}
+          accessibilityLabel="Attach file"
+          onPress={() => void handlePickChatDocument()}
+        >
+          <Paperclip size={16} color={ui.ink} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[
+            styles.chatToolBtn,
+            audioRecorderState.isRecording && styles.chatToolBtnRecording,
+          ]}
+          disabled={!activeGroup}
+          accessibilityLabel={
+            audioRecorderState.isRecording ? 'Stop voice memo' : 'Record voice memo'
+          }
+          onPress={() => void handleToggleVoiceRecord()}
+        >
+          {audioRecorderState.isRecording ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+              <Square size={12} color="#ffffff" fill="#ffffff" />
+              <Text style={{ color: '#ffffff', fontSize: 10, fontFamily: APP_FONTS.bold }}>
+                {Math.floor((audioRecorderState.durationMillis || 0) / 1000)}s
+              </Text>
+            </View>
+          ) : (
+            <Mic size={16} color={ui.ink} />
+          )}
+        </TouchableOpacity>
+        {audioRecorderState.isRecording && (
+          <TouchableOpacity
+            style={styles.chatToolBtn}
+            accessibilityLabel="Cancel voice memo"
+            onPress={() => void handleCancelVoiceRecord()}
+          >
+            <X size={15} color={ui.errorText} />
+          </TouchableOpacity>
+        )}
+        <TextInput
+          style={styles.chatInput}
+          value={chatText}
+          onChangeText={setChatText}
+          placeholder={activeGroup ? 'Message group...' : 'Select a group'}
+          placeholderTextColor={ui.placeholder}
+          returnKeyType="send"
+          onSubmitEditing={() => void handleSendChat()}
+        />
+        <TouchableOpacity
+          style={[
+            styles.sendIconBtn,
+            (!activeGroup ||
+              uploadingAttachment ||
+              (!chatText.trim() && pendingAttachments.length === 0)) &&
+              styles.sendIconBtnDisabled,
+          ]}
+          disabled={
+            !activeGroup ||
+            uploadingAttachment ||
+            (!chatText.trim() && pendingAttachments.length === 0)
+          }
+          accessibilityLabel="Send message"
+          onPress={() => void handleSendChat()}
+        >
+          <ArrowUp size={16} color={ui.ctaText} strokeWidth={2.5} />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
 
   return (
     <View
       style={[
         styles.root,
-        { backgroundColor: resolvedMapTheme === 'dark' ? '#0c141d' : '#cfe3ee' },
+        { backgroundColor: mobileTokens.palette.canvas },
       ]}
     >
+      <View style={[styles.map, { opacity: mobileTokens.mapOpacity }]}>
       <Map
         style={styles.map}
         mapStyle={mapStyle}
@@ -3136,14 +4116,29 @@ export function MobileMapScreen({
             mapBearingRef.current = norm;
             setMapBearing(norm);
           }
+          const now = Date.now();
+          if (now - lastClusterSnapshotAtRef.current >= 90) {
+            lastClusterSnapshotAtRef.current = now;
+            setCameraSnapshot({
+              center: [vs.center[0], vs.center[1]],
+              zoom: vs.zoom,
+              bearing: vs.bearing,
+            });
+          }
         }}
         onRegionDidChange={(ev) => {
           const vs = ev.nativeEvent;
-          cameraViewRef.current = {
+          const nextCamera: MobileCameraSnapshot = {
             center: [vs.center[0], vs.center[1]],
             zoom: vs.zoom,
             bearing: vs.bearing,
           };
+          cameraViewRef.current = {
+            center: nextCamera.center,
+            zoom: nextCamera.zoom,
+            bearing: vs.bearing,
+          };
+          setCameraSnapshot(nextCamera);
           const norm = normalizeBearingDegrees(vs.bearing);
           mapBearingRef.current = norm;
           setMapBearing(norm);
@@ -3152,8 +4147,14 @@ export function MobileMapScreen({
           schedulePersistViewport();
         }}
         onPress={(ev) => {
-          if (mapOptionsOpen) {
-            setMapOptionsOpen(false);
+          if (groupPopoverOpen) setGroupPopoverOpen(false);
+          if (menuOpen) setMenuOpen(false);
+          if (mobileControlsOpen) {
+            setMobileControlsOpen(false);
+            setMobileControlsView('main');
+          }
+          if (openClusterId && Date.now() - lastClusterPressAtRef.current > 320) {
+            setOpenClusterId(null);
           }
           if (pickingVideoCoords) {
             const [lng, lat] = ev.nativeEvent.lngLat;
@@ -3171,7 +4172,8 @@ export function MobileMapScreen({
           setPickingPlaceCoords(false);
           setDrawerMode('places');
           setPlaceFormOpen(true);
-          snapDrawer('expanded');
+          setInspectorTab('places');
+          setInspectorOpen(true);
         }}
       >
         <Camera
@@ -3574,53 +4576,82 @@ export function MobileMapScreen({
             filter={['all', ['==', ['geometry-type'], 'Point'], ['==', ['get', 'kind'], 'stop']]}
             paint={{
               'circle-radius': [
-                'case',
-                ['boolean', ['get', 'isDwell'], true],
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                10,
                 [
-                  'interpolate',
-                  ['linear'],
-                  ['zoom'],
-                  10,
+                  'case',
+                  ['boolean', ['get', 'isDwell'], true],
                   ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 3.8, 3.2],
-                  13,
-                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 4.8, 4.0],
-                  16,
-                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.8, 4.8],
+                  0,
                 ],
-                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 2.5, 16, 3.2],
+                13,
+                [
+                  'case',
+                  ['boolean', ['get', 'isDwell'], true],
+                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 4.8, 4.0],
+                  0,
+                ],
+                14.8,
+                [
+                  'case',
+                  ['boolean', ['get', 'isDwell'], true],
+                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.4, 4.5],
+                  2.5,
+                ],
+                16,
+                [
+                  'case',
+                  ['boolean', ['get', 'isDwell'], true],
+                  ['case', ['>', ['coalesce', ['get', 'pingCount'], 1], 1], 5.8, 4.8],
+                  3.2,
+                ],
               ],
               'circle-color': resolvedMapTheme === 'dark' ? '#09090b' : '#ffffff',
               'circle-stroke-color': resolvedMapTheme === 'dark' ? '#f4f4f5' : '#18181b',
               'circle-stroke-width': [
-                'case',
-                ['boolean', ['get', 'isDwell'], true],
-                2,
-                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 1.15],
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                14.2,
+                ['case', ['boolean', ['get', 'isDwell'], true], 2, 0],
+                14.8,
+                ['case', ['boolean', ['get', 'isDwell'], true], 2, 1.15],
               ],
               'circle-stroke-opacity': [
-                'case',
-                ['boolean', ['get', 'isDwell'], true],
-                1,
-                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 0.85],
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                14.2,
+                ['case', ['boolean', ['get', 'isDwell'], true], 1, 0],
+                14.8,
+                ['case', ['boolean', ['get', 'isDwell'], true], 1, 0.85],
               ],
               'circle-opacity': [
-                'case',
-                ['boolean', ['get', 'isDwell'], true],
-                1,
-                ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.8, 0.78],
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                14.2,
+                ['case', ['boolean', ['get', 'isDwell'], true], 1, 0],
+                14.8,
+                ['case', ['boolean', ['get', 'isDwell'], true], 1, 0.78],
               ],
             }}
           />
         </GeoJSONSource>
 
-        {places.map((place) => (
+        {places
+          .filter((place) => !clusteredKeys.has(`place:${place.id}`))
+          .map((place) => (
           <Marker key={`place-${place.id}`} id={`place-${place.id}`} lngLat={[place.longitude, place.latitude]}>
             <TouchableOpacity
               activeOpacity={0.85}
               onPress={() => {
                 setSelectedPlaceId(place.id);
                 setDrawerMode('places');
-                snapDrawer('mid');
+                setInspectorTab('places');
+                setInspectorOpen(true);
                 cameraRef.current?.flyTo({
                   center: [place.longitude, place.latitude],
                   zoom: 14.8,
@@ -3687,7 +4718,9 @@ export function MobileMapScreen({
         )}
 
         {!(drawerMode === 'trails' && mobileTimelapseFrame) &&
-          locations.map((loc) => {
+          locations
+            .filter((loc) => !clusteredKeys.has(`member:${loc.userId}`))
+            .map((loc) => {
           const pinAvatar =
             loc.avatarUrl ?? (loc.userId === myUserId ? userProfile?.avatarUrl : null) ?? null;
           const safePinAvatar = isSafeAvatarUrl(pinAvatar) ? pinAvatar : null;
@@ -3761,14 +4794,19 @@ export function MobileMapScreen({
         {(drawerMode === 'trails'
           ? trailsMoments.filter((v) => !activeTrailUserId || v.userId === activeTrailUserId)
           : locationVideos
-        ).map((snippet) => {
+        )
+          .filter((snippet) => !clusteredKeys.has(`video:${snippet.id}`))
+          .map((snippet) => {
           const isActiveMoment = Boolean(
             drawerMode === 'trails' && activeMobileMoment?.id === snippet.id,
           );
+          const isPhotoMoment = snippet.mimeType.startsWith('image/');
           const durSec = Math.max(1, Math.round(snippet.durationMs / 1000));
           const contextLabel = snippet.isFuzzed
             ? '~1 km zone'
-            : snippet.placeName || snippet.locationLabel || 'Video moment';
+            : snippet.placeName ||
+              snippet.locationLabel ||
+              (isPhotoMoment ? 'Photo moment' : 'Video moment');
           return (
             <Marker
               key={`vid-${snippet.id}`}
@@ -3783,7 +4821,9 @@ export function MobileMapScreen({
                 {isActiveMoment && (
                   <View style={styles.videoCalloutCard}>
                     <Text style={styles.videoCalloutTitle} numberOfLines={1}>
-                      {snippet.username} · {durSec}s
+                      {isPhotoMoment
+                        ? `${snippet.username} · Photo`
+                        : `${snippet.username} · ${durSec}s`}
                     </Text>
                     <Text style={styles.videoCalloutSub} numberOfLines={1}>
                       {snippet.caption?.trim() ? snippet.caption.trim() : contextLabel}
@@ -3797,31 +4837,31 @@ export function MobileMapScreen({
                     isActiveMoment && styles.videoPinActive,
                   ]}
                 >
-                  <Text style={styles.videoPinPlayText}>▶</Text>
+                  {isPhotoMoment ? (
+                    <CameraIcon size={13} color="#ffffff" strokeWidth={2.2} />
+                  ) : (
+                    <Text style={styles.videoPinPlayText}>▶</Text>
+                  )}
                 </View>
                 <Text style={styles.videoPinDuration}>
-                  {snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`}
+                  {isPhotoMoment ? 'Photo' : snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`}
                 </Text>
               </TouchableOpacity>
             </Marker>
           );
         })}
-      </Map>
 
-      {pickingVideoCoords && (
-        <View style={[styles.videoPickBanner, { top: Math.max(insets.top + 66, 98) }]}>
-          <Text style={styles.videoPickBannerText}>Tap map to pin video moment</Text>
-          <TouchableOpacity
-            onPress={() => {
-              setPickingVideoCoords(false);
-              setShareVideoModalOpen(true);
-            }}
-            style={styles.videoPickCancelBtn}
-          >
-            <Text style={styles.videoPickCancelText}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+        {animatedClusterSlots.map((slot) => (
+          <AnimatedClusterMarker
+            key={slot.slotId}
+            slot={slot}
+            tokens={mobileTokens}
+            active={!slot.isGhost && openClusterId === slot.cluster.clusterId}
+            onPress={() => handlePressClusterPill(slot.cluster)}
+          />
+        ))}
+      </Map>
+      </View>
 
       {/* Focus Mode Top Simulated Clock Badge */}
       {drawerMode === 'trails' && timelapseFocusMode && !mobileTimelapseTimeline.isEmpty && (
@@ -3854,8 +4894,7 @@ export function MobileMapScreen({
             style={{
               color: ui.ink,
               fontSize: 12,
-              fontWeight: '700',
-              fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+              fontFamily: APP_FONTS.mono,
             }}
           >
             {formatDateAndClock(mobileCurrentRealMs)}
@@ -3863,59 +4902,114 @@ export function MobileMapScreen({
         </View>
       )}
 
-      {/* Clean Google Maps-Style Top Chrome (No overlapping full-width bar, no transient status text) */}
-      {!timelapseFocusMode && (
+      {/* Top-Left Calm Capsule & Progressive Disclosure Popovers (exact web mobile copy) */}
+      {!timelapseFocusMode && mapViewMode !== 'chat' && (
       <View
-        style={[styles.topOverlay, { top: Math.max(insets.top + 8, 40) }]}
+        style={[styles.topOverlay, { top: Math.max(insets.top + 8, 14) }]}
         pointerEvents="box-none"
       >
-        <View style={styles.topRow} pointerEvents="box-none">
-          {pickingPlaceCoords ? (
-            <View style={styles.pickingBanner}>
-              <Text style={styles.pickingBannerText}>Tap map to set place center</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setPickingPlaceCoords(false);
-                  setDrawerMode('places');
-                  snapDrawer('expanded');
-                }}
-              >
-                <Text style={styles.pickingCancelText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
-          ) : activeGroup ? (
-            <TouchableOpacity
-              style={styles.groupPill}
-              activeOpacity={0.85}
-              onPress={() => setGroupSwitcherOpen(true)}
-            >
-              <Text style={styles.groupPillName} numberOfLines={1}>
-                {activeGroup.name}
-              </Text>
-              <Text style={styles.groupPillChevron}>▾</Text>
-            </TouchableOpacity>
-          ) : (
-            <View />
-          )}
-
-          <TouchableOpacity
-            style={[styles.profileAvatarBtn, { borderColor: selfHaloColor }]}
-            activeOpacity={0.88}
-            accessibilityLabel="Open profile and app controls"
-            onPress={() => {
-              setHubStatusMsg(null);
-              setProfileHubOpen(true);
-            }}
-          >
-            {selfAvatarUrl ? (
-              <Image source={{ uri: selfAvatarUrl }} style={styles.topAvatarImg} />
-            ) : (
-              <Text style={styles.topAvatarInitial}>
-                {(userProfile?.username ?? 'U').slice(0, 1).toUpperCase()}
-              </Text>
-            )}
-          </TouchableOpacity>
-        </View>
+        <TopMapCapsule
+          tokens={mobileTokens}
+          activeGroup={activeGroup}
+          groups={groups}
+          groupPopoverOpen={groupPopoverOpen}
+          menuOpen={menuOpen}
+          privacySavingMode={privacySavingMode}
+          pickingPlaceCoords={pickingPlaceCoords}
+          pickingVideoCoords={pickingVideoCoords}
+          username={userProfile?.username ?? ''}
+          email={userProfile?.email}
+          serverHostLabel={formatServerHostLabel(serverUrl)}
+          avatarUrl={selfAvatarUrl}
+          offlineCacheLabel={
+            cacheInfo?.exists ? formatCacheBytes(cacheInfo.sizeBytes) : 'Download'
+          }
+          shareLinksLabel={
+            !shareLinksEnabled
+              ? 'Disabled'
+              : shareLinks.length > 0
+                ? `${shareLinks.length} active`
+                : 'Create'
+          }
+          permissionLabel={permissionInfo?.label ?? 'Manage'}
+          appVersionLabel={`v${INSTALLED_APP_VERSION}`}
+          feedbackMessage={hubStatusMsg}
+          onCancelPicking={() => {
+            if (pickingVideoCoords) {
+              setPickingVideoCoords(false);
+              setShareVideoModalOpen(true);
+            } else {
+              setPickingPlaceCoords(false);
+              setDrawerMode('places');
+              setInspectorTab('places');
+              setInspectorOpen(true);
+            }
+          }}
+          onToggleGroupPopover={() => {
+            setMenuOpen(false);
+            setMobileControlsOpen(false);
+            setOpenClusterId(null);
+            setGroupPopoverOpen((v) => {
+              const next = !v;
+              if (next) {
+                setInspectorOpen(false);
+                setTrailsPanelOpen(false);
+              }
+              return next;
+            });
+          }}
+          onToggleMenu={() => {
+            setGroupPopoverOpen(false);
+            setMobileControlsOpen(false);
+            setOpenClusterId(null);
+            setHubStatusMsg(null);
+            setMenuOpen((v) => {
+              const next = !v;
+              if (next) {
+                setInspectorOpen(false);
+                setTrailsPanelOpen(false);
+              }
+              return next;
+            });
+          }}
+          onSelectGroup={(groupId) => {
+            setActiveGroupId(groupId);
+            void saveStoredConfig({ activeGroupId: groupId });
+            setOpenClusterId(null);
+            setCameraHistory([]);
+            setGroupPopoverOpen(false);
+          }}
+          onCreateGroup={handleCreateGroup}
+          onChangePrivacy={(mode) => void handlePrivacyChange(mode)}
+          onOpenJoinQr={() => {
+            setGroupPopoverOpen(false);
+            openJoinQrModal(false);
+          }}
+          onOpenOfflineMaps={() => {
+            setMenuOpen(false);
+            void openOfflineCacheModal();
+          }}
+          onOpenShareLinks={() => {
+            setMenuOpen(false);
+            handleOpenShareLinksModal();
+          }}
+          onOpenLocationPermission={() => {
+            setMenuOpen(false);
+            setLocationPromptMsg(null);
+            setLocationPromptOpen(true);
+          }}
+          onOpenAccount={() => {
+            setMenuOpen(false);
+            openAccountModal();
+          }}
+          onCheckUpdates={() => void handleCheckOta()}
+          onSignOut={async () => {
+            setMenuOpen(false);
+            await stopBackgroundTracking().catch(() => {});
+            await clearSessionConfig();
+            onSignedOut();
+          }}
+        />
 
         {/* Actionable-only Banners (Chat notification, App update, Tile download) */}
         {(() => {
@@ -3965,7 +5059,7 @@ export function MobileMapScreen({
                 onPress={() => {
                   setUnreadChatCount(0);
                   setChatBanner(null);
-                  setChatOpen(true);
+                  handleSelectMapViewMode('chat');
                 }}
               >
                 <View style={styles.chatToastTextWrap}>
@@ -4115,20 +5209,18 @@ export function MobileMapScreen({
       </View>
       )}
 
-      {/* Floating Timelapse Player Bar (above bottom drawer, or bottom-docked in Focus Mode) */}
-      {drawerMode === 'trails' && !mobileTimelapseTimeline.isEmpty && (
-        <Animated.View
+      {/* Floating Timelapse Player Bar (above bottom dock, or bottom-docked in Focus Mode) */}
+      {drawerMode === 'trails' && mapViewMode !== 'chat' && !mobileTimelapseTimeline.isEmpty && (
+        <View
           pointerEvents="box-none"
           style={[
             {
               position: 'absolute',
               left: 12,
               right: 12,
-              zIndex: 24,
+              zIndex: 23,
             },
-            timelapseFocusMode
-              ? { bottom: Math.max(insets.bottom + 14, 24) }
-              : { bottom: Animated.add(drawerHeightAnim, 12) },
+            timelapseFocusMode ? { bottom: 18 } : { bottom: 64 },
           ]}
         >
           <MobileTimelapseBar
@@ -4214,380 +5306,265 @@ export function MobileMapScreen({
               setTimelapseVirtualMs(mobileTimelapseTimeline.virtualDurationMs);
             }}
           />
-        </Animated.View>
+        </View>
       )}
 
-      {/* Bottom-Left Floating Map Controls Above Drawer: Compass + Fit All + Map Options + Pin Location */}
-      {!timelapseFocusMode && (
-      <Animated.View
+      {/* Trails Floating Panel Toggle & Overlay (when in Trails mode) */}
+      <AnimatedPresence
+        visible={!timelapseFocusMode && mapViewMode === 'trails'}
+        variant="sheet"
+        reducedMotion={mobileTokens.reducedMotion}
         pointerEvents="box-none"
-        style={[
-          styles.floatingControlsWrap,
-          {
-            bottom:
-              drawerMode === 'trails' && !mobileTimelapseTimeline.isEmpty
-                ? Animated.add(drawerHeightAnim, 126)
-                : Animated.add(drawerHeightAnim, 12),
-          },
-        ]}
+        style={{
+          position: 'absolute',
+          left: 12,
+          right: 12,
+          bottom: !mobileTimelapseTimeline.isEmpty ? 176 : 64,
+          zIndex: 24,
+          alignItems: 'center',
+          gap: 8,
+        }}
       >
-        {mapOptionsOpen && (
-          <View style={styles.mapOptionsPopover}>
-            <View style={styles.mapOptionsHeader}>
-              <Text style={styles.mapOptionsTitle}>Map Options</Text>
-              <TouchableOpacity
-                hitSlop={8}
-                onPress={() => setMapOptionsOpen(false)}
-                accessibilityLabel="Close map options"
-              >
-                <Text style={styles.mapOptionsCloseText}>Done</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.mapOptionsRow}>
-              <Text style={styles.mapOptionsLabel}>Day / Night</Text>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={[
-                  styles.mapOptionsPillBtn,
-                  showTerminator && styles.mapOptionsPillBtnActive,
-                ]}
-                onPress={() => {
-                  const next = !showTerminator;
-                  setShowTerminator(next);
-                  void saveShowTerminatorPreference(next).catch(() => {});
+          {trailsPanelOpen ? (
+            <FloatingSurface
+              tokens={mobileTokens}
+              elevated
+              style={{ width: '100%', maxHeight: Math.min(340, Math.round(windowHeight * 0.42)) }}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  borderBottomWidth: 1,
+                  borderBottomColor: mobileTokens.divider,
                 }}
               >
-                <Text
-                  style={[
-                    styles.mapOptionsPillText,
-                    showTerminator && styles.mapOptionsPillTextActive,
-                  ]}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <RouteIcon size={14} color={mobileTokens.palette.ink} />
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontFamily: APP_FONTS.bold,
+                      color: mobileTokens.palette.ink,
+                    }}
+                  >
+                    Trails &amp; Trips
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setTrailsPanelOpen(false)}
+                  accessibilityLabel="Collapse trails panel"
+                  style={{ padding: 4 }}
                 >
-                  {showTerminator ? 'On' : 'Off'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.mapOptionsRow}>
-              <Text style={styles.mapOptionsLabel}>Theme</Text>
-              <View style={styles.mapOptionsSegment}>
-                {(
-                  [
-                    ['system', 'Auto'],
-                    ['light', 'Light'],
-                    ['dark', 'Dark'],
-                  ] as const
-                ).map(([pref, label]) => {
-                  const active = mapThemePreference === pref;
-                  return (
-                    <TouchableOpacity
-                      key={pref}
-                      activeOpacity={0.85}
-                      onPress={() => {
-                        setMapThemePreference(pref);
-                        onThemePreferenceChange?.(pref);
-                        void saveMapThemePreference(pref).catch(() => {});
-                      }}
-                      style={[
-                        styles.mapOptionsSegBtn,
-                        active && styles.mapOptionsSegBtnActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.mapOptionsSegText,
-                          active && styles.mapOptionsSegTextActive,
-                        ]}
-                      >
-                        {label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                  <X size={15} color={mobileTokens.palette.errorText} />
+                </TouchableOpacity>
               </View>
-            </View>
-
-            <View style={styles.mapOptionsRow}>
-              <Text style={styles.mapOptionsLabel}>Labels</Text>
-              <View style={styles.mapOptionsSegment}>
-                {(
-                  [
-                    ['en', 'EN'],
-                    ['local', 'Local'],
-                  ] as const
-                ).map(([lang, label]) => {
-                  const active = labelLanguage === lang;
-                  return (
-                    <TouchableOpacity
-                      key={lang}
-                      activeOpacity={0.85}
-                      onPress={() => setLabelLanguage(lang)}
-                      style={[
-                        styles.mapOptionsSegBtn,
-                        active && styles.mapOptionsSegBtnActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.mapOptionsSegText,
-                          active && styles.mapOptionsSegTextActive,
-                        ]}
-                      >
-                        {label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
+              <ScrollView
+                style={{ maxHeight: Math.min(286, Math.round(windowHeight * 0.35)) }}
+                contentContainerStyle={{ padding: 12 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                <MobileTrailsTabContent
+                  ui={ui}
+                  isDark={resolvedMapTheme === 'dark'}
+                  members={trailMemberOptions}
+                  selectedMemberFilterId={activeTrailUserId}
+                  onChangeMemberFilterId={(uid) => {
+                    setActiveTrailUserId(uid);
+                    setFocusedTrip(null);
+                    setTimelapseFollowUserId(null);
+                    void fetchGroupTrails(trailTimeRange, uid, { fitOnLoad: true });
+                  }}
+                  timeRange={trailTimeRange}
+                  onChangeTimeRange={(nextRange) => {
+                    setTrailTimeRange(nextRange);
+                    setFocusedTrip(null);
+                    void fetchGroupTrails(nextRange, activeTrailUserId, { fitOnLoad: false });
+                  }}
+                  trailDisplayMode={trailDisplayMode}
+                  onChangeTrailDisplayMode={(mode) => {
+                    setTrailDisplayMode(mode);
+                    setSelectedTrailPoint(null);
+                  }}
+                  colorTrailsByActivity={colorTrailsByActivity}
+                  onToggleColorByActivity={() => setColorTrailsByActivity((prev) => !prev)}
+                  trips={mobileTrailTrips}
+                  sortBy={trailSortBy}
+                  onChangeSortBy={setTrailSortBy}
+                  includeStays={trailIncludeStays}
+                  onToggleIncludeStays={() => setTrailIncludeStays((v) => !v)}
+                  focusedTrip={focusedTrip}
+                  onSelectTrip={(trip) => {
+                    setFocusedTrip(trip);
+                    if (trip) {
+                      const [minLon, minLat, maxLon, maxLat] = trip.bounds;
+                      programmaticCameraMoveUntilRef.current = Date.now() + 800;
+                      if (
+                        Math.abs(maxLon - minLon) < 0.0005 &&
+                        Math.abs(maxLat - minLat) < 0.0005
+                      ) {
+                        cameraRef.current?.flyTo({
+                          center: [(minLon + maxLon) / 2, (minLat + maxLat) / 2],
+                          zoom: 14.5,
+                          duration: 550,
+                        });
+                      } else {
+                        cameraRef.current?.fitBounds([minLon, minLat, maxLon, maxLat], {
+                          padding: { top: 80, right: 40, bottom: 260, left: 40 },
+                          duration: 550,
+                        });
+                      }
+                    }
+                  }}
+                  meta={trailsMeta}
+                  busy={trailBusy}
+                  message={trailMessage}
+                  activityColors={activityColors}
+                  onOpenCustomizeColors={() => {
+                    setCustomizeTab('map');
+                    setCustomizeModalOpen(true);
+                  }}
+                />
+              </ScrollView>
+            </FloatingSurface>
+          ) : (
             <TouchableOpacity
-              style={[styles.mapOptionsPillBtn, { marginTop: 6, alignSelf: 'stretch', alignItems: 'center' }]}
-              activeOpacity={0.85}
+              activeOpacity={0.88}
               onPress={() => {
-                setMapOptionsOpen(false);
-                setCustomizeTab('map');
-                setCustomizeModalOpen(true);
+                setGroupPopoverOpen(false);
+                setMenuOpen(false);
+                setMobileControlsOpen(false);
+                setInspectorOpen(false);
+                setTrailsPanelOpen(true);
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: mobileTokens.floatingBorder,
+                backgroundColor: mobileTokens.floatingBg,
+                boxShadow: mobileTokens.isDark
+                  ? '0 8px 24px rgba(0,0,0,0.4)'
+                  : '0 8px 24px rgba(9,9,11,0.14)',
               }}
             >
-              <Text style={styles.mapOptionsPillText}>Trail &amp; Map Colors →</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <View style={styles.floatingControlsRail} pointerEvents="box-none">
-          {showCompassBtn && (
-            <TouchableOpacity
-              style={styles.mapActionBtn}
-              activeOpacity={0.85}
-              accessibilityLabel="Reset map orientation to North"
-              onPress={() => {
-                setMapBearing(0);
-                mapBearingRef.current = 0;
-                cameraRef.current?.easeTo({
-                  center: cameraViewRef.current.center,
-                  zoom: cameraViewRef.current.zoom,
-                  bearing: 0,
-                  duration: 320,
-                });
-              }}
-            >
-              <CompassNeedleIcon bearingDeg={mapBearing} />
+              <RouteIcon size={13} color={mobileTokens.palette.ink} />
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontFamily: APP_FONTS.semibold,
+                  color: mobileTokens.palette.ink,
+                }}
+              >
+                Trails &amp; Trips
+              </Text>
             </TouchableOpacity>
           )}
+      </AnimatedPresence>
 
-          {locations.length > 0 && (
-            <TouchableOpacity
-              style={styles.mapActionBtn}
-              activeOpacity={0.85}
-              accessibilityLabel="Fit all group members on map"
-              onPress={() => {
-                setSelectedMemberId(null);
-                handleFitAllMembers();
-              }}
-            >
-              <FitAllIcon tintColor={ui.ink} />
-            </TouchableOpacity>
-          )}
-
-          <TouchableOpacity
-            style={[
-              styles.mapActionBtn,
-              mapOptionsOpen && styles.mapActionBtnActive,
-            ]}
-            activeOpacity={0.85}
-            accessibilityLabel="Map display options"
-            onPress={() => setMapOptionsOpen((v) => !v)}
-          >
-            <MapOptionsIcon
-              tintColor={mapOptionsOpen ? ui.ctaText : ui.ink}
-              knobFill={mapOptionsOpen ? ui.ctaBg : ui.surface}
-            />
-          </TouchableOpacity>
-
-          {activeGroup && activeGroup.myRole !== 'SPECTATOR' && (
-            <TouchableOpacity
-              style={styles.mapActionBtn}
-              activeOpacity={0.85}
-              accessibilityLabel="Share location video moment"
-              onPress={() => setShareVideoModalOpen(true)}
-            >
-              <Text style={styles.videoRailBtnText}>▶</Text>
-            </TouchableOpacity>
-          )}
-
-          <TouchableOpacity
-            style={styles.mapActionBtn}
-            activeOpacity={0.85}
-            disabled={syncingBusy}
-            accessibilityLabel="Center and share location"
-            onPress={() => void handlePinLocationPress()}
-          >
-            {syncingBusy ? (
-              <ActivityIndicator size="small" color={ui.ink} />
-            ) : (
-              <LocationPinIcon
-                active={tracking}
-                tintColor={ui.ink}
-                holeColor={ui.surface}
-              />
-            )}
-            {tracking && <View style={styles.pinLiveBadge} />}
-            {queuedCount > 0 && (
-              <View style={styles.floatingBadge}>
-                <Text style={styles.floatingBadgeText}>
-                  {queuedCount > 99 ? '99+' : queuedCount}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
-        </View>
-      </Animated.View>
+      {/* Cluster Card Strip, View All Overflow, and Auto-Dismissing Back Breadcrumb */}
+      {!timelapseFocusMode && mapViewMode !== 'chat' && !inspectorOpen && (
+        <MobileClusterOverlay
+          tokens={mobileTokens}
+          openCluster={openCluster}
+          itemMetaMap={clusterItemMetaMap}
+          cameraHistory={cameraHistory}
+          bottomOffset={64}
+          onBackCamera={handleBackCamera}
+          onDismissBackBreadcrumb={handleDismissBackBreadcrumb}
+          onSelectItem={handleSelectClusterItem}
+          onCloseCluster={() => setOpenClusterId(null)}
+        />
       )}
 
-      {/* True Draggable Bottom Drawer (Member Details + Trails + Places + Chat) */}
-      {!timelapseFocusMode && (
-      <Animated.View style={[styles.bottomSheet, { height: drawerHeightAnim }]}>
-        <View {...drawerPanResponder.panHandlers} style={styles.sheetDragArea}>
-          <View style={styles.sheetHandle} />
-          <View style={styles.drawerHeaderRow}>
-            <Text style={[styles.drawerHeaderTitle, { fontFamily: fonts.display }]} numberOfLines={1}>
-              {drawerMode === 'places'
-                ? 'Places · Private & Shared'
-                : drawerMode === 'trails'
-                  ? 'Trails & Timelapse'
-                  : selectedMember
-                    ? selectedMember.username
-                    : locationsLoading && locations.length === 0
-                      ? `${activeGroup?.name ?? 'LovedOnes'} · Loading…`
-                      : `${activeGroup?.name ?? 'LovedOnes'} · ${locations.length} visible`}
-            </Text>
-            {drawerSnap !== 'peek' && (
-              <TouchableOpacity
-                onPress={() => snapDrawer('peek')}
-                hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
-              >
-                <Text style={styles.drawerCollapseText}>Minimize</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
-        {locationsLoading && locations.length === 0 && (
-          <View style={styles.loadingDrawerRow}>
-            <ActivityIndicator size="small" color={ui.ink} />
-            <Text style={styles.settingsHint}>Loading group members…</Text>
-          </View>
-        )}
-
-        {locations.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.memberStripScroll}
-            contentContainerStyle={styles.memberStrip}
-          >
-            {!(drawerMode === 'trails' && mobileTimelapseFrame) &&
-          locations.map((loc) => {
-              const chipAvatar = isSafeAvatarUrl(loc.avatarUrl) ? loc.avatarUrl : null;
-              const isSelected = selectedMemberId === loc.userId;
-              return (
-                <TouchableOpacity
-                  key={loc.userId}
-                  activeOpacity={0.85}
-                  onPress={() => handleSelectMember(loc)}
-                  style={[styles.memberChip, isSelected && styles.memberChipSelected]}
-                >
-                  {chipAvatar ? (
-                    <Image source={{ uri: chipAvatar }} style={styles.memberChipAvatar} />
-                  ) : (
-                    <View
-                      style={[
-                        styles.memberChipDot,
-                        loc.isFuzzed ? styles.dotFuzzed : styles.dotExact,
-                      ]}
-                    />
+      {/* Floating Tabbed Inspector (People | Places | Alerts) */}
+      {!timelapseFocusMode && mapViewMode !== 'chat' && (
+        <GroupInspectorSheet
+          tokens={mobileTokens}
+          open={inspectorOpen}
+          activeTab={inspectorTab}
+          groupName={activeGroup?.name ?? 'Inspector'}
+          pendingRequestCount={pendingIncomingRequestCount}
+          bottomOffset={64}
+          maxHeight={Math.min(480, Math.round(windowHeight * 0.62))}
+          onChangeTab={(nextTab) => {
+            setInspectorTab(nextTab);
+            if (nextTab === 'places') setDrawerMode('places');
+            else if (nextTab === 'people') setDrawerMode('people');
+          }}
+          onClose={() => setInspectorOpen(false)}
+        >
+          {inspectorTab === 'requests' ? (
+            <InspectorRequestsTab
+              tokens={mobileTokens}
+              myUserId={myUserId ?? null}
+              requests={locationRequests}
+              locations={locations}
+              placeTransitions={placeTransitions}
+              loading={requestsLoading}
+              busyRequestId={requestActionBusyId}
+              sendingTargetId={sendingRequestTargetId}
+              onRespond={(reqId, action, dur) =>
+                void handleRespondLocationRequest(reqId, action, dur)
+              }
+              onCreateRequest={(targetId) => void handleCreateLocationRequest(targetId)}
+            />
+          ) : (
+            <ScrollView
+              style={{ maxHeight: Math.min(360, Math.round(windowHeight * 0.46)) }}
+              contentContainerStyle={styles.drawerBodyContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              {inspectorTab === 'people' ? (
+                <View style={{ gap: 10 }}>
+                  {locations.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.memberStrip}
+                    >
+                      {locations.map((loc) => {
+                        const chipAvatar = isSafeAvatarUrl(loc.avatarUrl) ? loc.avatarUrl : null;
+                        const isSelected = selectedMemberId === loc.userId;
+                        return (
+                          <TouchableOpacity
+                            key={loc.userId}
+                            activeOpacity={0.85}
+                            onPress={() => handleSelectMember(loc)}
+                            style={[styles.memberChip, isSelected && styles.memberChipSelected]}
+                          >
+                            {chipAvatar ? (
+                              <Image source={{ uri: chipAvatar }} style={styles.memberChipAvatar} />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.memberChipDot,
+                                  loc.isFuzzed ? styles.dotFuzzed : styles.dotExact,
+                                ]}
+                              />
+                            )}
+                            <Text
+                              style={[
+                                styles.memberChipText,
+                                isSelected && styles.memberChipTextSelected,
+                              ]}
+                            >
+                              {loc.username}
+                              {loc.isFuzzed ? ' ~1km' : ''}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
                   )}
-                  <Text
-                    style={[styles.memberChipText, isSelected && styles.memberChipTextSelected]}
-                  >
-                    {loc.username}
-                    {loc.isFuzzed ? ' ~1km' : ''}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        )}
-
-        {drawerSnap !== 'peek' && (
-          <ScrollView
-            style={styles.drawerBodyScroll}
-            contentContainerStyle={styles.drawerBodyContent}
-            keyboardShouldPersistTaps="handled"
-          >
-            {drawerMode === 'trails' ? (
-              <MobileTrailsTabContent
-                ui={ui}
-                isDark={resolvedMapTheme === 'dark'}
-                members={trailMemberOptions}
-                selectedMemberFilterId={activeTrailUserId}
-                onChangeMemberFilterId={(uid) => {
-                  setActiveTrailUserId(uid);
-                  setFocusedTrip(null);
-                  setTimelapseFollowUserId(null);
-                  void fetchGroupTrails(trailTimeRange, uid, { fitOnLoad: true });
-                }}
-                timeRange={trailTimeRange}
-                onChangeTimeRange={(nextRange) => {
-                  setTrailTimeRange(nextRange);
-                  setFocusedTrip(null);
-                  void fetchGroupTrails(nextRange, activeTrailUserId, { fitOnLoad: false });
-                }}
-                trailDisplayMode={trailDisplayMode}
-                onChangeTrailDisplayMode={(mode) => {
-                  setTrailDisplayMode(mode);
-                  setSelectedTrailPoint(null);
-                }}
-                colorTrailsByActivity={colorTrailsByActivity}
-                onToggleColorByActivity={() => setColorTrailsByActivity((prev) => !prev)}
-                trips={mobileTrailTrips}
-                sortBy={trailSortBy}
-                onChangeSortBy={setTrailSortBy}
-                includeStays={trailIncludeStays}
-                onToggleIncludeStays={() => setTrailIncludeStays((v) => !v)}
-                focusedTrip={focusedTrip}
-                onSelectTrip={(trip) => {
-                  setFocusedTrip(trip);
-                  if (trip) {
-                    const [minLon, minLat, maxLon, maxLat] = trip.bounds;
-                    programmaticCameraMoveUntilRef.current = Date.now() + 800;
-                    if (Math.abs(maxLon - minLon) < 0.0005 && Math.abs(maxLat - minLat) < 0.0005) {
-                      cameraRef.current?.flyTo({
-                        center: [(minLon + maxLon) / 2, (minLat + maxLat) / 2],
-                        zoom: 14.5,
-                        duration: 550,
-                      });
-                    } else {
-                      cameraRef.current?.fitBounds([minLon, minLat, maxLon, maxLat], {
-                        padding: { top: 80, right: 40, bottom: 260, left: 40 },
-                        duration: 550,
-                      });
-                    }
-                  }
-                }}
-                meta={trailsMeta}
-                busy={trailBusy}
-                message={trailMessage}
-                activityColors={activityColors}
-                onOpenCustomizeColors={() => {
-                  setCustomizeTab('map');
-                  setCustomizeModalOpen(true);
-                }}
-              />
-            ) : drawerMode === 'people' ? (
-              selectedMember ? (
+                  {selectedMember ? (
                 <View style={styles.memberDetailCard}>
                   <View style={styles.memberDetailHeader}>
                     <View style={styles.memberDetailIdentity}>
@@ -4790,14 +5767,8 @@ export function MobileMapScreen({
                     <Text style={styles.settingsHint}>Loading group members &amp; pins…</Text>
                   </View>
                 </View>
-              ) : (
-                <View style={styles.emptyDrawerBox}>
-                  <Text style={styles.settingsHint}>
-                    Tap any member above or directly on the map to view Last near at, Last seen
-                    at, and their 24h Trail.
-                  </Text>
-                </View>
-              )
+              ) : null}
+              </View>
             ) : (
               <View style={styles.placesSection}>
                 <View style={styles.placesHeaderRow}>
@@ -5031,469 +6002,227 @@ export function MobileMapScreen({
             )}
           </ScrollView>
         )}
-
-        {/* Clean 3-Tab Bottom Bar (Trails + Places + Chat) */}
-        <View style={styles.tabBar}>
-          <TouchableOpacity
-            style={[styles.tabItem, drawerMode === 'trails' && styles.tabItemActive]}
-            onPress={() => {
-              if (drawerMode === 'trails') {
-                setDrawerMode('people');
-                snapDrawer(selectedMemberId ? 'mid' : 'peek');
-              } else {
-                setDrawerMode('trails');
-                if (drawerSnapRef.current === 'peek') snapDrawer('mid');
-                if (memberTrailPoints.length === 0) {
-                  void fetchGroupTrails(trailTimeRange, activeTrailUserId, { fitOnLoad: true });
-                }
-              }
-            }}
-          >
-            <View style={styles.chatTabRow}>
-              <TrailsTabIcon
-                active={drawerMode === 'trails'}
-                activeColor={ui.ink}
-                inactiveColor={ui.inkMuted}
-              />
-              <Text style={[styles.tabLabel, drawerMode === 'trails' && styles.tabLabelActive]}>
-                Trails
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabItem, drawerMode === 'places' && styles.tabItemActive]}
-            onPress={() => {
-              if (drawerMode === 'places') {
-                setDrawerMode('people');
-                snapDrawer(selectedMemberId ? 'mid' : 'peek');
-              } else {
-                setDrawerMode('places');
-                if (drawerSnapRef.current === 'peek') snapDrawer('mid');
-              }
-            }}
-          >
-            <View style={styles.chatTabRow}>
-              <PlacesTabIcon
-                active={drawerMode === 'places'}
-                activeColor={ui.ink}
-                inactiveColor={ui.inkMuted}
-              />
-              <Text style={[styles.tabLabel, drawerMode === 'places' && styles.tabLabelActive]}>
-                Places{places.length > 0 ? ` (${places.length})` : ''}
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.tabItem}
-            onPress={() => {
-              setUnreadChatCount(0);
-              setChatBanner(null);
-              setChatOpen(true);
-            }}
-          >
-            <View style={styles.chatTabRow}>
-              <ChatTabIcon
-                active={chatOpen}
-                activeColor={ui.ink}
-                inactiveColor={ui.inkMuted}
-              />
-              <Text style={styles.tabLabel}>
-                Chat{messages.length > 0 ? ` (${messages.length})` : ''}
-              </Text>
-              {unreadChatCount > 0 && (
-                <View style={styles.unreadBadge}>
-                  <Text style={styles.unreadBadgeText}>
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </TouchableOpacity>
-        </View>
-      </Animated.View>
+        </GroupInspectorSheet>
       )}
 
-      {/* Google Maps-Style User Profile & App Hub Modal */}
-      <Modal
-        visible={profileHubOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setProfileHubOpen(false)}
+      {/* Messenger-Style Full-Focus Group Chat (exact web copy) */}
+      <AnimatedPresence
+        visible={mapViewMode === 'chat'}
+        variant="float-up"
+        reducedMotion={mobileTokens.reducedMotion}
+        enterDurationMs={250}
+        exitDurationMs={180}
+        pointerEvents={mapViewMode === 'chat' ? 'auto' : 'none'}
+        style={[StyleSheet.absoluteFill, { zIndex: 22 }]}
       >
-        <View pointerEvents="box-none" style={styles.flexOne}>
-          <View style={[styles.sheetBackdrop, { marginBottom: insets.bottom }]}>
-            <View style={[styles.sheetCard, styles.profileHubCard]}>
-              <View style={styles.sheetHeaderRow}>
-                <View style={styles.hubIdentityRow}>
-                  <View style={[styles.hubAvatarCircle, { borderColor: selfHaloColor }]}>
-                    {selfAvatarUrl ? (
-                      <Image source={{ uri: selfAvatarUrl }} style={styles.topAvatarImg} />
-                    ) : (
-                      <Text style={styles.hubAvatarInitial}>
-                        {(userProfile?.username ?? 'U').slice(0, 1).toUpperCase()}
-                      </Text>
-                    )}
-                  </View>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.modalTitle} numberOfLines={1}>
-                      {userProfile?.username ?? 'Account'}
-                    </Text>
-                    <Text style={styles.modalSubtitle} numberOfLines={1}>
-                      {userProfile?.email ?? ''} · {formatServerHostLabel(serverUrl)}
-                    </Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  style={styles.closePill}
-                  onPress={() => setProfileHubOpen(false)}
-                >
-                  <Text style={styles.closeText}>Done</Text>
-                </TouchableOpacity>
-              </View>
+        <MobileMessengerFocusView
+          tokens={mobileTokens}
+          topInset={Math.max(insets.top + 4, 12)}
+          bottomDockAllowance={Math.max(insets.bottom, 8)}
+          groups={groups}
+          activeGroup={activeGroup}
+          visibleMemberCount={locations.length}
+          mediaCount={mediaAttachmentCount}
+          chatFilter={chatFilter}
+          onChangeChatFilter={setChatFilter}
+          onSelectGroup={(groupId) => {
+            setActiveGroupId(groupId);
+            void saveStoredConfig({ activeGroupId: groupId });
+          }}
+          onCreateGroup={handleCreateGroup}
+          onOpenJoinQr={() => openJoinQrModal(false)}
+          onOpenShareVideo={() => setShareVideoModalOpen(true)}
+          onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
+        >
+          {renderSharedChatStreamAndComposer(false)}
+        </MobileMessengerFocusView>
+      </AnimatedPresence>
 
-              <ScrollView contentContainerStyle={styles.hubScroll}>
-                {hubStatusMsg && (
-                  <View style={styles.hubFeedbackBanner}>
-                    <Text style={styles.hubFeedbackText}>{hubStatusMsg}</Text>
-                  </View>
-                )}
-
-                {activeGroup && (
-                  <View style={styles.hubSectionCard}>
-                    <Text style={styles.fieldLabel}>
-                      Sharing Mode · {activeGroup.name}
-                    </Text>
-                    <View style={styles.segmentedRow}>
-                      {(['EXACT', 'FUZZED', 'GHOST'] as PrivacyMode[]).map((mode) => {
-                        const savingThis = privacySavingMode === mode;
-                        const active = activeGroup.myPrivacy === mode || savingThis;
-                        return (
-                          <TouchableOpacity
-                            key={mode}
-                            disabled={Boolean(privacySavingMode)}
-                            style={[styles.segmentBtn, active && styles.segmentBtnActive]}
-                            onPress={() => void handlePrivacyChange(mode)}
-                          >
-                            {savingThis ? (
-                              <ActivityIndicator
-                                size="small"
-                                color={active ? ui.ctaText : ui.ink}
-                              />
-                            ) : (
-                              <Text
-                                style={[styles.segmentText, active && styles.segmentTextActive]}
-                              >
-                                {mode}
-                              </Text>
-                            )}
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    <Text style={styles.settingsHint}>
-                      Syncs immediately with desktop and group maps.
-                    </Text>
-                  </View>
-                )}
-
-                <View style={styles.hubSectionCard}>
-                  <View style={styles.hubSectionHeader}>
-                    <Text style={styles.fieldLabel}>Groups</Text>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setProfileHubOpen(false);
-                        openJoinQrModal(false);
-                      }}
-                    >
-                      <Text style={styles.hubInlineLink}>+ Join via QR</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.scopeChipRow}
-                  >
-                    {groups.map((grp) => {
-                      const active = grp.id === activeGroup?.id;
-                      return (
-                        <TouchableOpacity
-                          key={grp.id}
-                          style={[styles.scopeChip, active && styles.scopeChipActive]}
-                          onPress={() => {
-                            setActiveGroupId(grp.id);
-                            void saveStoredConfig({ activeGroupId: grp.id });
-                          }}
-                        >
-                          <Text
-                            style={[styles.scopeChipText, active && styles.scopeChipTextActive]}
-                          >
-                            {grp.name}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => void handleToggleTracking()}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>
-                      {tracking ? 'Live GPS Sharing: On' : 'Live GPS Sharing: Paused'}
-                    </Text>
-                    <Text style={styles.settingsHint}>
-                      {queuedCount > 0
-                        ? `${queuedCount} offline pings queued`
-                        : 'Tap to start or pause location broadcasts'}
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>{tracking ? 'Pause' : 'Start'}</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setProfileHubOpen(false);
-                    setLocationPromptMsg(null);
-                    setLocationPromptOpen(true);
-                  }}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>Location Permission</Text>
-                    <Text style={styles.settingsHint}>
-                      {permissionInfo?.label ?? 'Check Always Allow background access'}
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>Manage →</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setProfileHubOpen(false);
-                    openAccountModal();
-                  }}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>Account, Photo &amp; Security</Text>
-                    <Text style={styles.settingsHint}>
-                      1:1 photo crop, marker halo, backup email &amp; password
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>Edit →</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setProfileHubOpen(false);
-                    setCustomizeTab('interface');
-                    setCustomizeModalOpen(true);
-                  }}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>
-                      Personalized Theme &amp; Activity
-                    </Text>
-                    <Text style={styles.settingsHint}>
-                      Interface mode, hue, activity palettes &amp; pin colors
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>→</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={handleOpenShareLinksModal}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>Guest Share Links</Text>
-                    <Text style={styles.settingsHint}>
-                      Temporary meetup links (isolated from your group)
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>
-                    {!shareLinksEnabled
-                      ? 'Disabled'
-                      : shareLinks.length > 0
-                        ? `${shareLinks.length} active →`
-                        : 'Create →'}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setProfileHubOpen(false);
-                    void openOfflineCacheModal();
-                  }}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>Offline Map Cache</Text>
-                    <Text style={styles.settingsHint}>
-                      {cacheInfo?.exists
-                        ? `Cached (${formatCacheBytes(cacheInfo.sizeBytes)})`
-                        : 'Download regional map tiles for offline use'}
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>Manage →</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setLabelLanguage((prev) => (prev === 'en' ? 'local' : 'en'));
-                  }}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>Map Label Language</Text>
-                    <Text style={styles.settingsHint}>
-                      Currently: {labelLanguage === 'en' ? 'English' : 'Local names'}
-                    </Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>{labelLanguage === 'en' ? 'EN' : 'Local'}</Text>
-                </TouchableOpacity>
-
-                <View style={styles.menuRow}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>Map Theme</Text>
-                    <Text style={styles.settingsHint}>
-                      {mapThemePreference === 'system'
-                        ? `Auto (${resolvedMapTheme === 'dark' ? 'Night' : 'Light'})`
-                        : mapThemePreference === 'dark'
-                          ? 'Night mode'
-                          : 'Light mode'}
-                    </Text>
-                  </View>
-                  <View style={styles.themeSegmentGroup}>
-                    {(
-                      [
-                        ['system', 'Auto'],
-                        ['light', 'Light'],
-                        ['dark', 'Dark'],
-                      ] as const
-                    ).map(([pref, label]) => {
-                      const active = mapThemePreference === pref;
-                      return (
-                        <TouchableOpacity
-                          key={pref}
-                          style={[styles.themeSegmentBtn, active && styles.themeSegmentBtnActive]}
-                          onPress={() => {
-                            setMapThemePreference(pref);
-                            onThemePreferenceChange?.(pref);
-                            void saveMapThemePreference(pref).catch(() => {});
-                          }}
-                        >
-                          <Text
-                            style={[
-                              styles.themeSegmentText,
-                              active && styles.themeSegmentTextActive,
-                            ]}
-                          >
-                            {label}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => void handleCheckOta()}
-                >
-                  <View style={styles.flexOne}>
-                    <Text style={styles.settingsSectionTitle}>App & OTA Updates</Text>
-                    <Text style={styles.settingsHint}>Installed v{INSTALLED_APP_VERSION}</Text>
-                  </View>
-                  <Text style={styles.menuRowAction}>Check →</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.signOutFullBtn}
-                  onPress={async () => {
-                    setProfileHubOpen(false);
-                    await stopBackgroundTracking().catch(() => {});
-                    await clearSessionConfig();
-                    onSignedOut();
-                  }}
-                >
-                  <Text style={styles.signOutFullText}>Sign Out</Text>
-                </TouchableOpacity>
-              </ScrollView>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Quick Group Switcher Modal */}
-      <Modal
-        visible={groupSwitcherOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setGroupSwitcherOpen(false)}
-      >
-        <View pointerEvents="box-none" style={styles.flexOne}>
-          <View style={[styles.sheetBackdrop, { marginBottom: insets.bottom }]}>
-            <View style={[styles.sheetCard, { paddingBottom: 20 }]}>
-              <View style={styles.sheetHeaderRow}>
-                <Text style={styles.modalTitle}>Switch Group</Text>
-                <TouchableOpacity
-                  style={styles.closePill}
-                  onPress={() => setGroupSwitcherOpen(false)}
-                >
-                  <Text style={styles.closeText}>Done</Text>
-                </TouchableOpacity>
-              </View>
-              {groups.map((grp) => {
-                const selected = grp.id === activeGroup?.id;
-                return (
-                  <TouchableOpacity
-                    key={grp.id}
-                    style={[styles.sheetOptionBtn, selected && styles.sheetOptionSelected]}
-                    onPress={() => {
-                      setActiveGroupId(grp.id);
-                      void saveStoredConfig({ activeGroupId: grp.id });
-                      setGroupSwitcherOpen(false);
-                    }}
-                  >
-                    <View style={styles.flexOne}>
-                      <Text
-                        style={[styles.settingsSectionTitle, selected && { color: ui.ctaText }]}
-                      >
-                        {grp.name}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.settingsHint,
-                          selected && {
-                            color: resolvedMapTheme === 'dark' ? '#52525b' : '#d4d4d8',
-                          },
-                        ]}
-                      >
-                        Sharing mode: {grp.myPrivacy}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-              <TouchableOpacity
-                style={styles.outlineBlackBtn}
-                onPress={() => {
-                  setGroupSwitcherOpen(false);
-                  openJoinQrModal(false);
+      {/* Bottom Chrome: [Bottom-Left Controls] [Bottom-Center Mode Dock] [Bottom-Right Inspector Toggle] */}
+      {!timelapseFocusMode && (
+        <>
+          {/* Bottom-Left: 40×40 Controls + Progressive-Disclosure Popover (< sm exact web copy) */}
+          {mapViewMode !== 'chat' && (
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: 'absolute',
+                left: 12,
+                bottom: 12,
+                zIndex: 28,
+              }}
+            >
+              <MapControlsPopover
+                tokens={mobileTokens}
+                open={mobileControlsOpen}
+                view={mobileControlsView}
+                tracking={tracking}
+                hasSelfLocation={Boolean(selfCoord)}
+                pingBusy={syncingBusy}
+                queuedCount={queuedCount}
+                statusHint={hubStatusMsg}
+                mapBearing={mapBearing}
+                showTerminator={showTerminator}
+                labelLanguage={labelLanguage}
+                mapThemePreference={mapThemePreference}
+                resolvedMapTheme={resolvedMapTheme}
+                username={userProfile?.username ?? ''}
+                avatarUrl={selfAvatarUrl}
+                onToggleOpen={() => {
+                  setGroupPopoverOpen(false);
+                  setMenuOpen(false);
+                  setInspectorOpen(false);
+                  setTrailsPanelOpen(false);
+                  setOpenClusterId(null);
+                  setMobileControlsOpen((v) => {
+                    const next = !v;
+                    if (!next) setMobileControlsView('main');
+                    return next;
+                  });
                 }}
-              >
-                <Text style={styles.outlineBlackText}>Join Group via QR</Text>
-              </TouchableOpacity>
+                onChangeView={setMobileControlsView}
+                onToggleGps={() => void handleToggleTracking()}
+                onCenterSelf={() => {
+                  if (selfCoord) {
+                    cameraRef.current?.flyTo({
+                      center: selfCoord,
+                      zoom: Math.max(cameraViewRef.current.zoom, 15.5),
+                      duration: 500,
+                    });
+                  }
+                  setMobileControlsOpen(false);
+                }}
+                onSendPing={() => void handlePinLocationPress()}
+                onZoomStep={handleZoomStep}
+                onResetNorth={handleResetNorth}
+                onToggleTerminator={() => {
+                  const next = !showTerminator;
+                  setShowTerminator(next);
+                  void saveShowTerminatorPreference(next).catch(() => {});
+                }}
+                onChangeLabelLanguage={setLabelLanguage}
+                onChangeMapTheme={(pref) => {
+                  setMapThemePreference(pref);
+                  onThemePreferenceChange?.(pref);
+                  void saveMapThemePreference(pref).catch(() => {});
+                }}
+                onOpenInterfaceTheme={() => {
+                  setMobileControlsOpen(false);
+                  setMobileControlsView('main');
+                  setCustomizeTab('interface');
+                  setCustomizeModalOpen(true);
+                }}
+                onOpenMapColors={() => {
+                  setMobileControlsOpen(false);
+                  setMobileControlsView('main');
+                  setCustomizeTab('map');
+                  setCustomizeModalOpen(true);
+                }}
+                onOpenAccount={() => {
+                  setMobileControlsOpen(false);
+                  setMobileControlsView('main');
+                  openAccountModal();
+                }}
+              />
             </View>
-          </View>
-        </View>
-      </Modal>
+          )}
+
+          {/* Bottom-Center: Floating Map View Mode Switcher (Live | Trails | Places | Chat | Fit All) */}
+          {mapViewMode !== 'chat' && (
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 12,
+                zIndex: 27,
+                alignItems: 'center',
+              }}
+            >
+              <BottomModeDock
+                tokens={mobileTokens}
+                mode={mapViewMode}
+                unreadChatCount={unreadChatCount}
+                showFitAll={locations.length > 0 || Boolean(selfCoord)}
+                onSelectMode={handleSelectMapViewMode}
+                onFitAll={() => {
+                  setSelectedMemberId(null);
+                  setSelectedPlaceId(null);
+                  setOpenClusterId(null);
+                  if (mapViewMode === 'places') {
+                    setMapViewMode('live');
+                    lastNonChatModeRef.current = 'live';
+                    setDrawerMode('people');
+                  }
+                  handleFitAllMembers();
+                }}
+              />
+            </View>
+          )}
+
+          {/* Bottom-Right: Record Moment stacked cleanly above 40×40 Inspector Panel Toggle */}
+          {mapViewMode !== 'chat' && (
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: 'absolute',
+                right: 12,
+                bottom: 12,
+                zIndex: 28,
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              {activeGroup &&
+                activeGroup.myRole !== 'SPECTATOR' &&
+                !inspectorOpen &&
+                !trailsPanelOpen && (
+                  <FloatingIconButton
+                    testID="mobile-record-moment-btn"
+                    tokens={mobileTokens}
+                    badgeCount={queuedMomentCount}
+                    accessibilityLabel="Record photo or video moment"
+                    onPress={() => {
+                      closeAllFloatingOverlays();
+                      setShareVideoModalOpen(true);
+                    }}
+                    icon={
+                      <CameraIcon
+                        size={17}
+                        color={mobileTokens.palette.ink}
+                        strokeWidth={2.1}
+                      />
+                    }
+                  />
+                )}
+              <FloatingIconButton
+                testID="mobile-inspector-trigger"
+                tokens={mobileTokens}
+                active={inspectorOpen}
+                badgeCount={pendingIncomingRequestCount}
+                accessibilityLabel="Toggle group inspector panel"
+                onPress={() => {
+                  setGroupPopoverOpen(false);
+                  setMenuOpen(false);
+                  setMobileControlsOpen(false);
+                  setMobileControlsView('main');
+                  setTrailsPanelOpen(false);
+                  setOpenClusterId(null);
+                  setInspectorOpen((v) => !v);
+                }}
+                icon={
+                  <PanelRight
+                    size={16}
+                    color={inspectorOpen ? mobileTokens.activeFg : mobileTokens.palette.ink}
+                    strokeWidth={2.1}
+                  />
+                }
+              />
+            </View>
+          )}
+        </>
+      )}
 
       {/* Location Permission Recommendation Prompt */}
       <Modal
@@ -5558,448 +6287,6 @@ export function MobileMapScreen({
                 </TouchableOpacity>
               )}
             </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Group Chat Sheet Modal */}
-      <Modal visible={chatOpen} animationType="slide" onRequestClose={() => setChatOpen(false)}>
-        <View pointerEvents="box-none" style={styles.flexOne}>
-          <View
-            style={[
-              styles.modalWrap,
-              { paddingTop: Math.max(insets.top + 8, 48), marginBottom: insets.bottom },
-            ]}
-          >
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>{activeGroup?.name ?? 'Group'} Chat</Text>
-                <Text style={styles.modalSubtitle}>
-                  {messagesLoading && messages.length === 0
-                    ? 'Loading messages…'
-                    : `${messages.length} messages`}
-                </Text>
-              </View>
-              <TouchableOpacity style={styles.closePill} onPress={() => setChatOpen(false)}>
-                <Text style={styles.closeText}>Done</Text>
-              </TouchableOpacity>
-            </View>
-
-            <KeyboardAvoidingView
-              style={styles.flexOne}
-              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            >
-              <ScrollView
-                ref={chatScrollRef}
-                style={styles.chatList}
-                contentContainerStyle={styles.chatListContent}
-                keyboardShouldPersistTaps="handled"
-                onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
-              >
-                {messagesLoading && chatDisplayItems.length === 0 ? (
-                  <View style={[styles.chatEmptyWrap, { gap: 10 }]}>
-                    <ActivityIndicator size="small" color={ui.ink} />
-                    <Text style={styles.chatEmptyText}>
-                      Loading messages for {activeGroup?.name ?? 'your group'}…
-                    </Text>
-                  </View>
-                ) : chatDisplayItems.length === 0 ? (
-                  <View style={styles.chatEmptyWrap}>
-                    <Text style={styles.chatEmptyText}>
-                      No messages yet. Say hello to {activeGroup?.name ?? 'your group'}!
-                    </Text>
-                  </View>
-                ) : (
-                  chatDisplayItems.map((item) => {
-                    if (item.isSystemAnnouncement) {
-                      const placeMeta = item.message.metadata;
-                      return (
-                        <View key={item.message.id}>
-                          {item.showDateSeparator && (
-                            <View style={styles.dateSeparator}>
-                              <Text style={styles.dateSeparatorText}>{item.dateLabel}</Text>
-                            </View>
-                          )}
-                          <View style={styles.dateSeparator}>
-                            <TouchableOpacity
-                              activeOpacity={0.75}
-                              onPress={() => {
-                                if (placeMeta?.placeId) {
-                                  setSelectedPlaceId(placeMeta.placeId);
-                                }
-                                if (
-                                  typeof placeMeta?.latitude === 'number' &&
-                                  typeof placeMeta?.longitude === 'number'
-                                ) {
-                                  programmaticCameraMoveUntilRef.current = Date.now() + 900;
-                                  cameraRef.current?.flyTo({
-                                    center: [placeMeta.longitude, placeMeta.latitude],
-                                    zoom: 15,
-                                    duration: 600,
-                                  });
-                                }
-                                setChatOpen(false);
-                              }}
-                              style={[
-                                styles.dateSeparatorText,
-                                { borderWidth: 1, borderColor: ui.border, paddingVertical: 6 },
-                              ]}
-                            >
-                              <Text style={{ color: ui.ink, fontSize: 12, fontWeight: '600' }}>
-                                📍 {item.message.content}
-                                {item.compactTime ? ` · ${item.compactTime}` : ''}
-                              </Text>
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      );
-                    }
-
-                    const avatarUri = isSafeAvatarUrl(item.message.senderAvatarUrl)
-                      ? item.message.senderAvatarUrl
-                      : null;
-                    const receipt = item.isMine
-                      ? resolveMessageDeliveryStatus(
-                          item.message,
-                          readCursors,
-                          userProfile?.id,
-                          chatMessagesById,
-                        )
-                      : null;
-                    const receiptLabel =
-                      receipt?.status === 'sending'
-                        ? `${item.compactTime ? `${item.compactTime} · ` : ''}Sending…`
-                        : receipt?.status === 'failed'
-                          ? 'Failed to send'
-                          : receipt?.status === 'read'
-                            ? `${item.compactTime ? `${item.compactTime} · ` : ''}✓✓ Read by ${receipt.readers
-                                .slice(0, 2)
-                                .map((r) => r.username)
-                                .join(', ')}${
-                                receipt.readers.length > 2 ? ` +${receipt.readers.length - 2}` : ''
-                              }`
-                            : `${item.compactTime ? `${item.compactTime} · ` : ''}✓ Sent`;
-                    return (
-                      <View key={item.message.id}>
-                        {item.showDateSeparator && (
-                          <View style={styles.dateSeparator}>
-                            <Text style={styles.dateSeparatorText}>{item.dateLabel}</Text>
-                          </View>
-                        )}
-                        <View
-                          style={[
-                            styles.chatMessageRow,
-                            item.isMine ? styles.chatRowMine : styles.chatRowOther,
-                          ]}
-                        >
-                          {!item.isMine && (
-                            <View style={styles.chatAvatarSlot}>
-                              {item.showSenderHeader ? (
-                                avatarUri ? (
-                                  <Image source={{ uri: avatarUri }} style={styles.chatAvatarImg} />
-                                ) : (
-                                  <View style={styles.chatAvatarFallback}>
-                                    <Text style={styles.chatAvatarInitials}>
-                                      {item.senderInitials}
-                                    </Text>
-                                  </View>
-                                )
-                              ) : null}
-                            </View>
-                          )}
-
-                          <View
-                            style={[
-                              styles.chatColumn,
-                              item.isMine ? styles.chatColumnMine : styles.chatColumnOther,
-                            ]}
-                          >
-                            {item.showSenderHeader && (
-                              <Text style={styles.chatMetaHeader}>
-                                {item.message.senderUsername} · {item.compactTime}
-                              </Text>
-                            )}
-                            <View
-                              style={[
-                                styles.chatBubble,
-                                item.isMine
-                                  ? customization.mapAccents.chatBubbleStyle === 'tinted'
-                                    ? {
-                                        backgroundColor: resolvedInterfaceTokens.accentSoftBg,
-                                        borderWidth: 1,
-                                        borderColor: resolvedInterfaceTokens.accentBorder,
-                                        borderBottomRightRadius: 4,
-                                      }
-                                    : styles.chatBubbleMine
-                                  : styles.chatBubbleOther,
-                              ]}
-                            >
-                              {(item.message.attachments ?? []).length > 0 && (
-                                <View style={{ gap: 6, marginBottom: item.message.content ? 6 : 0 }}>
-                                  {(item.message.attachments ?? []).map((att) => {
-                                    const attUri = `${serverUrl}/api/realtime/groups/${encodeURIComponent(
-                                      item.message.groupId,
-                                    )}/attachments/${encodeURIComponent(att.id)}`;
-                                    if (att.kind === 'image') {
-                                      return (
-                                        <TouchableOpacity
-                                          key={att.id}
-                                          activeOpacity={0.9}
-                                          onPress={() => setLightboxAttachment(att)}
-                                        >
-                                          <Image
-                                            source={{
-                                              uri: attUri,
-                                              headers: { Authorization: `Bearer ${accessToken}` },
-                                            }}
-                                            style={styles.chatAttImage}
-                                            resizeMode="cover"
-                                          />
-                                        </TouchableOpacity>
-                                      );
-                                    }
-                                    if (att.kind === 'audio') {
-                                      return (
-                                        <MobileAudioAttachmentRow
-                                          key={att.id}
-                                          uri={attUri}
-                                          accessToken={accessToken}
-                                          filename={att.originalFilename}
-                                          durationMs={att.durationMs}
-                                          isMine={item.isMine}
-                                          ui={ui}
-                                        />
-                                      );
-                                    }
-                                    if (att.kind === 'video') {
-                                      return (
-                                        <TouchableOpacity
-                                          key={att.id}
-                                          activeOpacity={0.85}
-                                          onPress={() =>
-                                            setActiveVideoModal({
-                                              snippet: {
-                                                id: att.id,
-                                                userId: att.uploaderId,
-                                                username: item.message.senderUsername,
-                                                latitude: 0,
-                                                longitude: 0,
-                                                isFuzzed: false,
-                                                placeId: null,
-                                                placeName: null,
-                                                locationLabel: att.originalFilename,
-                                                caption: null,
-                                                mimeType: att.mimeType,
-                                                byteSize: att.byteSize,
-                                                durationMs: att.durationMs ?? 1000,
-                                                recordedAt: att.createdAt,
-                                                createdAt: att.createdAt,
-                                                groupIds: [att.groupId],
-                                              },
-                                              fromStory: false,
-                                            })
-                                          }
-                                          style={[
-                                            styles.chatAttFileCard,
-                                            item.isMine && styles.chatAttFileCardMine,
-                                          ]}
-                                        >
-                                          <Text
-                                            style={[
-                                              styles.chatAttFileName,
-                                              item.isMine && styles.chatBodyMine,
-                                            ]}
-                                            numberOfLines={1}
-                                          >
-                                            ▶ Video · {att.originalFilename}
-                                          </Text>
-                                          <Text
-                                            style={[
-                                              styles.chatAttFileSize,
-                                              item.isMine && styles.chatAttFileSizeMine,
-                                            ]}
-                                          >
-                                            {formatMobileBytes(att.byteSize)}
-                                          </Text>
-                                        </TouchableOpacity>
-                                      );
-                                    }
-                                    return (
-                                      <TouchableOpacity
-                                        key={att.id}
-                                        activeOpacity={0.85}
-                                        onPress={() => void Linking.openURL(attUri)}
-                                        style={[
-                                          styles.chatAttFileCard,
-                                          item.isMine && styles.chatAttFileCardMine,
-                                        ]}
-                                      >
-                                        <Text
-                                          style={[
-                                            styles.chatAttFileName,
-                                            item.isMine && styles.chatBodyMine,
-                                          ]}
-                                          numberOfLines={1}
-                                        >
-                                          📄 {att.originalFilename}
-                                        </Text>
-                                        <Text
-                                          style={[
-                                            styles.chatAttFileSize,
-                                            item.isMine && styles.chatAttFileSizeMine,
-                                          ]}
-                                        >
-                                          {formatMobileBytes(att.byteSize)}
-                                        </Text>
-                                      </TouchableOpacity>
-                                    );
-                                  })}
-                                </View>
-                              )}
-                              {item.message.content ? (
-                                <Text
-                                  style={[
-                                    styles.chatBody,
-                                    item.isMine
-                                      ? customization.mapAccents.chatBubbleStyle === 'tinted'
-                                        ? { color: resolvedInterfaceTokens.accentSoftText }
-                                        : styles.chatBodyMine
-                                      : styles.chatBodyOther,
-                                  ]}
-                                >
-                                  {item.message.content}
-                                </Text>
-                              ) : null}
-                            </View>
-                            {(item.isMine || (!item.showSenderHeader && item.compactTime)) ? (
-                              <Text
-                                style={[
-                                  styles.chatTimeFooter,
-                                  item.isMine && styles.chatTimeFooterMine,
-                                ]}
-                              >
-                                {item.isMine ? receiptLabel : item.compactTime}
-                              </Text>
-                            ) : null}
-                          </View>
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-              </ScrollView>
-
-              {(pendingAttachments.length > 0 || uploadingAttachment || chatAttachmentError) && (
-                <View style={styles.pendingAttBar}>
-                  {chatAttachmentError ? (
-                    <Text style={styles.errorText}>{chatAttachmentError}</Text>
-                  ) : null}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 6, alignItems: 'center' }}
-                  >
-                    {pendingAttachments.map((att) => (
-                      <View key={att.id} style={styles.pendingAttChip}>
-                        <Text numberOfLines={1} style={styles.pendingAttText}>
-                          {att.originalFilename}
-                        </Text>
-                        <TouchableOpacity
-                          onPress={() =>
-                            setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
-                          }
-                        >
-                          <Text style={styles.pendingAttRemove}>✕</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                    {uploadingAttachment && (
-                      <View style={styles.pendingAttChip}>
-                        <ActivityIndicator size="small" color={ui.ink} />
-                        <Text style={styles.pendingAttText}>Uploading…</Text>
-                      </View>
-                    )}
-                  </ScrollView>
-                </View>
-              )}
-
-              <View style={[styles.chatComposer, { paddingBottom: 14 }]}>
-                <TouchableOpacity
-                  style={styles.chatToolBtn}
-                  disabled={!activeGroup || audioRecorderState.isRecording}
-                  accessibilityLabel="Attach photo"
-                  onPress={() =>
-                    Alert.alert('Attach Photo', 'Choose photo source', [
-                      { text: 'Photo Library', onPress: () => void handlePickChatPhoto(false) },
-                      { text: 'Camera', onPress: () => void handlePickChatPhoto(true) },
-                      { text: 'Cancel', style: 'cancel' },
-                    ])
-                  }
-                >
-                  <Text style={styles.chatToolBtnText}>📷</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.chatToolBtn}
-                  disabled={!activeGroup || audioRecorderState.isRecording}
-                  accessibilityLabel="Attach file"
-                  onPress={() => void handlePickChatDocument()}
-                >
-                  <Text style={styles.chatToolBtnText}>📎</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.chatToolBtn,
-                    audioRecorderState.isRecording && styles.chatToolBtnRecording,
-                  ]}
-                  disabled={!activeGroup}
-                  accessibilityLabel={
-                    audioRecorderState.isRecording ? 'Stop voice memo' : 'Record voice memo'
-                  }
-                  onPress={() => void handleToggleVoiceRecord()}
-                >
-                  <Text style={styles.chatToolBtnText}>
-                    {audioRecorderState.isRecording
-                      ? `■ ${Math.floor((audioRecorderState.durationMillis || 0) / 1000)}s`
-                      : '🎤'}
-                  </Text>
-                </TouchableOpacity>
-                {audioRecorderState.isRecording && (
-                  <TouchableOpacity
-                    style={styles.chatToolBtn}
-                    onPress={() => void handleCancelVoiceRecord()}
-                  >
-                    <Text style={styles.chatToolBtnText}>✕</Text>
-                  </TouchableOpacity>
-                )}
-                <TextInput
-                  style={styles.chatInput}
-                  value={chatText}
-                  onChangeText={setChatText}
-                  placeholder={activeGroup ? 'Message group...' : 'Select a group'}
-                  placeholderTextColor={ui.placeholder}
-                  returnKeyType="send"
-                  onSubmitEditing={() => void handleSendChat()}
-                />
-                <TouchableOpacity
-                  style={[
-                    styles.sendIconBtn,
-                    (!activeGroup ||
-                      uploadingAttachment ||
-                      (!chatText.trim() && pendingAttachments.length === 0)) &&
-                      styles.sendIconBtnDisabled,
-                  ]}
-                  disabled={
-                    !activeGroup ||
-                    uploadingAttachment ||
-                    (!chatText.trim() && pendingAttachments.length === 0)
-                  }
-                  accessibilityLabel="Send message"
-                  onPress={() => void handleSendChat()}
-                >
-                  <Text style={styles.sendBtnText}>↑</Text>
-                </TouchableOpacity>
-              </View>
-            </KeyboardAvoidingView>
           </View>
         </View>
       </Modal>
@@ -6769,6 +7056,11 @@ export function MobileMapScreen({
             );
           }
         }}
+        onQueued={(pendingCount) => {
+          setPickedVideoCoords(null);
+          setQueuedMomentCount(pendingCount);
+          setHubStatusMsg('Saved offline — will upload when back online.');
+        }}
       />
 
       <MobileLocationVideoPlayerModal
@@ -6829,7 +7121,7 @@ export function createMobileStyles(
       backgroundColor: isDark ? 'rgba(24, 24, 27, 0.94)' : 'rgba(255, 255, 255, 0.96)',
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: 999,
@@ -6845,7 +7137,7 @@ export function createMobileStyles(
     },
     placeMarkerLabel: {
       fontSize: 10,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 7,
       paddingVertical: 2,
       borderRadius: 8,
@@ -6897,7 +7189,7 @@ export function createMobileStyles(
       backgroundColor: ui.ctaBg,
       color: ui.ctaText,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 999,
@@ -6979,8 +7271,8 @@ export function createMobileStyles(
       shadowOffset: { width: 0, height: 4 },
       elevation: 4,
     },
-    groupPillName: { color: ui.ink, fontSize: 13, fontWeight: '700', flexShrink: 1 },
-    groupPillChevron: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    groupPillName: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold, flexShrink: 1 },
+    groupPillChevron: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     pickingBanner: {
       flex: 1,
       flexDirection: 'row',
@@ -6993,8 +7285,8 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       paddingVertical: 9,
     },
-    pickingBannerText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
-    pickingCancelText: { color: '#93c5fd', fontSize: 12, fontWeight: '700' },
+    pickingBannerText: { color: '#ffffff', fontSize: 12, fontFamily: APP_FONTS.bold },
+    pickingCancelText: { color: '#93c5fd', fontSize: 12, fontFamily: APP_FONTS.bold },
     profileAvatarBtn: {
       width: 44,
       height: 44,
@@ -7011,7 +7303,7 @@ export function createMobileStyles(
       elevation: 5,
     },
     topAvatarImg: { width: '100%', height: '100%' },
-    topAvatarInitial: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
+    topAvatarInitial: { color: '#ffffff', fontSize: 15, fontFamily: APP_FONTS.bold },
     floatingControlsWrap: {
       position: 'absolute',
       left: 14,
@@ -7063,14 +7355,14 @@ export function createMobileStyles(
     mapOptionsTitle: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       textTransform: 'uppercase',
       letterSpacing: 0.6,
     },
     mapOptionsCloseText: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     mapOptionsRow: {
       flexDirection: 'row',
@@ -7081,7 +7373,7 @@ export function createMobileStyles(
     mapOptionsLabel: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
     },
     mapOptionsPillBtn: {
       borderRadius: 8,
@@ -7098,7 +7390,7 @@ export function createMobileStyles(
     mapOptionsPillText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     mapOptionsPillTextActive: {
       color: ui.ctaText,
@@ -7122,7 +7414,7 @@ export function createMobileStyles(
     mapOptionsSegText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     mapOptionsSegTextActive: {
       color: ui.ctaText,
@@ -7150,7 +7442,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    floatingBadgeText: { color: ui.ctaText, fontSize: 10, fontWeight: '700' },
+    floatingBadgeText: { color: ui.ctaText, fontSize: 10, fontFamily: APP_FONTS.bold },
     chatToastBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7188,7 +7480,7 @@ export function createMobileStyles(
     loadingPillText: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
     },
     loadingDrawerRow: {
       flexDirection: 'row',
@@ -7198,9 +7490,9 @@ export function createMobileStyles(
       paddingHorizontal: 4,
     },
     chatToastTextWrap: { flex: 1 },
-    chatToastSender: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
-    chatToastBody: { color: '#ffffff', fontSize: 13, fontWeight: '500', marginTop: 1 },
-    chatToastAction: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+    chatToastSender: { color: '#e4e4e7', fontSize: 11, fontFamily: APP_FONTS.bold },
+    chatToastBody: { color: '#ffffff', fontSize: 13, fontFamily: APP_FONTS.medium, marginTop: 1 },
+    chatToastAction: { color: '#ffffff', fontSize: 12, fontFamily: APP_FONTS.bold },
     bottomSheet: {
       position: 'absolute',
       left: 0,
@@ -7239,13 +7531,13 @@ export function createMobileStyles(
     drawerHeaderTitle: {
       color: ui.ink,
       fontSize: 15,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       flex: 1,
     },
     drawerCollapseText: {
       color: ui.inkMuted,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     memberStripScroll: {
       flexGrow: 0,
@@ -7253,7 +7545,7 @@ export function createMobileStyles(
     },
     memberStrip: {
       gap: 8,
-      paddingVertical: 2,
+      paddingVertical: 4,
     },
     memberChip: {
       flexDirection: 'row',
@@ -7272,7 +7564,7 @@ export function createMobileStyles(
     },
     memberChipAvatar: { width: 18, height: 18, borderRadius: 999 },
     memberChipDot: { width: 7, height: 7, borderRadius: 999 },
-    memberChipText: { color: ui.ink, fontSize: 12, fontWeight: '600' },
+    memberChipText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
     memberChipTextSelected: { color: ui.ctaText },
     openMapsBtn: {
       backgroundColor: ui.ctaBg,
@@ -7284,7 +7576,7 @@ export function createMobileStyles(
     openMapsBtnText: {
       color: ui.ctaText,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     shareInput: {
       borderWidth: 1,
@@ -7295,6 +7587,7 @@ export function createMobileStyles(
       paddingVertical: 9,
       fontSize: 13,
       color: ui.ink,
+      fontFamily: APP_FONTS.regular,
     },
     shareLinkCard: {
       flexDirection: 'row',
@@ -7317,7 +7610,7 @@ export function createMobileStyles(
     shareOpenBtnText: {
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     shareRevokeBtn: {
       borderRadius: 8,
@@ -7330,10 +7623,15 @@ export function createMobileStyles(
     shareRevokeBtnText: {
       color: ui.errorText,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     drawerBodyScroll: { flex: 1 },
-    drawerBodyContent: { paddingBottom: 10, gap: 10 },
+    drawerBodyContent: {
+      paddingHorizontal: 12,
+      paddingTop: 6,
+      paddingBottom: 12,
+      gap: 10,
+    },
     memberDetailCard: {
       backgroundColor: ui.surfaceMuted,
       borderRadius: 14,
@@ -7348,7 +7646,7 @@ export function createMobileStyles(
       justifyContent: 'space-between',
     },
     memberDetailIdentity: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    memberDetailName: { color: ui.ink, fontSize: 16, fontWeight: '700' },
+    memberDetailName: { color: ui.ink, fontSize: 16, fontFamily: APP_FONTS.bold },
     privacyStatusPill: {
       backgroundColor: ui.badgeSuccessBg,
       borderColor: ui.badgeSuccessBorder,
@@ -7361,20 +7659,20 @@ export function createMobileStyles(
       backgroundColor: ui.badgeWarnBg,
       borderColor: ui.badgeWarnBorder,
     },
-    privacyStatusText: { color: ui.ink, fontSize: 10, fontWeight: '700' },
-    closeMiniText: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    privacyStatusText: { color: ui.ink, fontSize: 10, fontFamily: APP_FONTS.bold },
+    closeMiniText: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     detailMetaRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       gap: 10,
     },
-    detailMetaLabel: { color: ui.inkMuted, fontSize: 12, fontWeight: '600' },
-    detailMetaValue: { color: ui.ink, fontSize: 12, fontWeight: '600', flex: 1, textAlign: 'right' },
+    detailMetaLabel: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    detailMetaValue: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold, flex: 1, textAlign: 'right' },
     detailMetaMono: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      fontFamily: APP_FONTS.mono,
     },
     detailActionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
     detailTrailBtn: {
@@ -7392,7 +7690,7 @@ export function createMobileStyles(
     detailTrailBtnActive: {
       backgroundColor: ui.ctaBg,
     },
-    detailTrailBtnText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    detailTrailBtnText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     detailTrailBtnTextActive: { color: ui.ctaText },
     trailModePillRow: {
       flexDirection: 'row',
@@ -7413,7 +7711,7 @@ export function createMobileStyles(
     trailModePillText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     trailModePillTextActive: {
       color: ui.ctaText,
@@ -7438,17 +7736,18 @@ export function createMobileStyles(
     trailPointTitle: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     trailPointMeta: {
       color: ui.inkMuted,
       fontSize: 11,
       marginTop: 2,
+      fontFamily: APP_FONTS.regular,
     },
     trailPointClose: {
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     detailFocusBtn: {
       borderRadius: 10,
@@ -7456,7 +7755,7 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       justifyContent: 'center',
     },
-    detailFocusBtnText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    detailFocusBtnText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     emptyDrawerBox: {
       backgroundColor: ui.surfaceMuted,
       borderRadius: 12,
@@ -7476,7 +7775,7 @@ export function createMobileStyles(
       paddingHorizontal: 12,
       paddingVertical: 6,
     },
-    addPlacePillText: { color: ui.ctaText, fontSize: 11, fontWeight: '700' },
+    addPlacePillText: { color: ui.ctaText, fontSize: 11, fontFamily: APP_FONTS.bold },
     placeFormCard: {
       backgroundColor: ui.surfaceMuted,
       borderRadius: 14,
@@ -7498,7 +7797,7 @@ export function createMobileStyles(
       backgroundColor: ui.ctaBg,
       borderColor: ui.ctaBg,
     },
-    scopeChipText: { color: ui.inkSubtle, fontSize: 11, fontWeight: '600' },
+    scopeChipText: { color: ui.inkSubtle, fontSize: 11, fontFamily: APP_FONTS.semibold },
     scopeChipTextActive: { color: ui.ctaText },
     radiusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
     radiusChip: {
@@ -7510,7 +7809,7 @@ export function createMobileStyles(
       paddingVertical: 5,
     },
     radiusChipActive: { backgroundColor: ui.ctaBg, borderColor: ui.ctaBg },
-    radiusChipText: { color: ui.inkSubtle, fontSize: 11, fontWeight: '600' },
+    radiusChipText: { color: ui.inkSubtle, fontSize: 11, fontFamily: APP_FONTS.semibold },
     radiusChipTextActive: { color: ui.ctaText },
     coordBtnRow: { flexDirection: 'row', gap: 8 },
     coordActionBtn: {
@@ -7522,7 +7821,7 @@ export function createMobileStyles(
       paddingVertical: 8,
       alignItems: 'center',
     },
-    coordActionText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    coordActionText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     placeListItem: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7540,7 +7839,7 @@ export function createMobileStyles(
     placeScopeTag: { borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 },
     placeTagPrivate: { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.2)' : '#eef2ff' },
     placeTagShared: { backgroundColor: isDark ? 'rgba(20, 184, 166, 0.2)' : '#f0fdfa' },
-    placeScopeTagText: { fontSize: 10, fontWeight: '700' },
+    placeScopeTagText: { fontSize: 10, fontFamily: APP_FONTS.bold },
     placeTagTextPrivate: { color: isDark ? '#a5b4fc' : '#4338ca' },
     placeTagTextShared: { color: isDark ? '#5eead4' : '#0f766e' },
     placeDeleteBtn: {
@@ -7549,7 +7848,7 @@ export function createMobileStyles(
       borderRadius: 8,
       backgroundColor: ui.errorBg,
     },
-    placeDeleteText: { color: ui.errorText, fontSize: 11, fontWeight: '700' },
+    placeDeleteText: { color: ui.errorText, fontSize: 11, fontFamily: APP_FONTS.bold },
     tabBar: {
       flexDirection: 'row',
       gap: 8,
@@ -7563,7 +7862,7 @@ export function createMobileStyles(
       backgroundColor: ui.surfaceMuted,
     },
     tabItemActive: { backgroundColor: ui.surfaceChip },
-    tabLabel: { color: ui.inkSubtle, fontSize: 12, fontWeight: '700' },
+    tabLabel: { color: ui.inkSubtle, fontSize: 12, fontFamily: APP_FONTS.bold },
     tabLabelActive: { color: ui.ink },
     chatTabRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     unreadBadge: {
@@ -7575,7 +7874,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    unreadBadgeText: { color: ui.ctaText, fontSize: 10, fontWeight: '700' },
+    unreadBadgeText: { color: ui.ctaText, fontSize: 10, fontFamily: APP_FONTS.bold },
     profileHubCard: { maxHeight: '86%' },
     hubIdentityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, paddingRight: 8 },
     hubAvatarCircle: {
@@ -7588,7 +7887,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    hubAvatarInitial: { color: '#ffffff', fontSize: 17, fontWeight: '700' },
+    hubAvatarInitial: { color: '#ffffff', fontSize: 17, fontFamily: APP_FONTS.bold },
     hubScroll: { gap: 10, paddingBottom: 16 },
     hubFeedbackBanner: {
       backgroundColor: ui.surfaceChip,
@@ -7596,7 +7895,7 @@ export function createMobileStyles(
       paddingHorizontal: 12,
       paddingVertical: 8,
     },
-    hubFeedbackText: { color: ui.ink, fontSize: 12, fontWeight: '600' },
+    hubFeedbackText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
     hubSectionCard: {
       borderRadius: 12,
       borderWidth: 1,
@@ -7610,7 +7909,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    hubInlineLink: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    hubInlineLink: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     segmentedRow: {
       flexDirection: 'row',
       gap: 6,
@@ -7626,10 +7925,10 @@ export function createMobileStyles(
       justifyContent: 'center',
     },
     segmentBtnActive: { backgroundColor: ui.ctaBg },
-    segmentText: { color: ui.inkSubtle, fontSize: 12, fontWeight: '700' },
+    segmentText: { color: ui.inkSubtle, fontSize: 12, fontFamily: APP_FONTS.bold },
     segmentTextActive: { color: ui.ctaText },
-    locationPromptBody: { color: ui.inkSubtle, fontSize: 14, lineHeight: 20 },
-    boldText: { color: ui.ink, fontWeight: '700' },
+    locationPromptBody: { color: ui.inkSubtle, fontSize: 14, lineHeight: 20, fontFamily: APP_FONTS.regular },
+    boldText: { color: ui.ink, fontFamily: APP_FONTS.bold },
     settingsLinkBtn: { alignSelf: 'center', paddingVertical: 6 },
     modalWrap: { flex: 1, backgroundColor: ui.canvas, paddingTop: 52 },
     modalHeader: {
@@ -7641,8 +7940,8 @@ export function createMobileStyles(
       borderBottomWidth: 1,
       borderBottomColor: ui.border,
     },
-    modalTitle: { color: ui.ink, fontSize: 18, fontWeight: '700' },
-    modalSubtitle: { color: ui.inkMuted, fontSize: 12 },
+    modalTitle: { color: ui.ink, fontSize: 18, fontFamily: APP_FONTS.bold },
+    modalSubtitle: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.regular },
     closePill: {
       backgroundColor: ui.surface,
       borderColor: ui.borderStrong,
@@ -7651,17 +7950,17 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       paddingVertical: 7,
     },
-    closeText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    closeText: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
     chatList: { flex: 1, backgroundColor: ui.canvas },
     chatListContent: { padding: 16, gap: 10 },
     chatEmptyWrap: { paddingVertical: 40, alignItems: 'center' },
-    chatEmptyText: { color: ui.inkMuted, fontSize: 13, textAlign: 'center' },
+    chatEmptyText: { color: ui.inkMuted, fontSize: 13, textAlign: 'center', fontFamily: APP_FONTS.regular },
     dateSeparator: { alignItems: 'center', marginVertical: 8 },
     dateSeparatorText: {
       backgroundColor: ui.surfaceChip,
       color: ui.inkSubtle,
       fontSize: 11,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
       paddingHorizontal: 10,
       paddingVertical: 3,
       borderRadius: 999,
@@ -7680,14 +7979,14 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    chatAvatarInitials: { color: ui.ctaText, fontSize: 11, fontWeight: '700' },
+    chatAvatarInitials: { color: ui.ctaText, fontSize: 11, fontFamily: APP_FONTS.bold },
     chatColumn: { maxWidth: '78%' },
     chatColumnMine: { alignItems: 'flex-end' },
     chatColumnOther: { alignItems: 'flex-start' },
     chatMetaHeader: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
       marginBottom: 3,
       paddingHorizontal: 2,
     },
@@ -7699,10 +7998,10 @@ export function createMobileStyles(
       borderWidth: 1,
       borderBottomLeftRadius: 4,
     },
-    chatBody: { fontSize: 14, lineHeight: 19 },
+    chatBody: { fontSize: 14, lineHeight: 19, fontFamily: APP_FONTS.regular },
     chatBodyMine: { color: ui.ctaText },
     chatBodyOther: { color: ui.ink },
-    chatTimeFooter: { color: ui.inkMuted, fontSize: 10, marginTop: 2, paddingHorizontal: 2 },
+    chatTimeFooter: { color: ui.inkMuted, fontSize: 10, marginTop: 2, paddingHorizontal: 2, fontFamily: APP_FONTS.regular },
     chatTimeFooterMine: { color: ui.inkMuted },
     chatComposer: {
       flexDirection: 'row',
@@ -7725,6 +8024,7 @@ export function createMobileStyles(
       paddingVertical: 10,
       color: ui.ink,
       fontSize: 14,
+      fontFamily: APP_FONTS.regular,
     },
     sendIconBtn: {
       width: 40,
@@ -7735,7 +8035,7 @@ export function createMobileStyles(
       justifyContent: 'center',
     },
     sendIconBtnDisabled: { opacity: 0.4 },
-    sendBtnText: { color: ui.ctaText, fontWeight: '700', fontSize: 16 },
+    sendBtnText: { color: ui.ctaText, fontFamily: APP_FONTS.bold, fontSize: 16 },
     flexOne: { flex: 1 },
     sheetBackdrop: {
       flex: 1,
@@ -7778,7 +8078,7 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       paddingVertical: 12,
     },
-    menuRowAction: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    menuRowAction: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     themeSegmentGroup: {
       flexDirection: 'row',
       backgroundColor: isDark ? '#3f3f46' : '#e4e4e7',
@@ -7796,7 +8096,7 @@ export function createMobileStyles(
     },
     themeSegmentText: {
       fontSize: 11,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
       color: ui.inkSubtle,
     },
     themeSegmentTextActive: {
@@ -7834,10 +8134,10 @@ export function createMobileStyles(
       justifyContent: 'center',
     },
     settingsAvatarImg: { width: '100%', height: '100%' },
-    settingsAvatarInitial: { color: '#ffffff', fontSize: 22, fontWeight: '700' },
+    settingsAvatarInitial: { color: '#ffffff', fontSize: 22, fontFamily: APP_FONTS.bold },
     avatarMeta: { flex: 1, gap: 4 },
-    settingsSectionTitle: { color: ui.ink, fontSize: 14, fontWeight: '700' },
-    settingsHint: { color: ui.inkMuted, fontSize: 12 },
+    settingsSectionTitle: { color: ui.ink, fontSize: 14, fontFamily: APP_FONTS.bold },
+    settingsHint: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.regular },
     removePhotoBtn: {
       alignSelf: 'flex-start',
       backgroundColor: ui.surfaceChip,
@@ -7846,8 +8146,8 @@ export function createMobileStyles(
       paddingVertical: 5,
       marginTop: 2,
     },
-    removePhotoText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
-    fieldLabel: { color: ui.inkMuted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+    removePhotoText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
+    fieldLabel: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.bold, textTransform: 'uppercase' },
     fieldInput: {
       backgroundColor: ui.surfaceMuted,
       borderColor: ui.border,
@@ -7857,9 +8157,10 @@ export function createMobileStyles(
       paddingVertical: 10,
       color: ui.ink,
       fontSize: 14,
+      fontFamily: APP_FONTS.regular,
     },
-    errorText: { color: ui.errorText, fontSize: 12, fontWeight: '600' },
-    successText: { color: ui.badgeSuccessText, fontSize: 12, fontWeight: '600' },
+    errorText: { color: ui.errorText, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    successText: { color: ui.badgeSuccessText, fontSize: 12, fontFamily: APP_FONTS.semibold },
     primaryBlackBtn: {
       flexDirection: 'row',
       backgroundColor: ui.ctaBg,
@@ -7870,7 +8171,7 @@ export function createMobileStyles(
       gap: 8,
       marginTop: 4,
     },
-    primaryBlackText: { color: ui.ctaText, fontSize: 13, fontWeight: '700' },
+    primaryBlackText: { color: ui.ctaText, fontSize: 13, fontFamily: APP_FONTS.bold },
     outlineBlackBtn: {
       flexDirection: 'row',
       backgroundColor: ui.secondaryBg,
@@ -7883,7 +8184,7 @@ export function createMobileStyles(
       gap: 8,
       marginTop: 4,
     },
-    outlineBlackText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    outlineBlackText: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
     btnBusy: { opacity: 0.72 },
     signOutFullBtn: {
       backgroundColor: ui.surface,
@@ -7893,7 +8194,7 @@ export function createMobileStyles(
       paddingVertical: 13,
       alignItems: 'center',
     },
-    signOutFullText: { color: ui.errorText, fontSize: 13, fontWeight: '700' },
+    signOutFullText: { color: ui.errorText, fontSize: 13, fontFamily: APP_FONTS.bold },
     scannerFull: { flex: 1, backgroundColor: '#000000' },
     scannerOverlayBar: {
       position: 'absolute',
@@ -7907,10 +8208,10 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    scannerOverlayText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
+    scannerOverlayText: { color: '#ffffff', fontSize: 13, fontFamily: APP_FONTS.bold },
     headerTitleFlex: { flex: 1, paddingRight: 12 },
-    previewGroupName: { color: ui.ink, fontSize: 18, fontWeight: '700' },
-    skipPromptText: { color: ui.ink, fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    previewGroupName: { color: ui.ink, fontSize: 18, fontFamily: APP_FONTS.bold },
+    skipPromptText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold, textAlign: 'center' },
     videoCalloutCard: {
       backgroundColor: isDark ? 'rgba(24,24,27,0.96)' : 'rgba(255,255,255,0.97)',
       borderColor: ui.border,
@@ -7921,8 +8222,8 @@ export function createMobileStyles(
       marginBottom: 4,
       maxWidth: 170,
     },
-    videoCalloutTitle: { color: ui.ink, fontSize: 10, fontWeight: '700' },
-    videoCalloutSub: { color: ui.inkMuted, fontSize: 9 },
+    videoCalloutTitle: { color: ui.ink, fontSize: 10, fontFamily: APP_FONTS.bold },
+    videoCalloutSub: { color: ui.inkMuted, fontSize: 9, fontFamily: APP_FONTS.regular },
     videoPinCircle: {
       width: 28,
       height: 28,
@@ -7938,19 +8239,19 @@ export function createMobileStyles(
       backgroundColor: '#059669',
       transform: [{ scale: 1.15 }],
     },
-    videoPinPlayText: { color: '#ffffff', fontSize: 10, fontWeight: '800', marginLeft: 1 },
+    videoPinPlayText: { color: '#ffffff', fontSize: 10, fontFamily: APP_FONTS.bold, marginLeft: 1 },
     videoPinDuration: {
       marginTop: 2,
       backgroundColor: 'rgba(9,9,11,0.85)',
       color: '#ffffff',
       fontSize: 9,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 5,
       paddingVertical: 1,
       borderRadius: 999,
       overflow: 'hidden',
     },
-    videoRailBtnText: { color: ui.ink, fontSize: 14, fontWeight: '800' },
+    videoRailBtnText: { color: ui.ink, fontSize: 14, fontFamily: APP_FONTS.bold },
     videoPickBanner: {
       position: 'absolute',
       alignSelf: 'center',
@@ -7965,14 +8266,14 @@ export function createMobileStyles(
       paddingVertical: 8,
       zIndex: 28,
     },
-    videoPickBannerText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    videoPickBannerText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     videoPickCancelBtn: {
       backgroundColor: ui.surfaceChip,
       borderRadius: 999,
       paddingHorizontal: 10,
       paddingVertical: 4,
     },
-    videoPickCancelText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    videoPickCancelText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     chatAttImage: {
       width: 200,
       height: 150,
@@ -7987,10 +8288,15 @@ export function createMobileStyles(
       gap: 2,
       minWidth: 150,
     },
-    chatAttFileCardMine: { backgroundColor: 'rgba(255,255,255,0.14)' },
-    chatAttFileName: { color: ui.ink, fontSize: 12, fontWeight: '600' },
-    chatAttFileSize: { color: ui.inkMuted, fontSize: 10 },
-    chatAttFileSizeMine: { color: 'rgba(255,255,255,0.75)' },
+    chatAttFileCardMine: {
+      backgroundColor:
+        ui.ctaText === '#09090b' ? 'rgba(9, 9, 11, 0.08)' : 'rgba(255, 255, 255, 0.14)',
+    },
+    chatAttFileName: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    chatAttFileSize: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.regular },
+    chatAttFileSizeMine: {
+      color: ui.ctaText === '#09090b' ? 'rgba(9, 9, 11, 0.68)' : 'rgba(255, 255, 255, 0.75)',
+    },
     pendingAttBar: {
       paddingHorizontal: 12,
       paddingVertical: 8,
@@ -8011,8 +8317,8 @@ export function createMobileStyles(
       paddingVertical: 5,
       maxWidth: 170,
     },
-    pendingAttText: { color: ui.ink, fontSize: 11, fontWeight: '600', flexShrink: 1 },
-    pendingAttRemove: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    pendingAttText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold, flexShrink: 1 },
+    pendingAttRemove: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     chatToolBtn: {
       width: 34,
       height: 34,
@@ -8029,6 +8335,6 @@ export function createMobileStyles(
       backgroundColor: '#e11d48',
       borderColor: '#e11d48',
     },
-    chatToolBtnText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    chatToolBtnText: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
   });
 }

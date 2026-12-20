@@ -6,7 +6,6 @@ import {
   BellOff,
   MapPin,
   MessageSquare,
-  Minimize2,
   PanelLeft,
   Plus,
   QrCode,
@@ -45,7 +44,6 @@ export interface MessengerFocusViewProps {
   onOpenJoinQr: () => void;
   onOpenShareVideo: () => void;
   onLocateMember: (loc: LocationBroadcast) => void;
-  onCollapseToInspector: () => void;
   onBackToMap: () => void;
   onOpenLightbox: (img: { url: string; filename: string }) => void;
   onSelectSharedPlace: (msg: ClientChatMessage) => void;
@@ -68,7 +66,6 @@ export function MessengerFocusView({
   onOpenJoinQr,
   onOpenShareVideo,
   onLocateMember,
-  onCollapseToInspector,
   onBackToMap,
   onOpenLightbox,
   onSelectSharedPlace,
@@ -137,7 +134,7 @@ export function MessengerFocusView({
             type="button"
             onClick={() => setMobileRailOpen(false)}
             aria-label="Close Groups drawer"
-            className="ml-0.5 rounded-lg p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 md:hidden"
+            className="ml-0.5 rounded-lg p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300 md:hidden"
           >
             <X className="h-4 w-4" />
           </button>
@@ -266,7 +263,7 @@ export function MessengerFocusView({
   return (
     <section
       aria-label="Full-focus group chat"
-      className="lo-float-in pointer-events-auto absolute inset-0 z-20 flex flex-col bg-zinc-50/96 pb-[calc(4.15rem+var(--lo-safe-bottom,0px))] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-xl dark:bg-zinc-950/96 sm:pb-[calc(4.5rem+var(--lo-safe-bottom,0px))]"
+      className="lo-float-in pointer-events-auto absolute inset-0 z-20 flex flex-col bg-zinc-50/96 pb-[var(--lo-safe-bottom,0px)] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-xl dark:bg-zinc-950/96"
     >
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <aside className="hidden w-64 shrink-0 border-r border-zinc-200/80 bg-white/85 dark:border-zinc-800 dark:bg-zinc-900/75 md:flex md:flex-col lg:w-72">
@@ -380,17 +377,6 @@ export function MessengerFocusView({
                 ) : (
                   <BellOff className="h-3.5 w-3.5 text-zinc-400" />
                 )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onCollapseToInspector}
-                title="Dock chat back into map Inspector"
-                aria-label="Dock chat back into map Inspector"
-                className="lo-press hidden h-8 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex"
-              >
-                <Minimize2 className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Inspector</span>
               </button>
 
               <button

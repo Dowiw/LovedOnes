@@ -14,6 +14,7 @@ import {
   type OnboardingPalette,
 } from '../services/onboardingTheme';
 import { useSafeAreaInsets } from '../services/safeArea';
+import { APP_FONTS } from './ui/fonts';
 
 interface ColorPickerSheetProps {
   visible: boolean;
@@ -72,10 +73,10 @@ export function ColorPickerSheet({
           >
             <View style={styles.headerRow}>
               <View>
-                <Text style={[styles.title, { color: palette.ink, fontFamily: fonts.display }]}>
+                <Text style={[styles.title, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
                   Custom Accent Color
                 </Text>
-                <Text style={[styles.subtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}>
+                <Text style={[styles.subtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}>
                   Drag the color wheel or type a #RRGGBB hex code.
                 </Text>
               </View>
@@ -116,7 +117,7 @@ export function ColorPickerSheet({
             </View>
 
             <View style={styles.hexRow}>
-              <Text style={[styles.label, { color: palette.inkSubtle, fontFamily: fonts.heading }]}>
+              <Text style={[styles.label, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}>
                 Hex Code
               </Text>
               <TextInput
@@ -127,7 +128,7 @@ export function ColorPickerSheet({
                     backgroundColor: palette.surfaceMuted,
                     borderColor: palette.borderStrong,
                     color: palette.ink,
-                    fontFamily: fonts.mono,
+                    fontFamily: APP_FONTS.mono,
                   },
                 ]}
                 value={hexInput}
@@ -149,7 +150,7 @@ export function ColorPickerSheet({
                 ]}
                 onPress={onClose}
               >
-                <Text style={[styles.secondaryText, { color: palette.ink, fontFamily: fonts.heading }]}>
+                <Text style={[styles.secondaryText, { color: palette.ink, fontFamily: APP_FONTS.semibold }]}>
                   Cancel
                 </Text>
               </TouchableOpacity>
@@ -158,7 +159,7 @@ export function ColorPickerSheet({
                 style={[styles.primaryBtn, { backgroundColor: palette.ctaBg }]}
                 onPress={() => onApply(liveHex)}
               >
-                <Text style={[styles.primaryText, { color: palette.ctaText, fontFamily: fonts.display }]}>
+                <Text style={[styles.primaryText, { color: palette.ctaText, fontFamily: APP_FONTS.bold }]}>
                   Use {liveHex}
                 </Text>
               </TouchableOpacity>
@@ -194,11 +195,12 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 18,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   subtitle: {
     fontSize: 12,
     marginTop: 2,
+    fontFamily: APP_FONTS.regular,
   },
   livePreview: {
     width: 38,
@@ -214,7 +216,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   hexRow: {
     flexDirection: 'row',
@@ -230,6 +232,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 14,
     textAlign: 'center',
+    fontFamily: APP_FONTS.regular,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -245,7 +248,7 @@ const styles = StyleSheet.create({
   },
   secondaryText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   primaryBtn: {
     flex: 1.4,
@@ -256,6 +259,6 @@ const styles = StyleSheet.create({
   },
   primaryText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
 });

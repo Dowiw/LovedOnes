@@ -1210,7 +1210,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       }
 
       if (!fileBuffer) {
-        throw new DomainError(400, 'No video file included in upload');
+        throw new DomainError(400, 'No photo or video file included in upload');
       }
 
       let validated;
@@ -1220,10 +1220,10 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           declaredMime,
           bytes: new Uint8Array(fileBuffer),
           maxBytes: maxVideoSnippetBytes,
-          videoOnly: true,
+          allowImageAndVideo: true,
         });
       } catch (err) {
-        throw new DomainError(400, err instanceof Error ? err.message : 'Unsupported video file');
+        throw new DomainError(400, err instanceof Error ? err.message : 'Unsupported moment media file');
       }
 
       let parsedGroupIds: string[] = repeatedGroupIds;
@@ -1246,19 +1246,26 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         }
       }
 
-      const rawDuration = fields.durationMs ? Number(fields.durationMs) : 1000;
+      const isImageMoment = validated.kind === 'image';
+      const rawDuration = fields.durationMs ? Number(fields.durationMs) : isImageMoment ? 0 : 1000;
       const rawMeta = {
         latitude: Number(fields.latitude),
         longitude: Number(fields.longitude),
         placeId: fields.placeId?.trim() ? fields.placeId.trim() : null,
         locationLabel: fields.locationLabel?.trim() ? fields.locationLabel.trim() : null,
         caption: fields.caption?.trim() ? fields.caption.trim() : null,
-        durationMs: Number.isFinite(rawDuration) ? Math.max(1, Math.round(rawDuration)) : 1000,
+        durationMs: isImageMoment
+          ? 0
+          : Number.isFinite(rawDuration)
+            ? Math.max(1, Math.round(rawDuration))
+            : 1000,
         recordedAt: fields.recordedAt?.trim() ? fields.recordedAt.trim() : undefined,
         groupIds: parsedGroupIds,
       };
 
-      const bytes = new Uint8Array(fileBuffer);
+      const rawBytes = new Uint8Array(fileBuffer);
+      // Strip EXIF/GPS/XMP metadata from photo Moments so FUZZED users never leak coordinates.
+      const bytes = isImageMoment ? stripImageExifMetadata(rawBytes, validated.mimeType) : rawBytes;
       await assertMediaStorageQuota(bytes.byteLength, limits);
       const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
       const snippetId = crypto.randomUUID();
@@ -1286,12 +1293,16 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           username: user.username,
           email: user.email,
           snippetId: snippet.id,
+          mediaKind: validated.kind,
+          mimeType: snippet.mimeType,
           groupIds: snippet.groupIds,
           durationMs: snippet.durationMs,
           byteSize: snippet.byteSize,
           placeId: snippet.placeId,
         },
-        `${user.username} shared a ${Math.max(1, Math.round(snippet.durationMs / 1000))}s location video snippet to ${snippet.groupIds.length} group(s)`,
+        isImageMoment
+          ? `${user.username} shared a location photo moment to ${snippet.groupIds.length} group(s)`
+          : `${user.username} shared a ${Math.max(1, Math.round(snippet.durationMs / 1000))}s location video snippet to ${snippet.groupIds.length} group(s)`,
       );
 
       return reply.code(201).send({ snippet });
@@ -1329,10 +1340,24 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       if (!allowed) {
         throw new DomainError(403, 'Not authorized to view this video snippet');
       }
+      const ext =
+        snippet.mimeType === 'image/jpeg'
+          ? 'jpg'
+          : snippet.mimeType === 'image/png'
+            ? 'png'
+            : snippet.mimeType === 'image/webp'
+              ? 'webp'
+              : snippet.mimeType === 'image/gif'
+                ? 'gif'
+                : snippet.mimeType === 'video/quicktime'
+                  ? 'mov'
+                  : snippet.mimeType === 'video/webm'
+                    ? 'webm'
+                    : 'mp4';
       return sendMediaStreamReply(request, reply, {
         storageKey: snippet.storageKey,
         mimeType: snippet.mimeType,
-        filename: `moment-${snippet.id}.mp4`,
+        filename: `moment-${snippet.id}.${ext}`,
         disposition: 'inline',
       });
     },

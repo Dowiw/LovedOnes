@@ -91,10 +91,13 @@ import {
   type TrailTripSummary,
 } from '@loved-ones/shared';
 import {
+  flushWebOfflineMoments,
+  getWebPendingMomentCount,
+} from '@/lib/offlineMomentQueue';
+import {
   createWebChatTransport,
   GroupChatController,
 } from '@/lib/groupChat';
-import { GroupChatPanel } from '@/components/GroupChatPanel';
 import { MessengerFocusView } from '@/components/MessengerFocusView';
 import { AccountSettingsModal } from '@/components/AccountSettingsModal';
 import { BrandMark } from '@/components/BrandMark';
@@ -208,7 +211,8 @@ import {
 } from '@/lib/mapTheme';
 import { readSavedMapViewport, writeSavedMapViewport } from '@/lib/mapViewport';
 
-type InspectorTab = 'people' | 'chat' | 'places' | 'requests';
+type InspectorTab = 'people' | 'places' | 'requests';
+type AlertTab = InspectorTab | 'chat';
 
 interface AlertToastItem {
   id: string;
@@ -216,7 +220,7 @@ interface AlertToastItem {
   subtitle?: string;
   body: string;
   avatarUrl?: string | null;
-  tab: InspectorTab;
+  tab: AlertTab;
 }
 
 const DEFAULT_SOUND_LIBRARY_STATUS: SoundLibraryStatus = {
@@ -340,6 +344,7 @@ export default function HomePage() {
     fromStory?: boolean;
   } | null>(null);
   const [shareVideoOpen, setShareVideoOpen] = useState(false);
+  const [queuedMomentCount, setQueuedMomentCount] = useState(0);
   const [pickingVideoCoords, setPickingVideoCoords] = useState(false);
   const [pickedVideoCoords, setPickedVideoCoords] = useState<{
     latitude: number;
@@ -603,24 +608,23 @@ export default function HomePage() {
     };
     const onServiceWorkerMessage = (event: MessageEvent) => {
       const data = event.data as
-        | { type?: string; groupId?: string; tab?: InspectorTab }
+        | { type?: string; groupId?: string; tab?: AlertTab }
         | undefined;
       if (data?.type !== 'LO_OPEN_NOTIFICATION') return;
       if (data.groupId) {
         setActiveGroupId(data.groupId);
       }
+      if (data.tab === 'chat') {
+        openChatFocus();
+        return;
+      }
       if (
         data.tab === 'people' ||
-        data.tab === 'chat' ||
         data.tab === 'places' ||
         data.tab === 'requests'
       ) {
         setRightOpen(true);
         setInspectorTab(data.tab);
-        if (data.tab === 'chat') {
-          setUnreadChatCount(0);
-          setChatToast(null);
-        }
       }
     };
 
@@ -670,9 +674,12 @@ export default function HomePage() {
       params.delete('groupId');
       searchChanged = true;
     }
-    if (
+    if (initialTab === 'chat') {
+      openChatFocus();
+      params.delete('tab');
+      searchChanged = true;
+    } else if (
       initialTab === 'people' ||
-      initialTab === 'chat' ||
       initialTab === 'places' ||
       initialTab === 'requests'
     ) {
@@ -1076,16 +1083,63 @@ export default function HomePage() {
     );
   }
 
+  const flushWebQueuedMoments = useCallback(
+    async (token: string) => {
+      if (!token) return;
+      const pending = await getWebPendingMomentCount();
+      setQueuedMomentCount(pending);
+      if (pending === 0) return;
+      const res = await flushWebOfflineMoments({
+        accessToken: token,
+        onUploaded: (snippet) => {
+          for (const gid of snippet.groupIds) {
+            const entry = groupCacheRef.current.get(gid);
+            if (
+              entry?.locationVideos !== undefined &&
+              !entry.locationVideos.some((v) => v.id === snippet.id)
+            ) {
+              groupCacheRef.current.patch(gid, {
+                locationVideos: [snippet, ...entry.locationVideos],
+              });
+            }
+          }
+          if (activeGroupIdRef.current && snippet.groupIds.includes(activeGroupIdRef.current)) {
+            setLocationVideos((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+            setTrailsMoments((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+          }
+        },
+      });
+      setQueuedMomentCount(res.remaining);
+      if (res.uploaded > 0) {
+        showInAppAlertToast({
+          id: `moment-flush-${Date.now()}`,
+          title: 'Offline Moments Uploaded',
+          subtitle: 'Sync complete',
+          body: `Uploaded ${res.uploaded} queued ${res.uploaded === 1 ? 'moment' : 'moments'}.`,
+          tab: 'people',
+        });
+      }
+    },
+    [showInAppAlertToast],
+  );
+
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    const token = session.accessToken;
+    void flushWebQueuedMoments(token);
+    const onOnline = () => {
+      void flushWebQueuedMoments(token);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [session?.accessToken, flushWebQueuedMoments]);
+
   function openChatTab() {
-    setGroupPopoverOpen(false);
-    setMenuOpen(false);
-    setUnreadChatCount(0);
-    setChatToast(null);
-    if (mapViewModeRef.current === 'chat') {
-      return;
-    }
-    setRightOpen(true);
-    setInspectorTab('chat');
+    openChatFocus();
   }
 
   function openChatFocus() {
@@ -1342,8 +1396,7 @@ export default function HomePage() {
       if (
         typeof document !== 'undefined' &&
         !document.hidden &&
-        (mapViewModeRef.current === 'chat' ||
-          (rightOpenRef.current && inspectorTabRef.current === 'chat'))
+        mapViewModeRef.current === 'chat'
       ) {
         setUnreadChatCount(0);
         setChatToast(null);
@@ -1357,7 +1410,7 @@ export default function HomePage() {
       window.removeEventListener('focus', clearIfViewingChat);
       document.removeEventListener('visibilitychange', clearIfViewingChat);
     };
-  }, [mapViewMode, rightOpen, inspectorTab, activeGroup?.id]);
+  }, [mapViewMode, activeGroup?.id]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1372,10 +1425,10 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!session || !activeGroup) return;
-    if (mapViewMode !== 'chat' && (!rightOpen || inspectorTab !== 'chat')) return;
+    if (mapViewMode !== 'chat') return;
     const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
     chatController.syncReadCursor(activeGroup.id, messages, isVisible);
-  }, [session, activeGroup, mapViewMode, rightOpen, inspectorTab, messages, chatController]);
+  }, [session, activeGroup, mapViewMode, messages, chatController]);
 
   const isPickingPlace =
     rightOpen && inspectorTab === 'places' && activeGroup?.myRole === 'ADMIN';
@@ -1553,6 +1606,7 @@ export default function HomePage() {
 
     let hasConnectedOnce = false;
     socket.on('connect', () => {
+      void flushWebQueuedMoments(session.accessToken);
       if (hasConnectedOnce) {
         void playSoundCue('socket_connect');
       }
@@ -1667,8 +1721,7 @@ export default function HomePage() {
       const viewingChatRightNow =
         typeof document !== 'undefined' &&
         !document.hidden &&
-        (mapViewModeRef.current === 'chat' ||
-          (rightOpenRef.current && inspectorTabRef.current === 'chat'));
+        mapViewModeRef.current === 'chat';
 
       if (viewingChatRightNow) return;
 
@@ -3612,7 +3665,7 @@ export default function HomePage() {
               type="button"
               onClick={() => setChatToast(null)}
               aria-label="Dismiss notification"
-              className="shrink-0 rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              className="shrink-0 rounded-md p-1 text-rose-500 transition hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -3689,6 +3742,14 @@ export default function HomePage() {
                 className="lo-press relative rounded-lg p-2 text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
               >
                 <Video className="h-4 w-4" />
+                {queuedMomentCount > 0 && (
+                  <span
+                    title={`${queuedMomentCount} moment(s) queued offline`}
+                    className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white"
+                  >
+                    {queuedMomentCount > 9 ? '9+' : queuedMomentCount}
+                  </span>
+                )}
               </button>
             )}
             <button
@@ -4487,7 +4548,7 @@ export default function HomePage() {
               setRightOpen((v) => !v);
             }}
             aria-expanded={rightOpen}
-            title="Toggle group inspector (People, Chat, Places, Ask)"
+            title="Toggle group inspector (People, Places, Ask)"
             className={`lo-press relative flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium shadow-[0_8px_24px_rgba(9,9,11,0.08)] backdrop-blur-xl transition ${
               rightOpen
                 ? 'bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200'
@@ -4496,11 +4557,9 @@ export default function HomePage() {
           >
             <PanelRight className="h-4 w-4" />
             <span>Inspector</span>
-            {!rightOpen && unreadChatCount + pendingIncomingCount > 0 && (
+            {!rightOpen && pendingIncomingCount > 0 && (
               <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-zinc-950 px-1.5 text-[10px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
-                {unreadChatCount + pendingIncomingCount > 9
-                  ? '9+'
-                  : unreadChatCount + pendingIncomingCount}
+                {pendingIncomingCount > 9 ? '9+' : pendingIncomingCount}
               </span>
             )}
           </button>
@@ -4513,7 +4572,7 @@ export default function HomePage() {
           >
             {/* Segmented Pill Tabs */}
             <div className="border-b border-zinc-100 p-2 dark:border-zinc-800">
-              <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1 text-[11px] font-semibold dark:bg-zinc-800">
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1 text-[11px] font-semibold dark:bg-zinc-800">
                 {(
                   [
                     [
@@ -4522,7 +4581,6 @@ export default function HomePage() {
                         ? 'People (…)'
                         : `People (${locations.length})`,
                     ],
-                    ['chat', unreadChatCount > 0 ? `Chat (${unreadChatCount})` : 'Chat'],
                     ['places', `Places`],
                     ['requests', pendingIncomingCount > 0 ? `Ask (${pendingIncomingCount})` : 'Ask'],
                   ] as const
@@ -4532,11 +4590,7 @@ export default function HomePage() {
                     type="button"
                     onClick={() => {
                       void playSoundCue('ui_select');
-                      if (tab === 'chat') {
-                        openChatTab();
-                      } else {
-                        setInspectorTab(tab);
-                      }
+                      setInspectorTab(tab);
                     }}
                     className={`lo-press rounded-md py-1.5 transition ${
                       inspectorTab === tab
@@ -4661,29 +4715,6 @@ export default function HomePage() {
                   </div>
                 )}
               </div>
-            )}
-
-            {/* Chat Tab */}
-            {inspectorTab === 'chat' && (
-              <GroupChatPanel
-                variant="compact"
-                sessionUser={session.user}
-                activeGroup={activeGroup}
-                messages={messages}
-                messagesLoading={messagesLoading}
-                readCursors={readCursors}
-                setMessages={setMessages}
-                controller={chatController}
-                alerts={{
-                  enabled: chatAlertsEnabled,
-                  browserPermission: browserNotifyPermission,
-                  onToggle: handleToggleChatAlerts,
-                  onEnableBrowserNotifications: () => void handleEnableBrowserNotifications(),
-                }}
-                onOpenLightbox={(img) => setLightboxImage(img)}
-                onSelectSharedPlace={handleSelectSharedPlaceFromChat}
-                onExpandFocus={openChatFocus}
-              />
             )}
 
             {/* Places Tab */}
@@ -5248,11 +5279,6 @@ export default function HomePage() {
             });
             setMapViewMode('live');
           }}
-          onCollapseToInspector={() => {
-            setMapViewMode(lastNonChatModeRef.current);
-            setRightOpen(true);
-            setInspectorTab('chat');
-          }}
           onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
           onOpenLightbox={(img) => setLightboxImage(img)}
           onSelectSharedPlace={handleSelectSharedPlaceFromChat}
@@ -5260,11 +5286,10 @@ export default function HomePage() {
       )}
 
       {/* Bottom-Center Floating Map View Mode Switcher */}
+      {mapViewMode !== 'chat' && (
       <div
         aria-hidden={isTimelapseFocus}
-        className={`pointer-events-auto absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:bottom-[calc(1rem+var(--lo-safe-bottom,0px))] sm:max-w-none ${
-          mapViewMode === 'chat' ? 'max-w-[calc(100vw-1.5rem)]' : 'max-w-[calc(100vw-6.75rem)]'
-        } ${
+        className={`pointer-events-auto absolute bottom-[calc(0.75rem+var(--lo-safe-bottom,0px))] left-1/2 z-30 flex max-w-[calc(100vw-6.75rem)] -translate-x-1/2 flex-col items-center gap-1.5 transition-all duration-300 sm:bottom-[calc(1rem+var(--lo-safe-bottom,0px))] sm:max-w-none ${
           isTimelapseFocus ? 'translate-y-4 opacity-0 pointer-events-none [&_*]:!pointer-events-none' : ''
         }`}
       >
@@ -5298,14 +5323,14 @@ export default function HomePage() {
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{label}</span>
-              {mode === 'chat' && mapViewMode !== 'chat' && unreadChatCount > 0 && (
+              {mode === 'chat' && unreadChatCount > 0 && (
                 <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-bold text-white">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
             </button>
           ))}
-          {mapViewMode !== 'chat' && (locations.length > 0 || selfLocation) && (
+          {(locations.length > 0 || selfLocation) && (
             <>
               <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-zinc-700" aria-hidden="true" />
               <button
@@ -5327,6 +5352,7 @@ export default function HomePage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Mobile Portrait (< sm): Bottom-Left Progressive Disclosure Controls (GPS + Zoom + North + Map Options) */}
       {mapViewMode !== 'chat' && (
@@ -5575,11 +5601,9 @@ export default function HomePage() {
           }`}
         >
           <PanelRight className="h-4 w-4" />
-          {!rightOpen && unreadChatCount + pendingIncomingCount > 0 && (
+          {!rightOpen && pendingIncomingCount > 0 && (
             <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-zinc-950 px-1 text-[9px] font-bold text-white ring-2 ring-white dark:bg-zinc-100 dark:text-zinc-950 dark:ring-zinc-900">
-              {unreadChatCount + pendingIncomingCount > 9
-                ? '9+'
-                : unreadChatCount + pendingIncomingCount}
+              {pendingIncomingCount > 9 ? '9+' : pendingIncomingCount}
             </span>
           )}
         </button>
@@ -5982,6 +6006,17 @@ export default function HomePage() {
               prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
             );
           }
+        }}
+        onQueued={(pendingCount) => {
+          setPickedVideoCoords(null);
+          setQueuedMomentCount(pendingCount);
+          showInAppAlertToast({
+            id: `moment-queued-${Date.now()}`,
+            title: 'Saved Offline',
+            subtitle: 'Waiting for connection',
+            body: 'Your moment is saved on this device and will upload automatically when back online.',
+            tab: 'people',
+          });
         }}
       />
 

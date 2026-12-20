@@ -27,6 +27,11 @@ import {
   type GroupItem,
 } from '@/lib/api';
 
+import {
+  enqueueWebOfflineMoment,
+  isTransientWebMomentError,
+} from '@/lib/offlineMomentQueue';
+
 interface ShareLocationVideoModalProps {
   open: boolean;
   accessToken: string;
@@ -38,6 +43,7 @@ interface ShareLocationVideoModalProps {
   onStartPickOnMap: () => void;
   onClose: () => void;
   onCreated: (snippet: LocationVideoSnippet) => void;
+  onQueued?: (pendingCount: number) => void;
 }
 
 export function ShareLocationVideoModal({
@@ -51,6 +57,7 @@ export function ShareLocationVideoModal({
   onStartPickOnMap,
   onClose,
   onCreated,
+  onQueued,
 }: ShareLocationVideoModalProps) {
   const shareableGroups = useMemo(
     () => groups.filter((g) => g.myRole !== 'SPECTATOR'),
@@ -189,10 +196,13 @@ export function ShareLocationVideoModal({
   const setPickedVideo = (blob: Blob, name: string, knownDurationMs?: number) => {
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     const url = URL.createObjectURL(blob);
+    const isPhoto = blob.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(name);
     setVideoBlob(blob);
     setVideoFilename(name);
     setVideoPreviewUrl(url);
-    if (typeof knownDurationMs === 'number' && knownDurationMs > 0) {
+    if (isPhoto) {
+      setDurationMs(0);
+    } else if (typeof knownDurationMs === 'number' && knownDurationMs > 0) {
       setDurationMs(Math.min(60_000, Math.round(knownDurationMs)));
     } else {
       const probe = document.createElement('video');
@@ -321,6 +331,11 @@ export function ShareLocationVideoModal({
     }
 
     setUploading(true);
+    const isPhoto =
+      videoBlob.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(videoFilename);
+    const recordedAt = new Date().toISOString();
+    const resolvedDuration = isPhoto ? 0 : durationMs;
+
     try {
       saveWebCachedVideoShareGroups({
         mode: isAllSelected ? 'all' : selectionMode,
@@ -334,8 +349,8 @@ export function ShareLocationVideoModal({
         placeId: resolvedLocation.placeId,
         locationLabel: locationLabel.trim() || null,
         caption: caption.trim() || null,
-        durationMs,
-        recordedAt: new Date().toISOString(),
+        durationMs: resolvedDuration,
+        recordedAt,
         groupIds: selectedGroupIds,
       });
       setVideoBlob(null);
@@ -346,7 +361,38 @@ export function ShareLocationVideoModal({
       onCreated(snippet);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload video moment');
+      if (isTransientWebMomentError(err)) {
+        try {
+          const { pendingCount } = await enqueueWebOfflineMoment({
+            blob: videoBlob,
+            filename: videoFilename,
+            mimeType: videoBlob.type || (isPhoto ? 'image/jpeg' : 'video/mp4'),
+            kind: isPhoto ? 'photo' : 'video',
+            durationMs: resolvedDuration,
+            latitude: resolvedLocation.latitude,
+            longitude: resolvedLocation.longitude,
+            placeId: resolvedLocation.placeId,
+            locationLabel: locationLabel.trim() || null,
+            caption: caption.trim() || null,
+            groupIds: selectedGroupIds,
+            recordedAt,
+          });
+          setVideoBlob(null);
+          if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+          setVideoPreviewUrl(null);
+          setCaption('');
+          setLocationLabel('');
+          onQueued?.(pendingCount);
+          onClose();
+          return;
+        } catch (queueErr) {
+          setError(
+            queueErr instanceof Error ? queueErr.message : 'Unable to save moment offline',
+          );
+          return;
+        }
+      }
+      setError(err instanceof Error ? err.message : 'Failed to upload moment');
     } finally {
       setUploading(false);
     }
@@ -432,12 +478,21 @@ export function ShareLocationVideoModal({
               </div>
             ) : videoPreviewUrl ? (
               <div className="space-y-2">
-                <video
-                  src={videoPreviewUrl}
-                  controls
-                  playsInline
-                  className="max-h-56 w-full rounded-xl border border-zinc-200 bg-black dark:border-zinc-800"
-                />
+                {videoBlob?.type.startsWith('image/') ||
+                /\.(jpe?g|png|webp|gif)$/i.test(videoFilename) ? (
+                  <img
+                    src={videoPreviewUrl}
+                    alt="Selected moment preview"
+                    className="max-h-56 w-full rounded-xl border border-zinc-200 bg-black object-contain dark:border-zinc-800"
+                  />
+                ) : (
+                  <video
+                    src={videoPreviewUrl}
+                    controls
+                    playsInline
+                    className="max-h-56 w-full rounded-xl border border-zinc-200 bg-black dark:border-zinc-800"
+                  />
+                )}
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -448,7 +503,7 @@ export function ShareLocationVideoModal({
                     }}
                     className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                   >
-                    Replace video
+                    Replace media
                   </button>
                 </div>
               </div>
@@ -464,10 +519,10 @@ export function ShareLocationVideoModal({
                 </button>
                 <label className="lo-press flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 py-5 text-xs font-semibold text-zinc-700 hover:border-zinc-400 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200 dark:hover:bg-zinc-800">
                   <Upload className="h-5 w-5" />
-                  Choose Video File
+                  Choose Photo or Video
                   <input
                     type="file"
-                    accept="video/mp4,video/quicktime,video/webm"
+                    accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -780,7 +835,8 @@ export function LocationVideoPlayerModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              aria-label="Close moment"
+              className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             >
               <X className="h-4 w-4" />
             </button>
@@ -788,15 +844,25 @@ export function LocationVideoPlayerModal({
         </div>
 
         <div className="bg-black">
-          <video
-            key={`${snippet.id}-${snippet.byteSize}`}
-            src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
-            controls
-            autoPlay
-            playsInline
-            onError={() => setError('Unable to play this video clip in your browser.')}
-            className="max-h-[65dvh] w-full object-contain"
-          />
+          {snippet.mimeType.startsWith('image/') ? (
+            <img
+              key={`${snippet.id}-${snippet.byteSize}`}
+              src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+              alt={snippet.caption || `${snippet.username}'s moment`}
+              onError={() => setError('Unable to load this photo moment in your browser.')}
+              className="mx-auto max-h-[65dvh] w-full object-contain"
+            />
+          ) : (
+            <video
+              key={`${snippet.id}-${snippet.byteSize}`}
+              src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+              controls
+              autoPlay
+              playsInline
+              onError={() => setError('Unable to play this video clip in your browser.')}
+              className="max-h-[65dvh] w-full object-contain"
+            />
+          )}
         </div>
 
         {(snippet.caption || fromStory || error) && (

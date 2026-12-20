@@ -274,7 +274,7 @@ export function ClusterOverlay({
                 onCloseCluster();
               }}
               aria-label="Close group popover"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-rose-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -401,7 +401,7 @@ export function ClusterOverlay({
                 onCloseCluster();
               }}
               aria-label="Close card strip"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200/95 bg-white/95 text-zinc-600 shadow-md backdrop-blur-xl dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-300"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200/95 bg-white/95 text-rose-500 shadow-md backdrop-blur-xl transition-colors hover:bg-rose-50 hover:text-rose-600 dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

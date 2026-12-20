@@ -92,6 +92,8 @@ export function validateMediaUpload(params: {
   bytes: Uint8Array;
   maxBytes?: number;
   videoOnly?: boolean;
+  /** Allow both safe images (JPEG/PNG/GIF/WebP) and videos (MP4/MOV/WebM) for Moments. */
+  allowImageAndVideo?: boolean;
 }): ValidatedMediaFile {
   const sanitizedFilename = sanitizeOriginalFilename(params.filename);
   const ext = sanitizedFilename.includes('.')
@@ -151,7 +153,7 @@ export function validateMediaUpload(params: {
       declared === 'audio/mp4' ||
       declared === 'audio/x-m4a' ||
       ext === 'm4a';
-    if (isAudioM4a && !params.videoOnly) {
+    if (isAudioM4a && !params.videoOnly && !params.allowImageAndVideo) {
       return { kind: 'audio', mimeType: 'audio/mp4', extension: 'm4a', sanitizedFilename };
     }
     const isQuickTime = majorBrand === 'qt  ' || ext === 'mov' || declared === 'video/quicktime';
@@ -167,6 +169,7 @@ export function validateMediaUpload(params: {
   if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) {
     const isAudio =
       !params.videoOnly &&
+      !params.allowImageAndVideo &&
       (declared.startsWith('audio/webm') || ext === 'weba' || ext === 'oga');
     return {
       kind: isAudio ? 'audio' : 'video',
@@ -178,18 +181,36 @@ export function validateMediaUpload(params: {
 
   // Audio formats: OGG, WAV, MP3, AAC
   if (startsWithAscii(b, 'OggS')) {
-    if (params.videoOnly) throw new Error('Expected a video file (MP4, MOV, or WebM)');
+    if (params.videoOnly || params.allowImageAndVideo) {
+      throw new Error(
+        params.allowImageAndVideo
+          ? 'Expected a photo or video file'
+          : 'Expected a video file (MP4, MOV, or WebM)',
+      );
+    }
     return { kind: 'audio', mimeType: 'audio/ogg', extension: 'ogg', sanitizedFilename };
   }
   if (startsWithAscii(b, 'RIFF', 0) && startsWithAscii(b, 'WAVE', 8)) {
-    if (params.videoOnly) throw new Error('Expected a video file (MP4, MOV, or WebM)');
+    if (params.videoOnly || params.allowImageAndVideo) {
+      throw new Error(
+        params.allowImageAndVideo
+          ? 'Expected a photo or video file'
+          : 'Expected a video file (MP4, MOV, or WebM)',
+      );
+    }
     return { kind: 'audio', mimeType: 'audio/wav', extension: 'wav', sanitizedFilename };
   }
   if (
     startsWithAscii(b, 'ID3') ||
     (b.length >= 2 && b[0] === 0xff && ((b[1]! & 0xe0) === 0xe0))
   ) {
-    if (params.videoOnly) throw new Error('Expected a video file (MP4, MOV, or WebM)');
+    if (params.videoOnly || params.allowImageAndVideo) {
+      throw new Error(
+        params.allowImageAndVideo
+          ? 'Expected a photo or video file'
+          : 'Expected a video file (MP4, MOV, or WebM)',
+      );
+    }
     const isAac = ext === 'aac' || declared === 'audio/aac';
     return {
       kind: 'audio',
@@ -201,6 +222,9 @@ export function validateMediaUpload(params: {
 
   if (params.videoOnly) {
     throw new Error('Unsupported video format. Upload MP4, MOV, or WebM.');
+  }
+  if (params.allowImageAndVideo) {
+    throw new Error('Unsupported moment format. Upload a photo (JPEG/PNG/WebP/GIF) or video (MP4/MOV/WebM).');
   }
 
   // Generic safe document / archive types

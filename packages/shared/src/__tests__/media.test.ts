@@ -52,6 +52,24 @@ describe('@loved-ones/shared media & timelapse moments', () => {
       }),
     ).toThrow(/video/i);
 
+    const photoMoment = validateMediaUpload({
+      filename: 'story.jpg',
+      declaredMime: 'image/jpeg',
+      bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+      allowImageAndVideo: true,
+    });
+    expect(photoMoment.kind).toBe('image');
+    expect(photoMoment.mimeType).toBe('image/jpeg');
+
+    expect(() =>
+      validateMediaUpload({
+        filename: 'doc.pdf',
+        declaredMime: 'application/pdf',
+        bytes: new TextEncoder().encode('%PDF-1.7'),
+        allowImageAndVideo: true,
+      }),
+    ).toThrow(/moment/i);
+
     expect(() =>
       validateMediaUpload({
         filename: 'note.txt',
