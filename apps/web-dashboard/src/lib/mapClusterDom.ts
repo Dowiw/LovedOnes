@@ -89,6 +89,78 @@ export interface ClusterPillHandlers {
   onClick: (cluster: MapClusterGroup) => void;
 }
 
+export interface ReusableClusterCandidate {
+  clusterId: string;
+  memberKeys: ReadonlySet<string>;
+  totalCount: number;
+}
+
+interface StoredClusterPillState {
+  cluster: MapClusterGroup;
+  onClick: (cluster: MapClusterGroup) => void;
+  previewSig: string;
+  btn: HTMLButtonElement;
+  stack: HTMLDivElement;
+  labelEl: HTMLSpanElement;
+  badgeEl: HTMLSpanElement;
+}
+
+const clusterPillStateMap = new WeakMap<HTMLDivElement, StoredClusterPillState>();
+
+const CLUSTER_PILL_BASE_CLASSES =
+  'group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border py-1 pl-1 pr-1.5 backdrop-blur-xl transition-[transform,background-color,border-color,color,box-shadow] duration-200 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500';
+const CLUSTER_PILL_OPEN_CLASSES = `${CLUSTER_PILL_BASE_CLASSES} border-zinc-950 bg-zinc-950 text-white shadow-[0_12px_28px_rgba(9,9,11,0.34)] dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950`;
+const CLUSTER_PILL_CLOSED_CLASSES = `${CLUSTER_PILL_BASE_CLASSES} border-zinc-200/95 bg-white/95 text-zinc-950 shadow-[0_10px_26px_rgba(9,9,11,0.22)] dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-50`;
+const CLUSTER_BADGE_OPEN_CLASSES =
+  'shrink-0 rounded-full bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white transition-colors duration-200 dark:bg-zinc-950/15 dark:text-zinc-950';
+const CLUSTER_BADGE_CLOSED_CLASSES =
+  'shrink-0 rounded-full bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white transition-colors duration-200 dark:bg-zinc-100 dark:text-zinc-950';
+
+export function getClusterPreviewSignature(cluster: MapClusterGroup): string {
+  return cluster.summary.previewItems
+    .map((p) => `${p.key}:${p.previewAvatarUrl ?? ''}:${p.previewColor ?? ''}`)
+    .join(',');
+}
+
+/**
+ * Finds the best unmatched previous cluster pill to reuse in-place when cluster
+ * membership changes (for example, merging `Berlin +1` + a Place into `Berlin +2`),
+ * picking the candidate with the largest shared member overlap.
+ */
+export function matchReusableClusterEntry<T extends ReusableClusterCandidate>(
+  target: Pick<MapClusterGroup, 'items' | 'summary'>,
+  candidates: readonly T[],
+): T | null {
+  let best: T | null = null;
+  let bestOverlap = 0;
+  let bestCountDiff = Number.POSITIVE_INFINITY;
+
+  for (const candidate of candidates) {
+    let overlap = 0;
+    for (const item of target.items) {
+      if (candidate.memberKeys.has(item.key)) {
+        overlap += 1;
+      }
+    }
+    if (overlap === 0) continue;
+    const countDiff = Math.abs(candidate.totalCount - target.summary.totalCount);
+    if (
+      overlap > bestOverlap ||
+      (overlap === bestOverlap && countDiff < bestCountDiff) ||
+      (overlap === bestOverlap &&
+        countDiff === bestCountDiff &&
+        best !== null &&
+        candidate.clusterId < best.clusterId)
+    ) {
+      best = candidate;
+      bestOverlap = overlap;
+      bestCountDiff = countDiff;
+    }
+  }
+
+  return best;
+}
+
 interface CountryPolygonEntry {
   name: string;
   minLon: number;
@@ -508,73 +580,146 @@ export function resolveOpenCluster(
  * Computes safe screen coordinates for a desktop anchored cluster popover,
  * preferring the right side of the pill and flipping left near the viewport edge.
  */
+export type PopoverPlacementSide = 'right' | 'left' | 'above' | 'below';
+
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export function isPointInViewport(
+  point: ScreenPoint,
+  container: { width: number; height: number },
+  padPx = 0,
+): boolean {
+  return (
+    point.x >= -padPx &&
+    point.x <= container.width + padPx &&
+    point.y >= -padPx &&
+    point.y <= container.height + padPx
+  );
+}
+
+function rectIntersectionArea(a: ScreenRect, b: ScreenRect): number {
+  const overlapW = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+  const overlapH = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  return overlapW * overlapH;
+}
+
+function computeCandidateRect(
+  side: PopoverPlacementSide,
+  anchor: ScreenPoint,
+  popover: { width: number; height: number },
+  pillGapX: number,
+  pillGapY: number,
+): ScreenRect {
+  let left: number;
+  let top: number;
+  if (side === 'right') {
+    left = anchor.x + pillGapX;
+    top = anchor.y - popover.height * 0.4;
+  } else if (side === 'left') {
+    left = anchor.x - pillGapX - popover.width;
+    top = anchor.y - popover.height * 0.4;
+  } else if (side === 'above') {
+    left = anchor.x - popover.width / 2;
+    top = anchor.y - pillGapY - popover.height;
+  } else {
+    left = anchor.x - popover.width / 2;
+    top = anchor.y + pillGapY;
+  }
+  return { left, top, right: left + popover.width, bottom: top + popover.height };
+}
+
+/**
+ * Computes unclamped screen coordinates for a desktop anchored cluster popover so it
+ * rides naturally with its pill instead of pinning to viewport edges.
+ * When `preferredSide` is omitted, scores all 4 placements (`right`, `left`, `above`, `below`)
+ * against viewport bounds and live UI obstacles, picking the least-overlapping option
+ * (allowing overlap if all 4 placements are blocked).
+ */
 export function computeAnchoredPopoverPosition(
   anchor: ScreenPoint,
   container: { width: number; height: number },
   popover: { width: number; height: number },
   options: {
     pillGapX?: number;
+    pillGapY?: number;
     edgeMargin?: number;
     topSafeMargin?: number;
     bottomSafeMargin?: number;
+    preferredSide?: PopoverPlacementSide;
+    obstacles?: readonly ScreenRect[];
+    round?: boolean;
   } = {},
-): { left: number; top: number; side: 'right' | 'left' } {
+): { left: number; top: number; side: PopoverPlacementSide } {
   const pillGapX = options.pillGapX ?? 26;
+  const pillGapY = options.pillGapY ?? 30;
   const edgeMargin = options.edgeMargin ?? 14;
   const topSafeMargin = options.topSafeMargin ?? 16;
   const bottomSafeMargin = options.bottomSafeMargin ?? 76;
+  const obstacles = options.obstacles ?? [];
+  const shouldRound = options.round ?? true;
 
-  const fitsRight = anchor.x + pillGapX + popover.width <= container.width - edgeMargin;
-  const fitsLeft = anchor.x - pillGapX - popover.width >= edgeMargin;
-  const side: 'right' | 'left' = fitsRight || !fitsLeft ? 'right' : 'left';
+  if (options.preferredSide) {
+    const rect = computeCandidateRect(options.preferredSide, anchor, popover, pillGapX, pillGapY);
+    return {
+      left: shouldRound ? Math.round(rect.left) : rect.left,
+      top: shouldRound ? Math.round(rect.top) : rect.top,
+      side: options.preferredSide,
+    };
+  }
 
-  const rawLeft = side === 'right' ? anchor.x + pillGapX : anchor.x - pillGapX - popover.width;
-  const maxLeft = Math.max(edgeMargin, container.width - popover.width - edgeMargin);
-  const left = Math.round(Math.min(Math.max(rawLeft, edgeMargin), maxLeft));
+  const safeViewport: ScreenRect = {
+    left: edgeMargin,
+    top: topSafeMargin,
+    right: Math.max(edgeMargin, container.width - edgeMargin),
+    bottom: Math.max(topSafeMargin, container.height - bottomSafeMargin),
+  };
+  const popoverArea = popover.width * popover.height;
+  const sideOrder: readonly PopoverPlacementSide[] = ['right', 'left', 'above', 'below'];
 
-  const rawTop = anchor.y - Math.round(popover.height * 0.4);
-  const maxTop = Math.max(topSafeMargin, container.height - popover.height - bottomSafeMargin);
-  const top = Math.round(Math.min(Math.max(rawTop, topSafeMargin), maxTop));
+  let bestSide: PopoverPlacementSide = 'right';
+  let bestRect = computeCandidateRect('right', anchor, popover, pillGapX, pillGapY);
+  let bestPenalty = Number.POSITIVE_INFINITY;
 
-  return { left, top, side };
+  for (const side of sideOrder) {
+    const rect = computeCandidateRect(side, anchor, popover, pillGapX, pillGapY);
+    const visibleArea = rectIntersectionArea(rect, safeViewport);
+    const overflowPenalty = Math.max(0, popoverArea - visibleArea);
+    let obstaclePenalty = 0;
+    for (const obstacle of obstacles) {
+      obstaclePenalty += rectIntersectionArea(rect, obstacle);
+    }
+    const totalPenalty = overflowPenalty + obstaclePenalty;
+    if (totalPenalty < bestPenalty) {
+      bestPenalty = totalPenalty;
+      bestSide = side;
+      bestRect = rect;
+      if (totalPenalty === 0) break;
+    }
+  }
+
+  return {
+    left: shouldRound ? Math.round(bestRect.left) : bestRect.left,
+    top: shouldRound ? Math.round(bestRect.top) : bestRect.top,
+    side: bestSide,
+  };
 }
 
-/**
- * Builds the click-to-toggle cluster stack pill marker element showing up to 3
- * diverse mini-previews (member avatar/dot, Place geofence dot, Moment tile),
- * primary label, and `+N` badge.
- */
-export function createCollapsedClusterElement(
-  cluster: MapClusterGroup,
-  handlers: ClusterPillHandlers,
-): HTMLDivElement {
-  // Keep `position: absolute` (no Tailwind `relative`) and no animated `transform` on the root
-  // MapLibre marker element so `translate(-50%, -50%) translate(x, y)` never shifts off-anchor.
-  const root = document.createElement('div');
-  root.className = 'cursor-pointer select-none';
-  root.style.zIndex = handlers.isOpen ? '36' : '25';
+function populateClusterPreviewStack(
+  stack: HTMLDivElement,
+  previewItems: MapClusterGroup['summary']['previewItems'],
+): void {
+  if (typeof stack.replaceChildren === 'function') {
+    stack.replaceChildren();
+  } else {
+    stack.innerHTML = '';
+  }
 
-  const resolvedLabel = handlers.displayLabel?.trim() || cluster.summary.primaryLabel;
-  const resolvedAria =
-    cluster.summary.totalCount <= 1
-      ? resolvedLabel
-      : `${resolvedLabel} and ${cluster.summary.extraCount} nearby ${cluster.summary.extraCount === 1 ? 'item' : 'items'}`;
-
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.setAttribute('data-lo-marker', 'cluster');
-  btn.setAttribute('data-lo-cluster-pill', '1');
-  btn.setAttribute('aria-label', resolvedAria);
-  btn.setAttribute('aria-expanded', handlers.isOpen ? 'true' : 'false');
-  btn.title = `${resolvedAria} — click to zoom or view`;
-  btn.className = handlers.isOpen
-    ? 'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-950 bg-zinc-950 py-1 pl-1 pr-1.5 text-white shadow-[0_12px_28px_rgba(9,9,11,0.34)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-    : 'lo-cluster-pill-in group relative flex max-w-[200px] sm:max-w-[235px] items-center gap-1.5 rounded-full border border-zinc-200/95 bg-white/95 py-1 pl-1 pr-1.5 text-zinc-950 shadow-[0_10px_26px_rgba(9,9,11,0.22)] backdrop-blur-xl transition-transform duration-150 ease-out hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700/90 dark:bg-zinc-900/95 dark:text-zinc-50';
-
-  const stack = document.createElement('div');
-  stack.className = 'flex shrink-0 items-center -space-x-1.5';
-
-  for (const preview of cluster.summary.previewItems) {
+  for (const preview of previewItems) {
     if (preview.kind === 'member') {
       const chip = document.createElement('span');
       chip.className =
@@ -619,24 +764,168 @@ export function createCollapsedClusterElement(
       stack.appendChild(chip);
     }
   }
+}
+
+function resolveClusterPillAria(cluster: MapClusterGroup, displayLabel?: string): {
+  label: string;
+  aria: string;
+} {
+  const label = displayLabel?.trim() || cluster.summary.primaryLabel;
+  const aria =
+    cluster.summary.totalCount <= 1
+      ? label
+      : `${label} and ${cluster.summary.extraCount} nearby ${cluster.summary.extraCount === 1 ? 'item' : 'items'}`;
+  return { label, aria };
+}
+
+/**
+ * Builds the click-to-toggle cluster stack pill marker element showing up to 3
+ * diverse mini-previews (member avatar/dot, Place geofence dot, Moment tile),
+ * primary label, and `+N` badge.
+ */
+export function createCollapsedClusterElement(
+  cluster: MapClusterGroup,
+  handlers: ClusterPillHandlers,
+): HTMLDivElement {
+  // Keep `position: absolute` (no Tailwind `relative`) and no animated `transform` on the root
+  // MapLibre marker element so `translate(-50%, -50%) translate(x, y)` never shifts off-anchor.
+  const root = document.createElement('div');
+  root.className = 'cursor-pointer select-none';
+  root.style.zIndex = handlers.isOpen ? '36' : '25';
+
+  const { label: resolvedLabel, aria: resolvedAria } = resolveClusterPillAria(
+    cluster,
+    handlers.displayLabel,
+  );
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute('data-lo-marker', 'cluster');
+  btn.setAttribute('data-lo-cluster-pill', '1');
+  btn.setAttribute('aria-label', resolvedAria);
+  btn.setAttribute('aria-expanded', handlers.isOpen ? 'true' : 'false');
+  btn.title = `${resolvedAria} — click to zoom or view`;
+  btn.className = `lo-cluster-pill-in ${handlers.isOpen ? CLUSTER_PILL_OPEN_CLASSES : CLUSTER_PILL_CLOSED_CLASSES}`;
+
+  const stack = document.createElement('div');
+  stack.className = 'flex shrink-0 items-center -space-x-1.5';
+  populateClusterPreviewStack(stack, cluster.summary.previewItems);
 
   const labelEl = document.createElement('span');
+  labelEl.setAttribute('data-lo-cluster-label', '1');
   labelEl.className = 'min-w-0 truncate text-[11px] font-semibold leading-tight';
   labelEl.textContent = resolvedLabel;
 
   const badgeEl = document.createElement('span');
-  badgeEl.className = handlers.isOpen
-    ? 'shrink-0 rounded-full bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white dark:bg-zinc-950/15 dark:text-zinc-950'
-    : 'shrink-0 rounded-full bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-white dark:bg-zinc-100 dark:text-zinc-950';
+  badgeEl.setAttribute('data-lo-cluster-badge', '1');
+  badgeEl.className = handlers.isOpen ? CLUSTER_BADGE_OPEN_CLASSES : CLUSTER_BADGE_CLOSED_CLASSES;
   badgeEl.textContent = `+${cluster.summary.extraCount}`;
 
   btn.append(stack, labelEl, badgeEl);
 
+  const state: StoredClusterPillState = {
+    cluster,
+    onClick: handlers.onClick,
+    previewSig: getClusterPreviewSignature(cluster),
+    btn,
+    stack,
+    labelEl,
+    badgeEl,
+  };
+  clusterPillStateMap.set(root, state);
+
   btn.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    handlers.onClick(cluster);
+    const current = clusterPillStateMap.get(root);
+    if (current) {
+      current.onClick(current.cluster);
+    }
   });
 
   root.appendChild(btn);
+  return root;
+}
+
+/**
+ * Morphs an existing cluster stack pill element in place so merging/splitting
+ * updates previews, label, `+N` badge, and click payload without unmounting.
+ */
+export function updateCollapsedClusterElement(
+  root: HTMLDivElement,
+  cluster: MapClusterGroup,
+  handlers: ClusterPillHandlers,
+  options: { bump?: boolean } = {},
+): boolean {
+  const state = clusterPillStateMap.get(root);
+  if (!state) return false;
+
+  state.cluster = cluster;
+  state.onClick = handlers.onClick;
+  root.style.zIndex = handlers.isOpen ? '36' : '25';
+
+  const { label: resolvedLabel, aria: resolvedAria } = resolveClusterPillAria(
+    cluster,
+    handlers.displayLabel,
+  );
+  const { btn, stack, labelEl, badgeEl } = state;
+
+  btn.setAttribute('aria-label', resolvedAria);
+  btn.setAttribute('aria-expanded', handlers.isOpen ? 'true' : 'false');
+  btn.title = `${resolvedAria} — click to zoom or view`;
+  btn.className = handlers.isOpen ? CLUSTER_PILL_OPEN_CLASSES : CLUSTER_PILL_CLOSED_CLASSES;
+
+  const nextPreviewSig = getClusterPreviewSignature(cluster);
+  if (nextPreviewSig !== state.previewSig) {
+    state.previewSig = nextPreviewSig;
+    populateClusterPreviewStack(stack, cluster.summary.previewItems);
+  }
+
+  labelEl.textContent = resolvedLabel;
+  badgeEl.className = handlers.isOpen ? CLUSTER_BADGE_OPEN_CLASSES : CLUSTER_BADGE_CLOSED_CLASSES;
+  badgeEl.textContent = `+${cluster.summary.extraCount}`;
+
+  if (options.bump) {
+    // Restart the subtle scale bump cleanly on the inner button only.
+    if (btn.classList && typeof btn.classList.remove === 'function') {
+      btn.classList.remove('lo-cluster-pill-bump');
+      void btn.offsetWidth;
+      btn.classList.add('lo-cluster-pill-bump');
+    } else {
+      btn.className = `${btn.className} lo-cluster-pill-bump`;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Clones a disappearing marker or cluster pill into a non-interactive exiting
+ * wrapper that glides into its absorbing cluster while fading/scaling out.
+ */
+export function createClusterGhostElement(sourceEl: HTMLElement): HTMLDivElement {
+  // Root wrapper stays free of `relative` and animated `transform` for MapLibre positioning.
+  const root = document.createElement('div');
+  root.className = 'pointer-events-none select-none';
+
+  const inner = document.createElement('div');
+  inner.className = 'lo-cluster-ghost-out pointer-events-none';
+
+  for (const child of Array.from(sourceEl.childNodes)) {
+    const clone = child.cloneNode(true);
+    if (clone instanceof HTMLElement) {
+      for (const vid of Array.from(clone.querySelectorAll('video'))) {
+        vid.pause();
+        vid.remove();
+      }
+      clone.removeAttribute('id');
+      clone.style.pointerEvents = 'none';
+      if (clone.classList) {
+        clone.classList.remove('lo-cluster-pill-in', 'lo-cluster-pill-bump');
+      }
+    }
+    inner.appendChild(clone);
+  }
+
+  root.appendChild(inner);
   return root;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
 import {
@@ -44,20 +44,28 @@ import {
 import { ClusterOverlay } from '@/components/ClusterOverlay';
 import {
   CLUSTER_SPREAD_MAX_ZOOM,
+  computeAnchoredPopoverPosition,
   computeClusterGeoBounds,
+  createClusterGhostElement,
   createCollapsedClusterElement,
   findCountryAtCoordinates,
   formatZoomBreadcrumbLabel,
+  getClusterPreviewSignature,
+  isPointInViewport,
+  matchReusableClusterEntry,
   MAX_CAMERA_BREADCRUMBS,
   normalizeProtomapsPlaceKind,
   pickZoomAwareClusterLabel,
   resolveOpenCluster,
   shouldZoomToSpreadCluster,
+  updateCollapsedClusterElement,
   type CameraBreadcrumb,
   type ClusterGeoCandidate,
   type ClusterItemDisplayMeta,
   type OpenClusterState,
+  type PopoverPlacementSide,
   type ResolvedClusterLabel,
+  type ScreenRect,
 } from '@/lib/mapClusterDom';
 import { normalizeMapStyleUrls, resolveAbsoluteStyleUrl } from '@/lib/mapStyleUrl';
 import { getMapPaintOverrides, type ResolvedMapTheme } from '@/lib/mapTheme';
@@ -1045,8 +1053,30 @@ export function MapCanvas({
     >
   >(new Map());
   const clusterMarkersRef = useRef<
-    Map<string, { marker: maplibregl.Marker; signature: string }>
+    Map<
+      string,
+      {
+        clusterId: string;
+        marker: maplibregl.Marker;
+        element: HTMLDivElement;
+        signature: string;
+        previewSig: string;
+        memberKeys: Set<string>;
+        totalCount: number;
+        lng: number;
+        lat: number;
+        glideFrame: number | null;
+      }
+    >
   >(new Map());
+  const clusterGhostMarkersRef = useRef<
+    Set<{
+      marker: maplibregl.Marker;
+      frameId: number | null;
+      timeoutId: number | null;
+    }>
+  >(new Set());
+  const hasReconciledClustersRef = useRef(false);
   const openClusterRef = useRef<OpenClusterState | null>(null);
   const clusteredKeysRef = useRef<Set<string>>(new Set());
   const clusterPopupRef = useRef<maplibregl.Popup | null>(null);
@@ -1054,6 +1084,20 @@ export function MapCanvas({
   const autoRevealKeyRef = useRef<string | null>(null);
   const reconcileRafRef = useRef<number | null>(null);
   const reconcileClustersRef = useRef<() => void>(() => {});
+  const openPopoverElRef = useRef<HTMLDivElement | null>(null);
+  const closeOpenClusterRef = useRef<() => void>(() => {});
+  const openClusterAnchorRef = useRef<{
+    clusterId: string;
+    lng: number;
+    lat: number;
+    pillHalfWidth: number;
+    width: number;
+    height: number;
+    side: PopoverPlacementSide | null;
+    obstacles: ScreenRect[];
+  } | null>(null);
+  const openClusterViewSigRef = useRef<string | null>(null);
+  const containerSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const [openClusterView, setOpenClusterView] = useState<{
     cluster: MapClusterGroup;
     heading: string;
@@ -1268,6 +1312,139 @@ export function MapCanvas({
     `;
   }
 
+  function isReducedMotionPreferred(): boolean {
+    if (typeof window === 'undefined') return false;
+    if (typeof document !== 'undefined' && document.documentElement?.dataset.loReducedMotion === 'on') {
+      return true;
+    }
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function glideClusterEntry(
+    entry: {
+      marker: maplibregl.Marker;
+      lng: number;
+      lat: number;
+      glideFrame: number | null;
+    },
+    targetLng: number,
+    targetLat: number,
+    options: { immediate?: boolean; durationMs?: number } = {},
+  ): void {
+    const targetChanged =
+      Math.abs(targetLng - entry.lng) >= 1e-7 || Math.abs(targetLat - entry.lat) >= 1e-7;
+
+    if (options.immediate) {
+      if (entry.glideFrame !== null) {
+        cancelAnimationFrame(entry.glideFrame);
+        entry.glideFrame = null;
+      }
+      entry.lng = targetLng;
+      entry.lat = targetLat;
+      entry.marker.setLngLat([targetLng, targetLat]);
+      return;
+    }
+
+    // Keep an already-running glide heading to the same logical target undisturbed across zoom ticks.
+    if (!targetChanged) {
+      return;
+    }
+
+    if (entry.glideFrame !== null) {
+      cancelAnimationFrame(entry.glideFrame);
+      entry.glideFrame = null;
+    }
+
+    entry.lng = targetLng;
+    entry.lat = targetLat;
+
+    const start = entry.marker.getLngLat();
+    const dLng = targetLng - start.lng;
+    const dLat = targetLat - start.lat;
+
+    if (
+      isReducedMotionPreferred() ||
+      (Math.abs(dLng) < 1e-7 && Math.abs(dLat) < 1e-7) ||
+      Math.abs(dLng) > 2 ||
+      Math.abs(dLat) > 2
+    ) {
+      entry.marker.setLngLat([targetLng, targetLat]);
+      return;
+    }
+
+    const durationMs = options.durationMs ?? 220;
+    const startedAt = performance.now();
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      entry.marker.setLngLat([start.lng + dLng * eased, start.lat + dLat * eased]);
+      if (t < 1) {
+        entry.glideFrame = requestAnimationFrame(step);
+      } else {
+        entry.glideFrame = null;
+      }
+    };
+
+    entry.glideFrame = requestAnimationFrame(step);
+  }
+
+  function spawnClusterGhost(
+    sourceEl: HTMLElement,
+    fromLng: number,
+    fromLat: number,
+    targetLng: number,
+    targetLat: number,
+    zIndex = '23',
+  ): void {
+    const map = mapRef.current;
+    if (!map || !hasReconciledClustersRef.current || isReducedMotionPreferred()) return;
+    if (clusterGhostMarkersRef.current.size >= 24) return;
+    const dLng = targetLng - fromLng;
+    const dLat = targetLat - fromLat;
+    if (Math.abs(dLng) > 2 || Math.abs(dLat) > 2) return;
+
+    const ghostEl = createClusterGhostElement(sourceEl);
+    ghostEl.style.zIndex = zIndex;
+    const marker = new maplibregl.Marker({ element: ghostEl, anchor: 'center' })
+      .setLngLat([fromLng, fromLat])
+      .addTo(map);
+
+    const ghostRecord: {
+      marker: maplibregl.Marker;
+      frameId: number | null;
+      timeoutId: number | null;
+    } = { marker, frameId: null, timeoutId: null };
+    clusterGhostMarkersRef.current.add(ghostRecord);
+
+    const durationMs = 200;
+    const startedAt = performance.now();
+    const hasDelta = Math.abs(dLng) >= 1e-7 || Math.abs(dLat) >= 1e-7;
+
+    if (hasDelta) {
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startedAt) / durationMs);
+        const eased = 1 - Math.pow(1 - t, 3);
+        marker.setLngLat([fromLng + dLng * eased, fromLat + dLat * eased]);
+        if (t < 1 && clusterGhostMarkersRef.current.has(ghostRecord)) {
+          ghostRecord.frameId = requestAnimationFrame(step);
+        } else {
+          ghostRecord.frameId = null;
+        }
+      };
+      ghostRecord.frameId = requestAnimationFrame(step);
+    }
+
+    ghostRecord.timeoutId = window.setTimeout(() => {
+      if (ghostRecord.frameId !== null) {
+        cancelAnimationFrame(ghostRecord.frameId);
+        ghostRecord.frameId = null;
+      }
+      marker.remove();
+      clusterGhostMarkersRef.current.delete(ghostRecord);
+    }, durationMs + 30);
+  }
+
   function glideMarker(key: string, marker: maplibregl.Marker, targetLng: number, targetLat: number) {
     const frames = markerAnimFramesRef.current;
     const prevFrame = frames.get(key);
@@ -1276,10 +1453,7 @@ export function MapCanvas({
       frames.delete(key);
     }
 
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
+    if (isReducedMotionPreferred()) {
       marker.setLngLat([targetLng, targetLat]);
       return;
     }
@@ -1315,13 +1489,51 @@ export function MapCanvas({
     frames.set(key, requestAnimationFrame(step));
   }
 
+  function closeAllMarkerPopups(): void {
+    clusterPopupRef.current?.remove();
+    clusterPopupRef.current = null;
+    for (const entry of markersRef.current.values()) {
+      entry.marker.getPopup()?.remove();
+    }
+    for (const entry of placeMarkersRef.current.values()) {
+      entry.marker.getPopup()?.remove();
+    }
+    selfMarkerRef.current?.getPopup()?.remove();
+  }
+
+  function measureUiObstacles(): ScreenRect[] {
+    const container = containerRef.current;
+    if (!container || typeof document === 'undefined') return [];
+    const baseRect = container.getBoundingClientRect();
+    const obstacles: ScreenRect[] = [];
+    const nodes = document.querySelectorAll<HTMLElement>('[data-lo-ui-obstacle]');
+    for (const node of nodes) {
+      const style = window.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        continue;
+      }
+      const r = node.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      obstacles.push({
+        left: r.left - baseRect.left - 8,
+        top: r.top - baseRect.top - 8,
+        right: r.right - baseRect.left + 8,
+        bottom: r.bottom - baseRect.top + 8,
+      });
+    }
+    return obstacles;
+  }
+
   function closeOpenCluster(): void {
     autoRevealKeyRef.current = null;
     if (!openClusterRef.current) return;
     openClusterRef.current = null;
+    openClusterAnchorRef.current = null;
+    openClusterViewSigRef.current = null;
     setOpenClusterView(null);
     reconcileClustersRef.current();
   }
+  closeOpenClusterRef.current = closeOpenCluster;
 
   function handleBackCamera(): void {
     const map = mapRef.current;
@@ -1462,8 +1674,11 @@ export function MapCanvas({
     autoRevealKeyRef.current = null;
     if (openClusterRef.current?.clusterId === cluster.clusterId) {
       openClusterRef.current = null;
+      openClusterAnchorRef.current = null;
+      openClusterViewSigRef.current = null;
       setOpenClusterView(null);
     } else {
+      closeAllMarkerPopups();
       openClusterRef.current = {
         clusterId: cluster.clusterId,
         memberKeys: new Set(cluster.items.map((item) => item.key)),
@@ -1535,6 +1750,55 @@ export function MapCanvas({
       markerAnimFramesRef.current.delete(userId);
     }
   }
+
+  const syncOpenPopoverPosition = useCallback((): void => {
+    const map = mapRef.current;
+    const meta = openClusterAnchorRef.current;
+    const el = openPopoverElRef.current;
+    const size = containerSizeRef.current;
+    if (!map || !meta || size.width <= 0 || size.height <= 0) return;
+
+    const projected = map.project([meta.lng, meta.lat]);
+    if (!isPointInViewport({ x: projected.x, y: projected.y }, size, 0)) {
+      closeOpenClusterRef.current();
+      return;
+    }
+
+    if (!el || size.width < 640) return;
+
+    const pos = computeAnchoredPopoverPosition(
+      { x: projected.x, y: projected.y },
+      size,
+      { width: meta.width, height: meta.height },
+      {
+        pillGapX: Math.max(44, Math.round(meta.pillHalfWidth) + 12),
+        pillGapY: 30,
+        edgeMargin: 16,
+        topSafeMargin: 16,
+        bottomSafeMargin: 82,
+        preferredSide: meta.side ?? undefined,
+        obstacles: meta.obstacles,
+        round: false,
+      },
+    );
+    meta.side = pos.side;
+    el.style.transform = `translate3d(${pos.left}px, ${pos.top}px, 0)`;
+  }, []);
+
+  const handlePopoverLayout = useCallback(
+    (size: { width: number; height: number }): void => {
+      const meta = openClusterAnchorRef.current;
+      if (!meta) return;
+      meta.width = size.width;
+      meta.height = size.height;
+      // Only re-score side on initial open so collapsing a section keeps the popover anchored on the same side.
+      if (meta.side === null) {
+        meta.obstacles = measureUiObstacles();
+      }
+      syncOpenPopoverPosition();
+    },
+    [syncOpenPopoverPosition],
+  );
 
   function reconcileClusters(): void {
     const map = mapRef.current;
@@ -1635,6 +1899,7 @@ export function MapCanvas({
     }
     openClusterRef.current = plan.nextOpenState;
 
+    const prevClusteredKeys = clusteredKeysRef.current;
     const nextClusteredKeys = new Set<string>();
     for (const group of clusters) {
       if (group.isCluster) {
@@ -1686,7 +1951,7 @@ export function MapCanvas({
       }
     }
 
-    // 2. Hide clustered items cleanly so only the compact stack pill shows
+    // 2. Hide clustered items cleanly and glide newly-absorbed markers into their cluster pill
     for (const group of plan.collapsedClusters) {
       for (const item of group.items) {
         if (item.kind === 'member') {
@@ -1699,32 +1964,127 @@ export function MapCanvas({
           bundle.videoEl.pause();
         }
         const el = bundle.marker.getElement();
+        if (
+          hasReconciledClustersRef.current &&
+          !prevClusteredKeys.has(item.key) &&
+          el.style.display !== 'none'
+        ) {
+          spawnClusterGhost(
+            el,
+            item.longitude,
+            item.latitude,
+            group.anchorLongitude,
+            group.anchorLatitude,
+            '22',
+          );
+        }
         el.style.display = 'none';
       }
     }
 
-    // 3. Sync cluster stack pills (click-to-zoom or click-to-toggle Popover/Card Strip)
-    const activeClusterIds = new Set<string>();
+    // 3. Sync cluster stack pills with in-place reuse, smooth anchor glide, and count bump
+    const prevEntries = clusterMarkersRef.current;
+    type ClusterMarkerEntry =
+      typeof prevEntries extends Map<string, infer V> ? V : never;
+    const reusedEntries = new Set<ClusterMarkerEntry>();
+    const nextEntries = new Map<string, ClusterMarkerEntry>();
     const openClusterId = plan.openCluster?.clusterId ?? null;
     const currentZoom = map.getZoom();
     let openClusterHeading = plan.openCluster?.summary.primaryLabel ?? '';
 
-    for (const group of plan.collapsedClusters) {
-      activeClusterIds.add(group.clusterId);
+    const preparedGroups = plan.collapsedClusters.map((group) => {
       const isOpen = openClusterId === group.clusterId;
       const smartLabel = resolveSmartClusterLabel(map, group, currentZoom);
       if (isOpen) {
         openClusterHeading = smartLabel.heading;
       }
-      const sig = `pill|${group.clusterId}|${isOpen ? '1' : '0'}|${smartLabel.label}|${group.summary.extraCount}|${group.summary.previewItems.map((p) => `${p.key}:${p.previewAvatarUrl ?? ''}:${p.previewColor ?? ''}`).join(',')}`;
+      const previewSig = getClusterPreviewSignature(group);
+      const sig = `pill|${group.clusterId}|${isOpen ? '1' : '0'}|${smartLabel.label}|${group.summary.extraCount}|${previewSig}`;
+      return { group, isOpen, smartLabel, previewSig, sig };
+    });
 
-      const existing = clusterMarkersRef.current.get(group.clusterId);
-      if (existing && existing.signature === sig) {
-        existing.marker.setLngLat([group.anchorLongitude, group.anchorLatitude]);
+    // Pass A: keep exact clusterId matches in place first
+    const unmatchedPrepared: typeof preparedGroups = [];
+    for (const prepared of preparedGroups) {
+      const { group, isOpen, smartLabel, previewSig, sig } = prepared;
+      const exact = prevEntries.get(group.clusterId);
+      if (!exact) {
+        unmatchedPrepared.push(prepared);
         continue;
       }
+      reusedEntries.add(exact);
+      if (exact.signature !== sig) {
+        const countChanged = exact.totalCount !== group.summary.totalCount;
+        const morphed = updateCollapsedClusterElement(
+          exact.element,
+          group,
+          {
+            isOpen,
+            displayLabel: smartLabel.label,
+            onClick: (target) => {
+              handleClusterPillClick(target);
+            },
+          },
+          { bump: countChanged },
+        );
+        if (morphed) {
+          exact.signature = sig;
+          exact.previewSig = previewSig;
+          exact.totalCount = group.summary.totalCount;
+          exact.memberKeys = new Set(group.items.map((item) => item.key));
+        }
+      }
+      glideClusterEntry(exact, group.anchorLongitude, group.anchorLatitude, {
+        immediate: isOpen,
+      });
+      nextEntries.set(group.clusterId, exact);
+    }
 
-      existing?.marker.remove();
+    // Pass B: reuse unmatched old pills with the largest member overlap so merges glide smoothly
+    for (const prepared of unmatchedPrepared) {
+      const { group, isOpen, smartLabel, previewSig, sig } = prepared;
+      const availablePrev: ClusterMarkerEntry[] = [];
+      for (const candidate of prevEntries.values()) {
+        if (!reusedEntries.has(candidate)) {
+          availablePrev.push(candidate);
+        }
+      }
+      const matched = matchReusableClusterEntry(group, availablePrev);
+      if (matched) {
+        reusedEntries.add(matched);
+        const countChanged = matched.totalCount !== group.summary.totalCount;
+        const morphed = updateCollapsedClusterElement(
+          matched.element,
+          group,
+          {
+            isOpen,
+            displayLabel: smartLabel.label,
+            onClick: (target) => {
+              handleClusterPillClick(target);
+            },
+          },
+          { bump: countChanged },
+        );
+        if (morphed) {
+          matched.clusterId = group.clusterId;
+          matched.signature = sig;
+          matched.previewSig = previewSig;
+          matched.totalCount = group.summary.totalCount;
+          matched.memberKeys = new Set(group.items.map((item) => item.key));
+          glideClusterEntry(matched, group.anchorLongitude, group.anchorLatitude, {
+            immediate: isOpen,
+            durationMs: 220,
+          });
+          nextEntries.set(group.clusterId, matched);
+          continue;
+        }
+        if (matched.glideFrame !== null) {
+          cancelAnimationFrame(matched.glideFrame);
+          matched.glideFrame = null;
+        }
+        matched.marker.remove();
+      }
+
       const overlayEl = createCollapsedClusterElement(group, {
         isOpen,
         displayLabel: smartLabel.label,
@@ -1732,41 +2092,99 @@ export function MapCanvas({
           handleClusterPillClick(target);
         },
       });
-
       const marker = new maplibregl.Marker({ element: overlayEl, anchor: 'center' })
         .setLngLat([group.anchorLongitude, group.anchorLatitude])
         .addTo(map);
-      clusterMarkersRef.current.set(group.clusterId, { marker, signature: sig });
+      nextEntries.set(group.clusterId, {
+        clusterId: group.clusterId,
+        marker,
+        element: overlayEl,
+        signature: sig,
+        previewSig,
+        memberKeys: new Set(group.items.map((item) => item.key)),
+        totalCount: group.summary.totalCount,
+        lng: group.anchorLongitude,
+        lat: group.anchorLatitude,
+        glideFrame: null,
+      });
     }
 
-    for (const [cid, entry] of clusterMarkersRef.current.entries()) {
-      if (!activeClusterIds.has(cid)) {
-        entry.marker.remove();
-        clusterMarkersRef.current.delete(cid);
+    // Pass C: smoothly absorb remaining old pills into the cluster that took over their members
+    for (const entry of prevEntries.values()) {
+      if (reusedEntries.has(entry)) continue;
+      if (entry.glideFrame !== null) {
+        cancelAnimationFrame(entry.glideFrame);
+        entry.glideFrame = null;
       }
+      if (hasReconciledClustersRef.current) {
+        const absorber = matchReusableClusterEntry(
+          {
+            items: Array.from(entry.memberKeys).map((key) => ({ key })),
+            summary: { totalCount: entry.totalCount },
+          } as Pick<MapClusterGroup, 'items' | 'summary'>,
+          Array.from(nextEntries.values()),
+        );
+        if (absorber) {
+          const cur = entry.marker.getLngLat();
+          spawnClusterGhost(entry.element, cur.lng, cur.lat, absorber.lng, absorber.lat, '23');
+        }
+      }
+      entry.marker.remove();
     }
 
-    // 4. Sync persistent ClusterOverlay anchor point & metadata
+    clusterMarkersRef.current = nextEntries;
+    hasReconciledClustersRef.current = true;
+
+    // 4. Sync persistent ClusterOverlay anchor point & metadata without re-rendering React on pan frames
     if (plan.openCluster) {
       const projectedAnchor = map.project([
         plan.openCluster.anchorLongitude,
         plan.openCluster.anchorLatitude,
       ]);
+      const prevMeta = openClusterAnchorRef.current;
+      const sameCluster = prevMeta?.clusterId === plan.openCluster.clusterId;
       const pillEl = clusterMarkersRef.current
         .get(plan.openCluster.clusterId)
         ?.marker.getElement()
         .querySelector<HTMLElement>('[data-lo-cluster-pill]');
       const measuredHalfWidth = pillEl
         ? Math.max(44, Math.round(pillEl.getBoundingClientRect().width / 2))
-        : 88;
-      setOpenClusterView({
-        cluster: plan.openCluster,
-        heading: openClusterHeading,
-        anchorPoint: { x: projectedAnchor.x, y: projectedAnchor.y },
+        : sameCluster
+          ? prevMeta.pillHalfWidth
+          : 88;
+      openClusterAnchorRef.current = {
+        clusterId: plan.openCluster.clusterId,
+        lng: plan.openCluster.anchorLongitude,
+        lat: plan.openCluster.anchorLatitude,
         pillHalfWidth: measuredHalfWidth,
-        metaMap,
-      });
+        width: sameCluster ? prevMeta.width : 272,
+        height: sameCluster ? prevMeta.height : 220,
+        side: sameCluster ? prevMeta.side : null,
+        obstacles: sameCluster ? prevMeta.obstacles : measureUiObstacles(),
+      };
+
+      const viewSig = `${plan.openCluster.clusterId}|${openClusterHeading}|${plan.openCluster.items
+        .map((item) => {
+          const m = metaMap.get(item.key);
+          return `${item.key}:${item.label}:${m?.subtitle ?? ''}:${m?.badge ?? ''}:${m?.avatarUrl ?? ''}:${m?.accentColor ?? ''}`;
+        })
+        .join(';')}`;
+
+      if (viewSig !== openClusterViewSigRef.current) {
+        openClusterViewSigRef.current = viewSig;
+        setOpenClusterView({
+          cluster: plan.openCluster,
+          heading: openClusterHeading,
+          anchorPoint: { x: projectedAnchor.x, y: projectedAnchor.y },
+          pillHalfWidth: measuredHalfWidth,
+          metaMap,
+        });
+      } else {
+        syncOpenPopoverPosition();
+      }
     } else {
+      openClusterAnchorRef.current = null;
+      openClusterViewSigRef.current = null;
       setOpenClusterView((prev) => (prev ? null : prev));
     }
 
@@ -1861,14 +2279,20 @@ export function MapCanvas({
     map.on('load', initializeStyledLayers);
     map.on('rotate', () => {
       onBearingChangeRef.current?.(map.getBearing());
+      syncOpenPopoverPosition();
       scheduleReconcile();
     });
     map.on('move', () => {
       if (openClusterRef.current) {
-        scheduleReconcile();
+        syncOpenPopoverPosition();
       }
     });
-    map.on('zoom', scheduleReconcile);
+    map.on('zoom', () => {
+      if (openClusterRef.current) {
+        syncOpenPopoverPosition();
+      }
+      scheduleReconcile();
+    });
     map.on('moveend', () => {
       emitViewport();
       reconcileClustersRef.current();
@@ -1954,11 +2378,13 @@ export function MapCanvas({
     const syncContainerSize = () => {
       const el = containerRef.current;
       if (!el) return;
+      containerSizeRef.current = { width: el.clientWidth, height: el.clientHeight };
       setContainerSize((prev) =>
         prev.width === el.clientWidth && prev.height === el.clientHeight
           ? prev
           : { width: el.clientWidth, height: el.clientHeight },
       );
+      syncOpenPopoverPosition();
     };
     syncContainerSize();
 
@@ -2007,9 +2433,20 @@ export function MapCanvas({
       }
       videoMarkersRef.current.clear();
       for (const entry of clusterMarkersRef.current.values()) {
+        if (entry.glideFrame !== null) {
+          cancelAnimationFrame(entry.glideFrame);
+          entry.glideFrame = null;
+        }
         entry.marker.remove();
       }
       clusterMarkersRef.current.clear();
+      for (const ghost of clusterGhostMarkersRef.current) {
+        if (ghost.frameId !== null) cancelAnimationFrame(ghost.frameId);
+        if (ghost.timeoutId !== null) clearTimeout(ghost.timeoutId);
+        ghost.marker.remove();
+      }
+      clusterGhostMarkersRef.current.clear();
+      hasReconciledClustersRef.current = false;
       clusterPopupRef.current?.remove();
       clusterPopupRef.current = null;
       openClusterRef.current = null;
@@ -2124,6 +2561,7 @@ export function MapCanvas({
 
         const popup = new maplibregl.Popup({ offset: 18 }).setHTML(buildMemberPopupHtml(loc));
         popup.on('open', () => {
+          closeOpenClusterRef.current();
           const latest = markersRef.current.get(loc.userId)?.loc ?? loc;
           popup.setHTML(buildMemberPopupHtml(latest));
         });
@@ -2365,6 +2803,7 @@ export function MapCanvas({
 
     const selfPopup = new maplibregl.Popup({ offset: 18 }).setHTML(buildSelfPopupHtml(selfLocation));
     selfPopup.on('open', () => {
+      closeOpenClusterRef.current();
       if (selfLocationRef.current) {
         selfPopup.setHTML(buildSelfPopupHtml(selfLocationRef.current));
       }
@@ -2458,9 +2897,13 @@ export function MapCanvas({
         innerWrap.append(label, dot);
         el.appendChild(innerWrap);
 
+        const placePopup = new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml);
+        placePopup.on('open', () => {
+          closeOpenClusterRef.current();
+        });
         const marker = new maplibregl.Marker({ element: el })
           .setLngLat([place.longitude, place.latitude])
-          .setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(popupHtml))
+          .setPopup(placePopup)
           .addTo(map);
         placeMarkersRef.current.set(place.id, { marker, place, color: targetColor });
       }
@@ -3427,6 +3870,8 @@ export function MapCanvas({
         onBackCamera={handleBackCamera}
         onSelectItem={handleSelectClusterItem}
         onCloseCluster={closeOpenCluster}
+        popoverRef={openPopoverElRef}
+        onPopoverLayout={handlePopoverLayout}
       />
       {webglError ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">

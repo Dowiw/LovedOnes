@@ -10,11 +10,14 @@ import {
   formatZoomBreadcrumbLabel,
   getPreferredGeoKindsForZoom,
   groupClusterItemsBySection,
+  isPointInViewport,
+  matchReusableClusterEntry,
   normalizeProtomapsPlaceKind,
   pickZoomAwareClusterLabel,
   resolveOpenCluster,
   selectBalancedClusterPreview,
   shouldZoomToSpreadCluster,
+  updateCollapsedClusterElement,
 } from '../lib/mapClusterDom';
 
 function makeItem(
@@ -126,7 +129,7 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
     expect(closed.singletons).toHaveLength(2);
   });
 
-  it('positions desktop anchored popovers safely within the viewport and flips left near the right edge', () => {
+  it('computes unclamped 4-way popover placement avoiding obstacles and allowing least overlap when boxed in', () => {
     const rightSide = computeAnchoredPopoverPosition(
       { x: 240, y: 300 },
       { width: 1200, height: 800 },
@@ -135,15 +138,72 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
     expect(rightSide.side).toBe('right');
     expect(rightSide.left).toBe(266);
 
+    // Near right edge with vertical room: flips left cleanly
     const flippedLeft = computeAnchoredPopoverPosition(
-      { x: 1080, y: 740 },
+      { x: 1080, y: 400 },
       { width: 1200, height: 800 },
       { width: 272, height: 220 },
       { pillGapX: 30, edgeMargin: 16, topSafeMargin: 16, bottomSafeMargin: 82 },
     );
     expect(flippedLeft.side).toBe('left');
     expect(flippedLeft.left).toBe(1080 - 30 - 272);
-    expect(flippedLeft.top).toBe(800 - 220 - 82);
+    expect(flippedLeft.top).toBe(400 - 220 * 0.4);
+
+    // Near bottom edge too: picks least-overflow placement (above) without clamping
+    const nearBottom = computeAnchoredPopoverPosition(
+      { x: 1080, y: 740 },
+      { width: 1200, height: 800 },
+      { width: 272, height: 220 },
+      { pillGapX: 30, pillGapY: 30, edgeMargin: 16, topSafeMargin: 16, bottomSafeMargin: 82 },
+    );
+    expect(nearBottom.side).toBe('above');
+    expect(nearBottom.top).toBe(740 - 30 - 220);
+
+    // Obstacle blocking right, left, and below picks clear above
+    const pickedAbove = computeAnchoredPopoverPosition(
+      { x: 500, y: 400 },
+      { width: 1200, height: 800 },
+      { width: 272, height: 220 },
+      {
+        pillGapX: 30,
+        pillGapY: 28,
+        obstacles: [
+          { left: 530, top: 380, right: 860, bottom: 680 },
+          { left: 140, top: 380, right: 470, bottom: 680 },
+          { left: 300, top: 430, right: 700, bottom: 700 },
+        ],
+      },
+    );
+    expect(pickedAbove.side).toBe('above');
+
+    // All 4 blocked: still returns a valid placement (lowest overlap penalty)
+    const boxedIn = computeAnchoredPopoverPosition(
+      { x: 500, y: 400 },
+      { width: 1000, height: 800 },
+      { width: 272, height: 220 },
+      {
+        pillGapX: 30,
+        pillGapY: 28,
+        obstacles: [{ left: 0, top: 0, right: 1000, bottom: 800 }],
+      },
+    );
+    expect(['right', 'left', 'above', 'below']).toContain(boxedIn.side);
+
+    // Locked preferredSide stays unclamped on exact subpixel coordinates while panning
+    const lockedLeft = computeAnchoredPopoverPosition(
+      { x: 100.4, y: 300.25 },
+      { width: 1200, height: 800 },
+      { width: 272, height: 220 },
+      { pillGapX: 30, edgeMargin: 16, preferredSide: 'left', round: false },
+    );
+    expect(lockedLeft.side).toBe('left');
+    expect(lockedLeft.left).toBeCloseTo(100.4 - 30 - 272, 4);
+    expect(lockedLeft.top).toBeCloseTo(300.25 - 220 * 0.4, 4);
+
+    // Viewport exit detection for auto-close
+    expect(isPointInViewport({ x: 50, y: 50 }, { width: 1000, height: 800 })).toBe(true);
+    expect(isPointInViewport({ x: -1, y: 50 }, { width: 1000, height: 800 })).toBe(false);
+    expect(isPointInViewport({ x: 1001, y: 50 }, { width: 1000, height: 800 })).toBe(false);
   });
 
   it('never places CSS `relative` or transform-animating classes on root MapLibre pill elements', () => {
@@ -193,6 +253,137 @@ describe('mapClusterDom Zoom-to-Spread & grouped Popover/Card Strip helpers', ()
       expect(classes).not.toContain('relative');
       expect(classes).not.toContain('lo-cluster-pill-in');
       expect(pillRoot.style.zIndex).toBe('36');
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = origDocument;
+    }
+  });
+
+  it('reuses the best overlapping cluster pill in place and updates its label, badge, and click payload', () => {
+    const baseCluster = computeScreenSpaceClusters([
+      makeItem({ key: 'member:ben', kind: 'member', label: 'ben', screen: { x: 400, y: 300 } }),
+      makeItem({ key: 'video:v1', kind: 'video', label: 'Park walk', screen: { x: 406, y: 302 } }),
+    ])[0];
+    const mergedCluster = computeScreenSpaceClusters([
+      makeItem({ key: 'member:ben', kind: 'member', label: 'ben', screen: { x: 400, y: 300 } }),
+      makeItem({ key: 'video:v1', kind: 'video', label: 'Park walk', screen: { x: 406, y: 302 } }),
+      makeItem({ key: 'place:office', kind: 'place', label: 'Downtown Office', screen: { x: 412, y: 308 } }),
+    ])[0];
+
+    const matched = matchReusableClusterEntry(mergedCluster, [
+      {
+        clusterId: 'other',
+        memberKeys: new Set(['place:office']),
+        totalCount: 1,
+      },
+      {
+        clusterId: baseCluster.clusterId,
+        memberKeys: new Set(['member:ben', 'video:v1']),
+        totalCount: 2,
+      },
+    ]);
+    expect(matched?.clusterId).toBe(baseCluster.clusterId);
+    expect(
+      matchReusableClusterEntry(mergedCluster, [
+        { clusterId: 'disjoint', memberKeys: new Set(['member:zoe']), totalCount: 1 },
+      ]),
+    ).toBeNull();
+
+    const makeEl = (tag: string) => {
+      const classSet = new Set<string>();
+      const el = {
+        tagName: tag.toUpperCase(),
+        _className: '',
+        get className() {
+          return this._className;
+        },
+        set className(val: string) {
+          this._className = val;
+          classSet.clear();
+          for (const token of val.split(/\s+/)) {
+            if (token) classSet.add(token);
+          }
+        },
+        classList: {
+          add(...tokens: string[]) {
+            for (const t of tokens) classSet.add(t);
+            el._className = Array.from(classSet).join(' ');
+          },
+          remove(...tokens: string[]) {
+            for (const t of tokens) classSet.delete(t);
+            el._className = Array.from(classSet).join(' ');
+          },
+          contains(token: string) {
+            return classSet.has(token);
+          },
+        },
+        offsetWidth: 120,
+        style: {} as Record<string, string>,
+        attrs: {} as Record<string, string>,
+        children: [] as unknown[],
+        listeners: {} as Record<string, Array<(ev: { stopPropagation: () => void }) => void>>,
+        type: '',
+        title: '',
+        textContent: '',
+        innerHTML: '',
+        src: '',
+        alt: '',
+        onerror: null as (() => void) | null,
+        setAttribute(k: string, v: string) {
+          this.attrs[k] = v;
+        },
+        append(...nodes: unknown[]) {
+          this.children.push(...nodes);
+        },
+        appendChild(node: unknown) {
+          this.children.push(node);
+        },
+        replaceChildren(...nodes: unknown[]) {
+          this.children = [...nodes];
+        },
+        addEventListener(type: string, fn: (ev: { stopPropagation: () => void }) => void) {
+          this.listeners[type] = [...(this.listeners[type] ?? []), fn];
+        },
+      };
+      return el;
+    };
+
+    const origDocument = globalThis.document;
+    try {
+      (globalThis as unknown as { document: unknown }).document = { createElement: makeEl };
+      const clickedIds: string[] = [];
+      const pillRoot = createCollapsedClusterElement(baseCluster, {
+        isOpen: false,
+        displayLabel: 'Berlin',
+        onClick: (c) => clickedIds.push(c.clusterId),
+      });
+
+      const updated = updateCollapsedClusterElement(
+        pillRoot,
+        mergedCluster,
+        {
+          isOpen: true,
+          displayLabel: 'Berlin',
+          onClick: (c) => clickedIds.push(c.clusterId),
+        },
+        { bump: true },
+      );
+
+      expect(updated).toBe(true);
+      const rootClasses = pillRoot.className.split(/\s+/);
+      expect(rootClasses).not.toContain('relative');
+      expect(rootClasses).not.toContain('lo-cluster-pill-bump');
+      expect(pillRoot.style.zIndex).toBe('36');
+
+      const btn = (pillRoot as unknown as { children: Array<ReturnType<typeof makeEl>> }).children[0];
+      expect(btn.attrs['aria-expanded']).toBe('true');
+      expect(btn.attrs['aria-label']).toBe('Berlin and 2 nearby items');
+      expect(btn.classList.contains('lo-cluster-pill-in')).toBe(false);
+      expect(btn.classList.contains('lo-cluster-pill-bump')).toBe(true);
+      expect(btn.children[1]).toMatchObject({ textContent: 'Berlin' });
+      expect(btn.children[2]).toMatchObject({ textContent: '+2' });
+
+      btn.listeners.click?.[0]?.({ stopPropagation: () => {} });
+      expect(clickedIds).toEqual([mergedCluster.clusterId]);
     } finally {
       (globalThis as unknown as { document: unknown }).document = origDocument;
     }

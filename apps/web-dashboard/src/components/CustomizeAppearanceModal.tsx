@@ -611,6 +611,39 @@ export function CustomizeAppearanceModal({
               </div>
             )}
 
+            {/* Map Opacity Control */}
+            <div className="space-y-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/60">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Map Opacity
+                  </div>
+                  <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                    Fade base map while keeping pins &amp; labels crisp
+                  </div>
+                </div>
+                <span className="font-mono text-[11px] font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">
+                  {Math.round(customization.visualStyle.mapOpacity ?? 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                step={5}
+                aria-label="Map opacity"
+                value={customization.visualStyle.mapOpacity ?? 100}
+                onChange={(e) => {
+                  const mapOpacity = Number(e.target.value);
+                  onUpdate((prev) => ({
+                    ...prev,
+                    visualStyle: { ...prev.visualStyle, mapOpacity },
+                  }));
+                }}
+                className="h-1.5 w-full cursor-pointer"
+              />
+            </div>
+
             {/* Progressive Disclosure: Visual Style & Comfort */}
             <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800">
               <button

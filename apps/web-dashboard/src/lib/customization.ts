@@ -87,6 +87,10 @@ export function applyDocumentCustomization(
   style.setProperty('--lo-radius-control', `${tokens.cornerPx.control}px`);
   style.setProperty('--lo-radius-pill', `${tokens.cornerPx.pill}px`);
   style.setProperty('--lo-blur-px', prefs.visualStyle.glassBlur ? '20px' : '0px');
+  style.setProperty(
+    '--lo-map-opacity',
+    String(Math.min(100, Math.max(20, prefs.visualStyle.mapOpacity ?? 100)) / 100),
+  );
 
   root.dataset.loCustomTheme = tokens.isDefaultMonochrome ? 'off' : 'on';
   root.dataset.loSurfaceWash = prefs.surfaceWash;

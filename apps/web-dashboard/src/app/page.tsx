@@ -3627,7 +3627,10 @@ export default function HomePage() {
         aria-hidden={isTimelapseFocus}
         className={`pointer-events-none absolute left-[calc(0.75rem+var(--lo-safe-left,0px))] top-[calc(0.75rem+var(--lo-safe-top,0px))] z-20 flex max-w-[calc(100vw-1.5rem-var(--lo-safe-left,0px)-var(--lo-safe-right,0px))] flex-col gap-2.5 transition-all duration-300 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:top-[calc(1rem+var(--lo-safe-top,0px))] sm:w-[276px] md:w-[304px] lg:w-[316px] ${focusFadeClass}`}
       >
-        <div className="lo-float-in pointer-events-auto flex items-center justify-between gap-1.5 rounded-xl border border-zinc-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(9,9,11,0.08)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+        <div
+          data-lo-ui-obstacle="1"
+          className="lo-float-in pointer-events-auto flex items-center justify-between gap-1.5 rounded-xl border border-zinc-200/80 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(9,9,11,0.08)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95"
+        >
           <button
             type="button"
             onClick={() => {
@@ -4472,7 +4475,10 @@ export default function HomePage() {
           rightOpen ? 'z-30' : 'z-20'
         } ${focusFadeClass}`}
       >
-        <div className="lo-float-in pointer-events-auto hidden items-center sm:flex">
+        <div
+          data-lo-ui-obstacle="1"
+          className="lo-float-in pointer-events-auto hidden items-center sm:flex"
+        >
           <button
             type="button"
             onClick={() => {
@@ -4501,7 +4507,10 @@ export default function HomePage() {
         </div>
 
         {rightOpen && (
-          <div className="lo-float-in pointer-events-auto flex max-h-[min(56dvh,calc(var(--lo-app-height,100dvh)-9.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)))] w-full flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white/95 shadow-[0_16px_44px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:max-h-[min(calc(var(--lo-app-height,100dvh)-5.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)),max(13rem,calc(var(--lo-app-height,100dvh)-18rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))))]">
+          <div
+            data-lo-ui-obstacle="1"
+            className="lo-float-in pointer-events-auto flex max-h-[min(56dvh,calc(var(--lo-app-height,100dvh)-9.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)))] w-full flex-col overflow-hidden rounded-xl border border-zinc-200/80 bg-white/95 shadow-[0_16px_44px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:max-h-[min(calc(var(--lo-app-height,100dvh)-5.5rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px)),max(13rem,calc(var(--lo-app-height,100dvh)-18rem-var(--lo-safe-top,0px)-var(--lo-safe-bottom,0px))))]"
+          >
             {/* Segmented Pill Tabs */}
             <div className="border-b border-zinc-100 p-2 dark:border-zinc-800">
               <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-100 p-1 text-[11px] font-semibold dark:bg-zinc-800">
@@ -5259,7 +5268,10 @@ export default function HomePage() {
           isTimelapseFocus ? 'translate-y-4 opacity-0 pointer-events-none [&_*]:!pointer-events-none' : ''
         }`}
       >
-        <div className="lo-float-in flex items-center gap-0.5 rounded-xl border border-zinc-200/80 bg-white/95 p-1 text-[11px] font-semibold shadow-[0_8px_28px_rgba(9,9,11,0.1)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:gap-1 sm:text-xs">
+        <div
+          data-lo-ui-obstacle="1"
+          className="lo-float-in flex items-center gap-0.5 rounded-xl border border-zinc-200/80 bg-white/95 p-1 text-[11px] font-semibold shadow-[0_8px_28px_rgba(9,9,11,0.1)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:gap-1 sm:text-xs"
+        >
           {(
             [
               ['live', 'Live', MapPin],
@@ -5582,7 +5594,10 @@ export default function HomePage() {
         } ${focusFadeClass}`}
       >
         {desktopMapOptionsOpen && (
-          <div className="lo-float-in pointer-events-auto max-h-[calc(100dvh-7.5rem)] w-[280px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
+          <div
+            data-lo-ui-obstacle="1"
+            className="lo-float-in pointer-events-auto max-h-[calc(100dvh-7.5rem)] w-[280px] space-y-3 overflow-y-auto rounded-xl border border-zinc-200/85 bg-white/95 p-3.5 shadow-[0_14px_40px_rgba(9,9,11,0.14)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95"
+          >
             {desktopControlsView === 'customizations' ? (
               renderQuickCustomizationsSubView('desktop')
             ) : (
@@ -5729,7 +5744,7 @@ export default function HomePage() {
           </div>
         )}
 
-        <div className="pointer-events-auto flex items-end gap-2">
+        <div data-lo-ui-obstacle="1" className="pointer-events-auto flex items-end gap-2">
           {/* Compact Square Map Options Box */}
           <button
             type="button"

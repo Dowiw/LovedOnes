@@ -64,6 +64,7 @@ describe('per-user web customization storage & CSS variable sync', () => {
           density: 'compact',
           glassBlur: false,
           reducedMotion: true,
+          mapOpacity: 75,
         },
       });
 
@@ -78,6 +79,7 @@ describe('per-user web customization storage & CSS variable sync', () => {
       expect(root.dataset.loCustomTheme).toBe('on');
       expect(root.dataset.loCorner).toBe('soft');
       expect(root.dataset.loDensity).toBe('compact');
+      expect(cssProps.get('--lo-map-opacity')).toBe('0.75');
       expect(root.dataset.loGlass).toBe('off');
       expect(root.dataset.loReducedMotion).toBe('on');
 
