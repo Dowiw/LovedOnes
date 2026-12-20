@@ -34,6 +34,12 @@ describe('map theme preference & night mode resolution', () => {
     expect(dark.find((o) => o.layerId === 'earth')?.value).toBe('#111318');
     expect(light.find((o) => o.layerId === 'earth')?.value).toBe('#f3f2ed');
     expect(dark.find((o) => o.layerId === 'lovedones-trails-line')?.value).toBe('#f4f4f5');
+    expect(
+      dark.find((o) => o.layerId === 'pois-food-labels' && o.property === 'icon-opacity')?.value,
+    ).toBeLessThan(0.6);
+    expect(
+      light.find((o) => o.layerId === 'pois-food-labels' && o.property === 'icon-opacity')?.value,
+    ).toBeLessThan(0.6);
   });
 
   it('applies dark class and theme attributes to documentElement and persists preference', () => {

@@ -85,6 +85,7 @@ export const UserCustomizationSchema = z.object({
       density: z.enum(['comfortable', 'compact']).default('comfortable'),
       glassBlur: z.boolean().default(true),
       reducedMotion: z.boolean().default(false),
+      mapOpacity: z.number().min(20).max(100).default(90),
     })
     .default({}),
 });

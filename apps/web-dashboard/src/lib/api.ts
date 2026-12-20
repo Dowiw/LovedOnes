@@ -188,14 +188,22 @@ export function loadSession(): StoredSession | null {
 
 export function saveSession(session: StoredSession | null): void {
   if (typeof window === 'undefined') return;
-  if (!session) {
-    window.localStorage.removeItem(SESSION_STORAGE_KEY);
-  } else {
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore quota or restricted storage errors
   }
-  window.dispatchEvent(
-    new CustomEvent<StoredSession | null>(SESSION_UPDATED_EVENT, { detail: session }),
-  );
+  try {
+    window.dispatchEvent(
+      new CustomEvent<StoredSession | null>(SESSION_UPDATED_EVENT, { detail: session }),
+    );
+  } catch {
+    // Ignore event dispatch errors
+  }
 }
 
 export function formatBytes(bytes: number): string {
@@ -1616,6 +1624,26 @@ export function getChatAttachmentUrl(groupId: string, attachmentId: string): str
 export function getLocationVideoStreamUrl(groupId: string, snippetId: string): string {
   const { realtimeBase } = getServiceBaseUrls();
   return `${realtimeBase}/api/realtime/groups/${encodeURIComponent(groupId)}/location-videos/${encodeURIComponent(snippetId)}/stream`;
+}
+
+export function filterGroupLocationVideos<T extends Pick<LocationVideoSnippet, 'groupIds'>>(
+  snippets: readonly T[],
+  activeGroupId?: string | null,
+): T[] {
+  if (!activeGroupId) return [...snippets];
+  return snippets.filter(
+    (snippet) => snippet.groupIds.length === 0 || snippet.groupIds.includes(activeGroupId),
+  );
+}
+
+export function resolveLocationVideoStreamGroupId(
+  snippet: Pick<LocationVideoSnippet, 'groupIds'>,
+  activeGroupId?: string | null,
+): string | null {
+  if (activeGroupId && snippet.groupIds.includes(activeGroupId)) {
+    return activeGroupId;
+  }
+  return snippet.groupIds[0] ?? null;
 }
 
 export async function apiFetchMediaLimits(accessToken: string): Promise<{

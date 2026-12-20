@@ -8,11 +8,17 @@ export interface MediaReadStreamResult {
   totalBytes: number;
 }
 
+export interface MediaBlobMeta {
+  size: number;
+  mtimeMs: number;
+}
+
 export interface MediaBlobStorage {
   readonly baseDir: string | null;
   put(key: string, data: Uint8Array, contentType: string): Promise<void>;
   read(key: string, start?: number, end?: number): Promise<MediaReadStreamResult | null>;
   statSize(key: string): Promise<number | null>;
+  statMeta?(key: string): Promise<MediaBlobMeta | null>;
   delete(key: string): Promise<void>;
   computeUsageBytes(): Promise<number>;
 }
@@ -64,14 +70,19 @@ export class LocalDiskMediaStorage implements MediaBlobStorage {
     await fs.promises.writeFile(targetPath, data);
   }
 
-  async statSize(key: string): Promise<number | null> {
+  async statMeta(key: string): Promise<MediaBlobMeta | null> {
     const targetPath = this.resolveSafePath(key);
     try {
       const stat = await fs.promises.stat(targetPath);
-      return stat.isFile() ? stat.size : null;
+      return stat.isFile() ? { size: stat.size, mtimeMs: stat.mtimeMs } : null;
     } catch {
       return null;
     }
+  }
+
+  async statSize(key: string): Promise<number | null> {
+    const meta = await this.statMeta(key);
+    return meta ? meta.size : null;
   }
 
   async read(
@@ -230,7 +241,7 @@ export class S3CompatibleMediaStorage implements MediaBlobStorage {
     }
   }
 
-  async statSize(key: string): Promise<number | null> {
+  async statMeta(key: string): Promise<MediaBlobMeta | null> {
     const signed = this.buildSignedHeaders({
       method: 'HEAD',
       key,
@@ -239,7 +250,15 @@ export class S3CompatibleMediaStorage implements MediaBlobStorage {
     const res = await fetch(signed.url, { method: 'HEAD', headers: signed.headers });
     if (!res.ok) return null;
     const len = Number.parseInt(res.headers.get('content-length') ?? '', 10);
-    return Number.isFinite(len) ? len : null;
+    if (!Number.isFinite(len)) return null;
+    const lm = res.headers.get('last-modified');
+    const parsedMtime = lm ? Date.parse(lm) : Number.NaN;
+    return { size: len, mtimeMs: Number.isFinite(parsedMtime) ? parsedMtime : Date.now() };
+  }
+
+  async statSize(key: string): Promise<number | null> {
+    const meta = await this.statMeta(key);
+    return meta ? meta.size : null;
   }
 
   async read(

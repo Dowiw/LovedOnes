@@ -93,9 +93,55 @@ if [ ! -f .env ]; then
   cp .env.example .env
 fi
 
-set -a
-. ./.env
-set +a
+load_dotenv_file() {
+  env_file="${1:-.env}"
+  [ -f "$env_file" ] || return 0
+  while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+    line="$(printf '%s' "$raw_line" | tr -d '\r')"
+    line="${line#"${line%%[! 	]*}"}"
+    case "$line" in
+      ''|'#'*) continue ;;
+      export\ *|export\	*)
+        line="${line#export}"
+        line="${line#"${line%%[! 	]*}"}"
+        ;;
+    esac
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
+    key="${line%%=*}"
+    key="${key%"${key##*[! 	]}"}"
+    val="${line#*=}"
+    val="${val#"${val%%[! 	]*}"}"
+    val="${val%"${val##*[! 	]}"}"
+    case "$val" in
+      \"*\")
+        if [ "${#val}" -ge 2 ]; then
+          val="${val#\"}"
+          val="${val%\"}"
+        fi
+        ;;
+      \'*\')
+        if [ "${#val}" -ge 2 ]; then
+          val="${val#\'}"
+          val="${val%\'}"
+        fi
+        ;;
+    esac
+    case "$key" in
+      [A-Za-z_]*)
+        case "$key" in
+          *[!A-Za-z0-9_]*) continue ;;
+        esac
+        export "${key}=${val}"
+        ;;
+      *) continue ;;
+    esac
+  done < "$env_file"
+}
+
+load_dotenv_file .env
 
 is_port_free() {
   node -e "

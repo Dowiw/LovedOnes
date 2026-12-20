@@ -789,11 +789,12 @@ export function LocationVideoPlayerModal({
 
         <div className="bg-black">
           <video
-            key={snippet.id}
-            src={getLocationVideoStreamUrl(groupId, snippet.id)}
+            key={`${snippet.id}-${snippet.byteSize}`}
+            src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
             controls
             autoPlay
             playsInline
+            onError={() => setError('Unable to play this video clip in your browser.')}
             className="max-h-[65dvh] w-full object-contain"
           />
         </div>

@@ -337,19 +337,38 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       disposition: 'inline' | 'attachment';
     },
   ) => {
-    const totalBytes = await mediaStorage.statSize(params.storageKey);
+    const meta = mediaStorage.statMeta
+      ? await mediaStorage.statMeta(params.storageKey)
+      : null;
+    const totalBytes = meta ? meta.size : await mediaStorage.statSize(params.storageKey);
     if (totalBytes === null) {
       throw new DomainError(404, 'Media file not found');
     }
+    const mtimeMs = meta?.mtimeMs ?? 0;
+    const etag = mtimeMs > 0 ? `"${totalBytes}-${Math.trunc(mtimeMs)}"` : `"${totalBytes}"`;
+    const lastModified = mtimeMs > 0 ? new Date(mtimeMs).toUTCString() : undefined;
+
     const safeName = params.filename.replace(/["\\\r\n]/g, '_');
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', 'private, max-age=3600');
+    reply.header('Cache-Control', 'private, max-age=3600, no-transform');
     reply.header('Accept-Ranges', 'bytes');
+    reply.header('ETag', etag);
+    if (lastModified) {
+      reply.header('Last-Modified', lastModified);
+    }
     reply.header('Content-Type', params.mimeType);
     reply.header('Content-Disposition', `${params.disposition}; filename="${safeName}"`);
 
+    const ifRange =
+      typeof request.headers['if-range'] === 'string' ? request.headers['if-range'].trim() : undefined;
+    const rangeAllowed =
+      !ifRange ||
+      ifRange === etag ||
+      ifRange === `W/${etag}` ||
+      (lastModified !== undefined && ifRange === lastModified);
+
     const rangeHeader =
-      typeof request.headers.range === 'string' ? request.headers.range : undefined;
+      rangeAllowed && typeof request.headers.range === 'string' ? request.headers.range : undefined;
     const parsedRange = parseHttpByteRange(rangeHeader, totalBytes);
     if (parsedRange?.status === 'unsatisfiable') {
       reply.header('Content-Range', `bytes */${totalBytes}`);

@@ -249,21 +249,23 @@
           "ice-cream",
           "restaurant"
         ],
-        "icon-size": 0.78,
+        "icon-size": 0.64,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 6,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-Medium"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 14.5, 10, 17, 11.5],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 14.5, 9.5, 17, 11],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 4
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#9a5828",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.6
+        "icon-opacity": 0.5,
+        "text-opacity": 0.7,
+        "text-color": "#856d5c",
+        "text-halo-color": "rgba(243, 242, 237, 0.72)",
+        "text-halo-width": 1.2
       }
     },
     {
@@ -333,21 +335,23 @@
           "commercial",
           "shop"
         ],
-        "icon-size": 0.78,
+        "icon-size": 0.64,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 6,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-Medium"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 13.8, 10, 17, 12],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 13.8, 9.5, 17, 11],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 4
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#356299",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.6
+        "icon-opacity": 0.48,
+        "text-opacity": 0.68,
+        "text-color": "#5f7288",
+        "text-halo-color": "rgba(243, 242, 237, 0.72)",
+        "text-halo-width": 1.2
       }
     },
     {
@@ -366,9 +370,10 @@
         "symbol-spacing": 520
       },
       "paint": {
-        "text-color": "#4b7b94",
-        "text-halo-color": "rgba(232, 245, 251, 0.92)",
-        "text-halo-width": 1.6
+        "text-opacity": 0.75,
+        "text-color": "#5c8196",
+        "text-halo-color": "rgba(191, 224, 240, 0.72)",
+        "text-halo-width": 1.3
       }
     },
     {
@@ -393,9 +398,10 @@
         "symbol-spacing": 620
       },
       "paint": {
-        "text-color": "#525866",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.7,
+        "text-opacity": 0.72,
+        "text-color": "#6b7280",
+        "text-halo-color": "rgba(243, 242, 237, 0.75)",
+        "text-halo-width": 1.4,
         "text-halo-blur": 0.3
       }
     },
@@ -431,9 +437,10 @@
         "symbol-spacing": 560
       },
       "paint": {
-        "text-color": "#3f444e",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.8,
+        "text-opacity": 0.8,
+        "text-color": "#525866",
+        "text-halo-color": "rgba(243, 242, 237, 0.78)",
+        "text-halo-width": 1.5,
         "text-halo-blur": 0.3
       }
     },
@@ -462,21 +469,23 @@
           "playground",
           "park"
         ],
-        "icon-size": 0.78,
+        "icon-size": 0.64,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 5,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-Medium"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10.5, 16, 12],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10, 16, 11.5],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 5
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#456847",
-        "text-halo-color": "rgba(255, 255, 255, 0.92)",
-        "text-halo-width": 1.6
+        "icon-opacity": 0.52,
+        "text-opacity": 0.72,
+        "text-color": "#5c735e",
+        "text-halo-color": "rgba(243, 242, 237, 0.72)",
+        "text-halo-width": 1.2
       }
     },
     {
@@ -500,21 +509,23 @@
           "dentist",
           "doctor"
         ],
-        "icon-size": 0.78,
+        "icon-size": 0.64,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 6,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-Medium"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 14, 10, 17, 11.5],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 14, 9.5, 17, 11],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 4
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#c23648",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.6
+        "icon-opacity": 0.5,
+        "text-opacity": 0.68,
+        "text-color": "#9c5c64",
+        "text-halo-color": "rgba(243, 242, 237, 0.72)",
+        "text-halo-width": 1.2
       }
     },
     {
@@ -540,21 +551,23 @@
           "rail-metro",
           "school"
         ],
-        "icon-size": 0.78,
+        "icon-size": 0.64,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 6,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-Regular"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 14.2, 10, 17, 11.5],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 14.2, 9.5, 17, 11],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 4
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#475569",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.6
+        "icon-opacity": 0.48,
+        "text-opacity": 0.68,
+        "text-color": "#64748b",
+        "text-halo-color": "rgba(243, 242, 237, 0.72)",
+        "text-halo-width": 1.2
       }
     },
     {
@@ -616,21 +629,23 @@
           "town-hall",
           "attraction"
         ],
-        "icon-size": 0.78,
+        "icon-size": 0.66,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 5,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-Medium"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10.5, 16, 12.5],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10, 16, 11.5],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 5
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#2c5b8c",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.7
+        "icon-opacity": 0.56,
+        "text-opacity": 0.74,
+        "text-color": "#556f8c",
+        "text-halo-color": "rgba(243, 242, 237, 0.74)",
+        "text-halo-width": 1.3
       }
     },
     {
@@ -652,21 +667,23 @@
           "heart",
           "hospital"
         ],
-        "icon-size": 0.82,
+        "icon-size": 0.68,
         "icon-anchor": "bottom",
-        "icon-padding": 2,
+        "icon-padding": 5,
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["PlusJakartaSans-SemiBold"],
-        "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10.5, 16, 12.5],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 12.5, 10, 16, 12],
         "text-anchor": "top",
         "text-offset": [0, 0.28],
         "text-max-width": 9,
-        "text-padding": 5
+        "text-padding": 8
       },
       "paint": {
-        "text-color": "#be123c",
-        "text-halo-color": "rgba(255, 255, 255, 0.96)",
-        "text-halo-width": 1.8
+        "icon-opacity": 0.6,
+        "text-opacity": 0.76,
+        "text-color": "#a14b5b",
+        "text-halo-color": "rgba(243, 242, 237, 0.76)",
+        "text-halo-width": 1.3
       }
     },
     {
@@ -684,9 +701,10 @@
         "text-padding": 8
       },
       "paint": {
-        "text-color": "#475569",
-        "text-halo-color": "rgba(255, 255, 255, 0.94)",
-        "text-halo-width": 1.9
+        "text-opacity": 0.78,
+        "text-color": "#5a6575",
+        "text-halo-color": "rgba(243, 242, 237, 0.78)",
+        "text-halo-width": 1.5
       }
     },
     {
@@ -704,9 +722,10 @@
         "text-padding": 10
       },
       "paint": {
-        "text-color": "#18181b",
-        "text-halo-color": "rgba(255, 255, 255, 0.96)",
-        "text-halo-width": 2.2
+        "text-opacity": 0.82,
+        "text-color": "#3f4654",
+        "text-halo-color": "rgba(243, 242, 237, 0.82)",
+        "text-halo-width": 1.7
       }
     }
   ]
