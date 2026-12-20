@@ -29,7 +29,9 @@ import {
 } from 'lucide-react-native';
 import { isSafeAvatarUrl, type GroupRole, type PrivacyMode } from '@loved-ones/shared';
 import { FloatingSurface } from '../ui/floating-surface';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
+import { AnimatedPresence } from '../ui/motion';
 
 export interface TopCapsuleGroupItem {
   id: string;
@@ -151,7 +153,7 @@ export function TopMapCapsule({
             },
           ]}
         >
-          <X size={13} color={tokens.palette.ink} />
+          <X size={13} color={tokens.palette.errorText} />
           <Text style={[styles.pickingCancelText, { color: tokens.palette.ink }]}>
             Cancel
           </Text>
@@ -265,7 +267,7 @@ export function TopMapCapsule({
             ]}
           >
             {menuOpen ? (
-              <X size={16} color={tokens.activeFg} strokeWidth={2.2} />
+              <X size={16} color={tokens.isDark ? '#e11d48' : '#fb7185'} strokeWidth={2.2} />
             ) : (
               <Menu size={16} color={tokens.palette.inkSubtle} strokeWidth={2.1} />
             )}
@@ -274,12 +276,17 @@ export function TopMapCapsule({
       </FloatingSurface>
 
       {/* Group Switcher & Privacy Popover */}
-      {groupPopoverOpen && (
+      <AnimatedPresence
+        visible={groupPopoverOpen}
+        variant="float-down"
+        reducedMotion={tokens.reducedMotion}
+        style={styles.popoverShell}
+      >
         <FloatingSurface
           tokens={tokens}
           elevated
           testID="group-switcher-popover"
-          style={styles.popoverShell}
+          style={styles.popoverInnerFull}
           contentStyle={styles.popoverContent}
         >
           <View style={styles.sectionHeaderRow}>
@@ -474,15 +481,20 @@ export function TopMapCapsule({
             </View>
           )}
         </FloatingSurface>
-      )}
+      </AnimatedPresence>
 
       {/* Workspace Menu Popover */}
-      {menuOpen && (
+      <AnimatedPresence
+        visible={menuOpen}
+        variant="float-down"
+        reducedMotion={tokens.reducedMotion}
+        style={styles.popoverShell}
+      >
         <FloatingSurface
           tokens={tokens}
           elevated
           testID="workspace-menu-popover"
-          style={styles.popoverShell}
+          style={styles.popoverInnerFull}
         >
           <ScrollView
             style={styles.menuScroll}
@@ -608,7 +620,7 @@ export function TopMapCapsule({
             </View>
           </ScrollView>
         </FloatingSurface>
-      )}
+      </AnimatedPresence>
     </View>
   );
 }
@@ -697,12 +709,12 @@ const styles = StyleSheet.create({
   },
   groupName: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.2,
   },
   privacySub: {
     fontSize: 10,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.medium,
     marginTop: 1,
   },
   rightActions: {
@@ -728,7 +740,7 @@ const styles = StyleSheet.create({
   pickingLabel: {
     flex: 1,
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   pickingCancelBtn: {
     flexDirection: 'row',
@@ -740,11 +752,14 @@ const styles = StyleSheet.create({
   },
   pickingCancelText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   popoverShell: {
     width: '100%',
     maxWidth: 304,
+  },
+  popoverInnerFull: {
+    width: '100%',
   },
   menuScroll: {
     maxHeight: 420,
@@ -767,7 +782,7 @@ const styles = StyleSheet.create({
   },
   sectionHeaderLabel: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.semibold,
     letterSpacing: 0.6,
   },
   sectionActionsRow: {
@@ -786,7 +801,7 @@ const styles = StyleSheet.create({
   },
   miniActionText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   newGroupRow: {
     flexDirection: 'row',
@@ -810,7 +825,7 @@ const styles = StyleSheet.create({
   },
   newGroupSubmitText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   groupChipsWrap: {
     flexDirection: 'row',
@@ -825,7 +840,7 @@ const styles = StyleSheet.create({
   },
   groupChipText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   emptyGroupsBox: {
     width: '100%',
@@ -845,7 +860,7 @@ const styles = StyleSheet.create({
   },
   emptyJoinText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   privacySection: {
     borderTopWidth: 1,
@@ -867,7 +882,7 @@ const styles = StyleSheet.create({
   },
   privacySegText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   identityRow: {
     flexDirection: 'row',
@@ -890,7 +905,7 @@ const styles = StyleSheet.create({
   },
   avatarInitial: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   identityMeta: {
     flex: 1,
@@ -898,10 +913,11 @@ const styles = StyleSheet.create({
   },
   identityName: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   identitySub: {
     fontSize: 10,
+    fontFamily: APP_FONTS.regular,
     marginTop: 1,
   },
   feedbackPill: {
@@ -934,7 +950,7 @@ const styles = StyleSheet.create({
   },
   menuRowLabel: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.medium,
   },
   menuRowRight: {
     flexDirection: 'row',
@@ -944,7 +960,7 @@ const styles = StyleSheet.create({
   },
   menuRowValue: {
     fontSize: 10,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.mono,
   },
   signOutWrap: {
     borderTopWidth: 1,
@@ -960,6 +976,6 @@ const styles = StyleSheet.create({
   },
   signOutText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
 });

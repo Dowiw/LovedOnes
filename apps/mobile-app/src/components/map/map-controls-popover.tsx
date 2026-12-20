@@ -28,7 +28,9 @@ import type { MobileMapThemePreference } from '../../services/secureConfig';
 import { CompassNeedleIcon } from '../MapControlsIcons';
 import { DisclosureRow } from '../ui/disclosure-row';
 import { FloatingIconButton, FloatingSurface } from '../ui/floating-surface';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
+import { AnimatedContentSwap, AnimatedPresence } from '../ui/motion';
 import { SegmentedControl, SwitchPill } from '../ui/segmented-control';
 
 export type MobileControlsViewMode = 'main' | 'customizations';
@@ -102,18 +104,24 @@ export function MapControlsPopover({
 
   return (
     <View style={styles.root} pointerEvents="box-none">
-      {open && (
+      <AnimatedPresence
+        visible={open}
+        variant="float-up"
+        reducedMotion={tokens.reducedMotion}
+        style={styles.popoverShell}
+      >
         <FloatingSurface
           tokens={tokens}
           elevated
           testID="mobile-controls-popover"
-          style={styles.popoverShell}
+          style={styles.popoverInnerFull}
         >
           <ScrollView
             style={styles.scroll}
             contentContainerStyle={styles.popoverContent}
             keyboardShouldPersistTaps="handled"
           >
+            <AnimatedContentSwap swapKey={view} reducedMotion={tokens.reducedMotion}>
             {view === 'customizations' ? (
               <View style={styles.sectionStack}>
                 {/* Header: < Customizations + X */}
@@ -141,11 +149,11 @@ export function MapControlsPopover({
                       styles.closeIconBtn,
                       {
                         borderRadius: Math.max(6, tokens.radius.control - 2),
-                        backgroundColor: pressed ? tokens.trackBg : 'transparent',
+                        backgroundColor: pressed ? tokens.palette.errorBg : 'transparent',
                       },
                     ]}
                   >
-                    <X size={14} color={tokens.palette.inkMuted} />
+                    <X size={14} color={tokens.palette.errorText} />
                   </Pressable>
                 </View>
 
@@ -432,9 +440,10 @@ export function MapControlsPopover({
                 </View>
               </View>
             )}
+            </AnimatedContentSwap>
           </ScrollView>
         </FloatingSurface>
-      )}
+      </AnimatedPresence>
 
       <FloatingIconButton
         testID="mobile-controls-trigger"
@@ -446,7 +455,7 @@ export function MapControlsPopover({
         accessibilityLabel="Map controls and GPS options"
         icon={
           open ? (
-            <X size={16} color={tokens.activeFg} strokeWidth={2.2} />
+            <X size={16} color={tokens.isDark ? '#e11d48' : '#fb7185'} strokeWidth={2.2} />
           ) : (
             <SlidersHorizontal size={16} color={tokens.palette.ink} strokeWidth={2.1} />
           )
@@ -465,6 +474,9 @@ const styles = StyleSheet.create({
     width: 276,
     maxWidth: 300,
   },
+  popoverInnerFull: {
+    width: '100%',
+  },
   scroll: {
     maxHeight: 420,
   },
@@ -479,7 +491,7 @@ const styles = StyleSheet.create({
   },
   microTitle: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.semibold,
     letterSpacing: 0.7,
   },
   beaconRow: {
@@ -499,7 +511,7 @@ const styles = StyleSheet.create({
   },
   gpsBtnText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   secondarySquareBtn: {
     width: 34,
@@ -520,10 +532,11 @@ const styles = StyleSheet.create({
   },
   pingBtnText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   statusMono: {
     fontSize: 10,
+    fontFamily: APP_FONTS.mono,
     fontVariant: ['tabular-nums'],
   },
   topRule: {
@@ -543,7 +556,7 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.medium,
   },
   zoomGroup: {
     flexDirection: 'row',
@@ -572,7 +585,7 @@ const styles = StyleSheet.create({
   },
   northText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   subHeader: {
     flexDirection: 'row',
@@ -592,7 +605,7 @@ const styles = StyleSheet.create({
   },
   backBtnText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   closeIconBtn: {
     padding: 4,
@@ -617,6 +630,6 @@ const styles = StyleSheet.create({
   },
   miniAvatarInitial: {
     fontSize: 9,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
 });

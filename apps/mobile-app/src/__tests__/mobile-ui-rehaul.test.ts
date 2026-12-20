@@ -5,6 +5,7 @@ import {
   buildMobileScreenClusters,
   computeClusterSpreadBounds,
   projectCoordToScreen,
+  reconcileAnimatedClusters,
 } from '../components/map/mobile-map-clustering';
 
 describe('Mobile UI Rehaul (#38): M3 tokens & screen-space clustering', () => {
@@ -88,5 +89,151 @@ describe('Mobile UI Rehaul (#38): M3 tokens & screen-space clustering', () => {
 
     const spreadAtHighZoom = computeClusterSpreadBounds(grouped!, 16.5);
     expect(spreadAtHighZoom.hasSpread).toBe(false);
+  });
+
+  it('reconciles merging clusters with slot reuse, bumpNonce, and shrinking ghost slots', () => {
+    const baseItem = (key: string, lat: number, lng: number) => ({
+      key,
+      kind: 'member' as const,
+      id: key,
+      latitude: lat,
+      longitude: lng,
+      screen: { x: 0, y: 0 },
+      label: key,
+    });
+
+    const clusterA = {
+      clusterId: 'c-a',
+      isCluster: true,
+      items: [baseItem('a', 52.52, 13.4), baseItem('b', 52.521, 13.401)],
+      anchorLatitude: 52.5205,
+      anchorLongitude: 13.4005,
+      anchorScreen: { x: 100, y: 100 },
+      offsets: [],
+      summary: {
+        primaryLabel: 'A',
+        extraCount: 1,
+        totalCount: 2,
+        ariaLabel: 'A +1',
+        counts: { place: 0, member: 2, video: 0 },
+        previewItems: [],
+      },
+    };
+    const clusterB = {
+      clusterId: 'c-b',
+      isCluster: true,
+      items: [baseItem('c', 52.53, 13.41), baseItem('d', 52.531, 13.411)],
+      anchorLatitude: 52.5305,
+      anchorLongitude: 13.4105,
+      anchorScreen: { x: 140, y: 140 },
+      offsets: [],
+      summary: {
+        primaryLabel: 'C',
+        extraCount: 1,
+        totalCount: 2,
+        ariaLabel: 'C +1',
+        counts: { place: 0, member: 2, video: 0 },
+        previewItems: [],
+      },
+    };
+
+    const initial = reconcileAnimatedClusters([], [clusterA, clusterB], {
+      nextTransitionId: 1,
+    });
+    expect(initial).toHaveLength(2);
+    expect(initial.every((s) => !s.isGhost)).toBe(true);
+
+    // Merge A + B into a single cluster containing all 4 members
+    const merged = {
+      clusterId: 'c-merged',
+      isCluster: true,
+      items: [...clusterA.items, ...clusterB.items],
+      anchorLatitude: 52.525,
+      anchorLongitude: 13.405,
+      anchorScreen: { x: 120, y: 120 },
+      offsets: [],
+      summary: {
+        primaryLabel: 'Merged',
+        extraCount: 3,
+        totalCount: 4,
+        ariaLabel: 'Merged +3',
+        counts: { place: 0, member: 4, video: 0 },
+        previewItems: [],
+      },
+    };
+
+    const afterMerge = reconcileAnimatedClusters(initial, [merged], {
+      nextTransitionId: 2,
+    });
+    const live = afterMerge.filter((s) => !s.isGhost);
+    const ghosts = afterMerge.filter((s) => s.isGhost);
+
+    expect(live).toHaveLength(1);
+    expect(live[0].bumpNonce).toBe(1);
+    expect(live[0].toLat).toBeCloseTo(52.525, 5);
+    expect(ghosts).toHaveLength(1);
+    expect(ghosts[0].toLat).toBeCloseTo(52.525, 5);
+    expect(ghosts[0].toLng).toBeCloseTo(13.405, 5);
+  });
+
+  it('keeps all split cluster pills visible with bumpNonce 0 on Pass C mount', () => {
+    const mkItem = (key: string, label: string, lat: number, lon: number) => ({
+      key,
+      kind: 'member' as const,
+      id: key,
+      latitude: lat,
+      longitude: lon,
+      screen: { x: 100, y: 100 },
+      label,
+    });
+    const mkCluster = (
+      clusterId: string,
+      anchorLatitude: number,
+      anchorLongitude: number,
+      items: ReturnType<typeof mkItem>[],
+    ) => ({
+      clusterId,
+      isCluster: true,
+      items,
+      anchorLatitude,
+      anchorLongitude,
+      anchorScreen: { x: 100, y: 100 },
+      offsets: [],
+      summary: {
+        primaryLabel: items[0].label,
+        extraCount: items.length - 1,
+        totalCount: items.length,
+        ariaLabel: `${items[0].label} +${items.length - 1}`,
+        counts: { place: 0, member: items.length, video: 0 },
+        previewItems: [],
+      },
+    });
+
+    const parent = mkCluster('a|b|c|d', 52.51, 13.44, [
+      mkItem('a', 'alice', 52.5048, 13.4411),
+      mkItem('b', 'ben', 52.5245, 13.4808),
+      mkItem('c', 'walk', 52.5048, 13.4411),
+      mkItem('d', 'bike', 52.5245, 13.4808),
+    ]);
+    const initial = reconcileAnimatedClusters([], [parent], { nextTransitionId: 1 });
+
+    const splitA = mkCluster('a|c', 52.5048, 13.4411, [
+      mkItem('a', 'alice', 52.5048, 13.4411),
+      mkItem('c', 'walk', 52.5048, 13.4411),
+    ]);
+    const splitB = mkCluster('b|d', 52.5245, 13.4808, [
+      mkItem('b', 'ben', 52.5245, 13.4808),
+      mkItem('d', 'bike', 52.5245, 13.4808),
+    ]);
+    const next = reconcileAnimatedClusters(initial, [splitA, splitB], {
+      nextTransitionId: 2,
+    });
+    const live = next.filter((s) => !s.isGhost);
+    expect(live).toHaveLength(2);
+    const freshPassC = live.find((s) => s.slotId.startsWith('slot-b|d-2-'));
+    expect(freshPassC).toBeDefined();
+    expect(freshPassC?.bumpNonce).toBe(0);
+    expect(freshPassC?.fromLat).toBeCloseTo(52.51, 4);
+    expect(freshPassC?.toLat).toBeCloseTo(52.5245, 4);
   });
 });

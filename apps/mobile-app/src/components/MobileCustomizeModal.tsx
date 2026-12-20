@@ -40,6 +40,7 @@ import {
 } from '../services/onboardingTheme';
 import { useSafeAreaInsets } from '../services/safeArea';
 import type { MobileMapThemePreference } from '../services/secureConfig';
+import { APP_FONTS } from './ui/fonts';
 
 export type MobileCustomizeTab = 'interface' | 'map';
 
@@ -277,7 +278,7 @@ export function MobileCustomizeModal({
       >
         <View style={s.header}>
           <View style={{ flex: 1 }}>
-            <Text style={[s.title, { fontFamily: fonts.display }]}>
+            <Text style={[s.title, { fontFamily: APP_FONTS.bold }]}>
               Personalized Theme &amp; Activity
             </Text>
             <Text style={s.subtitle}>Saved locally for @{username} · Instant preview</Text>
@@ -935,7 +936,7 @@ export function MobileCustomizeModal({
 
                     {pinError ? <Text style={s.resetAllText}>{pinError}</Text> : null}
                     {pinSaved ? (
-                      <Text style={{ color: ui.badgeSuccessText, fontSize: 11, fontWeight: '600' }}>
+                      <Text style={{ color: ui.badgeSuccessText, fontSize: 11, fontFamily: APP_FONTS.semibold }}>
                         {pinSaved}
                       </Text>
                     ) : null}
@@ -992,15 +993,15 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingBottom: 12,
       gap: 12,
     },
-    title: { color: ui.ink, fontSize: 19, fontWeight: '700' },
-    subtitle: { color: ui.inkMuted, fontSize: 12, marginTop: 2 },
+    title: { color: ui.ink, fontSize: 19, fontFamily: APP_FONTS.bold },
+    subtitle: { color: ui.inkMuted, fontSize: 12, marginTop: 2, fontFamily: APP_FONTS.regular },
     doneBtn: {
       backgroundColor: ui.ctaBg,
       borderRadius: 999,
       paddingHorizontal: 16,
       paddingVertical: 8,
     },
-    doneText: { color: ui.ctaText, fontSize: 12, fontWeight: '700' },
+    doneText: { color: ui.ctaText, fontSize: 12, fontFamily: APP_FONTS.bold },
     tabSegment: {
       flexDirection: 'row',
       marginHorizontal: 16,
@@ -1013,7 +1014,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
     },
     tabBtn: { flex: 1, borderRadius: 8, paddingVertical: 8, alignItems: 'center' },
     tabBtnActive: { backgroundColor: ui.ctaBg },
-    tabBtnText: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    tabBtnText: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     tabBtnTextActive: { color: ui.ctaText },
     scrollContent: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
     previewCard: {
@@ -1023,7 +1024,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
     },
     previewRow: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
     previewPill: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-    previewPillText: { fontSize: 11, fontWeight: '700' },
+    previewPillText: { fontSize: 11, fontFamily: APP_FONTS.bold },
     card: {
       backgroundColor: ui.surface,
       borderRadius: 14,
@@ -1033,10 +1034,10 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       gap: 10,
     },
     sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    sectionHeading: { color: ui.ink, fontSize: 13, fontWeight: '700' },
-    fieldLabel: { color: ui.ink, fontSize: 12, fontWeight: '600' },
-    hintText: { color: ui.inkMuted, fontSize: 11 },
-    expandText: { color: ui.inkMuted, fontSize: 11, fontWeight: '700' },
+    sectionHeading: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
+    fieldLabel: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    hintText: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.regular },
+    expandText: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.bold },
     miniPill: {
       borderRadius: 999,
       borderWidth: 1,
@@ -1046,7 +1047,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingVertical: 4,
     },
     miniPillActive: { backgroundColor: ui.ctaBg, borderColor: ui.ctaBg },
-    miniPillText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    miniPillText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     miniPillTextActive: { color: ui.ctaText },
     swatchGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     swatchBtn: {
@@ -1066,8 +1067,8 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       backgroundColor: hexToRgba(ui.ctaBg, scheme === 'dark' ? 0.16 : 0.08),
     },
     swatchDot: { width: 14, height: 14, borderRadius: 999 },
-    swatchLabel: { color: ui.ink, fontSize: 12, fontWeight: '600', flex: 1 },
-    swatchLabelActive: { fontWeight: '700' },
+    swatchLabel: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold, flex: 1 },
+    swatchLabelActive: { fontFamily: APP_FONTS.bold },
     customBox: {
       borderRadius: 10,
       borderWidth: 1,
@@ -1087,7 +1088,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
-    wheelBtnText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    wheelBtnText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     miniDot: { width: 10, height: 10, borderRadius: 999 },
     stepRow: { flexDirection: 'row', gap: 6 },
     stepBtn: {
@@ -1099,7 +1100,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       borderColor: ui.border,
       paddingVertical: 6,
     },
-    stepBtnText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    stepBtnText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     washRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1118,7 +1119,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
     },
     segSmallBtn: { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
     segSmallBtnActive: { backgroundColor: ui.ctaBg },
-    segSmallText: { color: ui.inkMuted, fontSize: 10, fontWeight: '700', textTransform: 'capitalize' },
+    segSmallText: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.bold, textTransform: 'capitalize' },
     segSmallTextActive: { color: ui.ctaText },
     disclosureBody: { gap: 10, paddingTop: 6, borderTopWidth: 1, borderTopColor: ui.border },
     disclosureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -1137,7 +1138,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       borderColor: ui.ctaBg,
       backgroundColor: hexToRgba(ui.ctaBg, scheme === 'dark' ? 0.16 : 0.08),
     },
-    groupTitle: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    groupTitle: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     dotsRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     activityDot: { width: 11, height: 11, borderRadius: 999 },
     activityChipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1153,7 +1154,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingHorizontal: 9,
       paddingVertical: 8,
     },
-    activityEditLabel: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    activityEditLabel: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     colorChipPreview: {
       width: 24,
       height: 24,
@@ -1178,8 +1179,8 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingHorizontal: 12,
       paddingVertical: 7,
     },
-    resetTabText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    resetTabText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     resetAllBtn: { paddingHorizontal: 8, paddingVertical: 7 },
-    resetAllText: { color: ui.errorText, fontSize: 11, fontWeight: '600' },
+    resetAllText: { color: ui.errorText, fontSize: 11, fontFamily: APP_FONTS.semibold },
   });
 }

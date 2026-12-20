@@ -8,34 +8,32 @@ import {
 import {
   Bell,
   MapPin,
-  Maximize2,
-  MessageSquare,
   Users,
   X,
 } from 'lucide-react-native';
 import { FloatingSurface } from '../ui/floating-surface';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
+import { AnimatedContentSwap, AnimatedPresence } from '../ui/motion';
 import { SegmentedControl } from '../ui/segmented-control';
 
-export type MobileInspectorTab = 'people' | 'chat' | 'places' | 'requests';
+export type MobileInspectorTab = 'people' | 'places' | 'requests';
 
 export interface GroupInspectorSheetProps {
   tokens: MobileUiTokens;
   open: boolean;
   activeTab: MobileInspectorTab;
   groupName: string;
-  unreadChatCount: number;
   pendingRequestCount: number;
   bottomOffset: number;
   maxHeight: number;
   onChangeTab: (tab: MobileInspectorTab) => void;
-  onExpandChat: () => void;
   onClose: () => void;
   children: React.ReactNode;
 }
 
 /**
- * Direct mobile port of web's Floating Tabbed Inspector (`People | Chat | Places | Requests`),
+ * Direct mobile port of web's Floating Tabbed Inspector (`People | Places | Alerts`),
  * triggered by the bottom-right `PanelRight` toggle button.
  */
 export function GroupInspectorSheet({
@@ -43,26 +41,25 @@ export function GroupInspectorSheet({
   open,
   activeTab,
   groupName,
-  unreadChatCount,
   pendingRequestCount,
   bottomOffset,
   maxHeight,
   onChangeTab,
-  onExpandChat,
   onClose,
   children,
 }: GroupInspectorSheetProps) {
-  if (!open) return null;
-
   return (
-    <View
-      testID="group-inspector-sheet"
+    <AnimatedPresence
+      visible={open}
+      variant="sheet"
+      reducedMotion={tokens.reducedMotion}
       pointerEvents="box-none"
       style={[styles.wrap, { bottom: bottomOffset }]}
     >
       <FloatingSurface
         tokens={tokens}
         elevated
+        testID="group-inspector-sheet"
         style={[styles.sheet, { maxHeight }]}
         contentStyle={styles.sheetInner}
       >
@@ -78,24 +75,6 @@ export function GroupInspectorSheet({
           </View>
 
           <View style={styles.headerActions}>
-            {activeTab === 'chat' && (
-              <Pressable
-                testID="inspector-expand-chat-btn"
-                onPress={onExpandChat}
-                accessibilityRole="button"
-                accessibilityLabel="Expand chat to full screen"
-                style={({ pressed }) => [
-                  styles.iconActionBtn,
-                  {
-                    borderRadius: tokens.radius.control,
-                    backgroundColor: pressed ? tokens.trackBg : 'transparent',
-                  },
-                ]}
-              >
-                <Maximize2 size={14} color={tokens.palette.inkSubtle} />
-              </Pressable>
-            )}
-
             <Pressable
               testID="inspector-close-btn"
               onPress={onClose}
@@ -105,16 +84,16 @@ export function GroupInspectorSheet({
                 styles.iconActionBtn,
                 {
                   borderRadius: tokens.radius.control,
-                  backgroundColor: pressed ? tokens.trackBg : 'transparent',
+                  backgroundColor: pressed ? tokens.palette.errorBg : 'transparent',
                 },
               ]}
             >
-              <X size={15} color={tokens.palette.inkSubtle} />
+              <X size={15} color={tokens.palette.errorText} />
             </Pressable>
           </View>
         </View>
 
-        {/* 4-Tab Segmented Bar matching web: People | Chat | Places | Requests */}
+        {/* 3-Tab Segmented Bar: People | Places | Alerts */}
         <View style={styles.tabBarWrap}>
           <SegmentedControl
             tokens={tokens}
@@ -127,12 +106,6 @@ export function GroupInspectorSheet({
                 value: 'people',
                 label: 'People',
                 icon: (c) => <Users size={11} color={c} />,
-              },
-              {
-                value: 'chat',
-                label: 'Chat',
-                badgeCount: activeTab !== 'chat' ? unreadChatCount : 0,
-                icon: (c) => <MessageSquare size={11} color={c} />,
               },
               {
                 value: 'places',
@@ -150,9 +123,15 @@ export function GroupInspectorSheet({
         </View>
 
         {/* Tab Body */}
-        <View style={styles.body}>{children}</View>
+        <AnimatedContentSwap
+          swapKey={activeTab}
+          reducedMotion={tokens.reducedMotion}
+          style={styles.body}
+        >
+          {children}
+        </AnimatedContentSwap>
       </FloatingSurface>
-    </View>
+    </AnimatedPresence>
   );
 }
 
@@ -185,7 +164,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.2,
   },
   headerActions: {

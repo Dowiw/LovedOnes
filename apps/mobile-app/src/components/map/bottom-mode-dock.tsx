@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Layers, MapPin, Maximize2, MessageSquare, Route } from 'lucide-react-native';
 import { FloatingSurface } from '../ui/floating-surface';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
 
 export type MobileMapViewMode = 'live' | 'trails' | 'places' | 'chat';
@@ -128,7 +129,7 @@ const styles = StyleSheet.create({
   },
   tabLabel: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   unreadBadge: {
     minWidth: 16,
@@ -141,7 +142,7 @@ const styles = StyleSheet.create({
   },
   unreadBadgeText: {
     fontSize: 9,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.monoSemiBold,
     color: '#ffffff',
     fontVariant: ['tabular-nums'],
   },

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Image,
   Pressable,
   ScrollView,
@@ -16,8 +17,12 @@ import {
   type MapClusterGroup,
   type MapClusterItemKind,
 } from '@loved-ones/shared';
+import { Marker } from '@maplibre/maplibre-react-native';
 import { FloatingSurface } from '../ui/floating-surface';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
+import { AnimatedPresence, MOTION_EASE_IN, MOTION_EASE_OUT } from '../ui/motion';
+import type { AnimatedClusterSlot } from './mobile-map-clustering';
 
 export interface MobileCameraBreadcrumb {
   label: string;
@@ -150,39 +155,120 @@ function ItemThumb({
 }
 
 /**
- * Compact collapsed cluster pill rendered inside a MapLibre `<Marker>` matching web's `.lo-cluster-pill`.
+ * Compact collapsed cluster pill rendered inside a MapLibre `<Marker>` matching web's `.lo-cluster-pill`,
+ * with smooth blob bump on merge/split and shrinking fade-out when absorbed as a ghost.
  */
 export function MobileClusterPill({
   tokens,
   cluster,
   label,
   active,
+  bumpNonce = 0,
+  isGhost = false,
   onPress,
 }: {
   tokens: MobileUiTokens;
   cluster: MapClusterGroup;
   label: string;
   active: boolean;
+  bumpNonce?: number;
+  isGhost?: boolean;
   onPress: () => void;
 }) {
   const previewItems = cluster.items.slice(0, 3);
   const overflowCount = Math.max(0, cluster.items.length - 1);
+  const scaleAnim = useRef(new Animated.Value(isGhost ? 1 : 0.88)).current;
+  const opacityAnim = useRef(new Animated.Value(isGhost ? 1 : 0)).current;
+  const prevBumpNonceRef = useRef(bumpNonce);
+
+  useEffect(() => {
+    if (tokens.reducedMotion) {
+      scaleAnim.setValue(isGhost ? 0.85 : 1);
+      opacityAnim.setValue(isGhost ? 0 : 1);
+      return;
+    }
+
+    if (isGhost) {
+      scaleAnim.stopAnimation();
+      opacityAnim.stopAnimation();
+      Animated.timing(scaleAnim, {
+        toValue: 0.72,
+        duration: 210,
+        easing: MOTION_EASE_IN,
+        useNativeDriver: true,
+      }).start();
+      Animated.timing(opacityAnim, {
+        toValue: 0,
+        duration: 210,
+        easing: MOTION_EASE_IN,
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
+
+    // Run scale and opacity independently (not Animated.parallel) so a merge/split
+    // scale bump calling scaleAnim.stopAnimation() can never freeze opacity at 0.
+    Animated.timing(scaleAnim, {
+      toValue: 1,
+      duration: 220,
+      easing: MOTION_EASE_OUT,
+      useNativeDriver: true,
+    }).start();
+    Animated.timing(opacityAnim, {
+      toValue: 1,
+      duration: 180,
+      easing: MOTION_EASE_OUT,
+      useNativeDriver: true,
+    }).start();
+  }, [isGhost, tokens.reducedMotion, scaleAnim, opacityAnim]);
+
+  useEffect(() => {
+    if (isGhost || tokens.reducedMotion) {
+      prevBumpNonceRef.current = bumpNonce;
+      return;
+    }
+    if (bumpNonce <= prevBumpNonceRef.current) return;
+    prevBumpNonceRef.current = bumpNonce;
+    scaleAnim.stopAnimation();
+    Animated.sequence([
+      Animated.timing(scaleAnim, {
+        toValue: 1.13,
+        duration: 110,
+        easing: MOTION_EASE_OUT,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        friction: 5,
+        tension: 180,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [bumpNonce, isGhost, tokens.reducedMotion, scaleAnim]);
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.85}
-      onPress={onPress}
-      style={[
-        styles.pillContainer,
-        {
-          backgroundColor: active ? tokens.activeBg : tokens.floatingBg,
-          borderColor: active ? tokens.activeBg : tokens.floatingBorder,
-          boxShadow: tokens.isDark
-            ? '0 6px 18px rgba(0,0,0,0.45)'
-            : '0 6px 18px rgba(9,9,11,0.18)',
-        },
-      ]}
+    <Animated.View
+      pointerEvents={isGhost ? 'none' : 'auto'}
+      style={{
+        opacity: opacityAnim,
+        transform: [{ scale: scaleAnim }],
+      }}
     >
+      <TouchableOpacity
+        activeOpacity={0.85}
+        disabled={isGhost}
+        onPress={onPress}
+        style={[
+          styles.pillContainer,
+          {
+            backgroundColor: active ? tokens.activeBg : tokens.floatingBg,
+            borderColor: active ? tokens.activeBg : tokens.floatingBorder,
+            boxShadow: tokens.isDark
+              ? '0 6px 18px rgba(0,0,0,0.45)'
+              : '0 6px 18px rgba(9,9,11,0.18)',
+          },
+        ]}
+      >
       <View style={styles.pillAvatarStack}>
         {previewItems.map((item, idx) => {
           const overlapStyle = idx > 0 ? { marginLeft: -6 } : null;
@@ -261,6 +347,81 @@ export function MobileClusterPill({
         </Text>
       </View>
     </TouchableOpacity>
+    </Animated.View>
+  );
+}
+
+export function AnimatedClusterMarker({
+  slot,
+  tokens,
+  active,
+  onPress,
+}: {
+  slot: AnimatedClusterSlot;
+  tokens: MobileUiTokens;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const [coord, setCoord] = useState<[number, number]>([
+    slot.fromLng,
+    slot.fromLat,
+  ]);
+  const currentRef = useRef<[number, number]>([slot.fromLng, slot.fromLat]);
+
+  useEffect(() => {
+    const startLng = currentRef.current[0];
+    const startLat = currentRef.current[1];
+    const dLng = slot.toLng - startLng;
+    const dLat = slot.toLat - startLat;
+    const hasDelta = Math.abs(dLng) >= 1e-6 || Math.abs(dLat) >= 1e-6;
+
+    if (!hasDelta || tokens.reducedMotion) {
+      currentRef.current = [slot.toLng, slot.toLat];
+      setCoord([slot.toLng, slot.toLat]);
+      return;
+    }
+
+    const durationMs = slot.isGhost ? 210 : 220;
+    const startedAt = Date.now();
+    let frameId: number | null = null;
+    let cancelled = false;
+
+    const tick = () => {
+      if (cancelled) return;
+      const t = Math.min(1, (Date.now() - startedAt) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const nextLng = startLng + dLng * eased;
+      const nextLat = startLat + dLat * eased;
+      currentRef.current = [nextLng, nextLat];
+      setCoord([nextLng, nextLat]);
+      if (t < 1) {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    frameId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      if (frameId !== null) cancelAnimationFrame(frameId);
+    };
+  }, [slot.transitionId, slot.toLng, slot.toLat, slot.isGhost, tokens.reducedMotion]);
+
+  return (
+    <Marker
+      id={slot.slotId}
+      lngLat={coord}
+      onPress={slot.isGhost ? undefined : onPress}
+    >
+      <MobileClusterPill
+        tokens={tokens}
+        cluster={slot.cluster}
+        label={slot.cluster.summary.primaryLabel}
+        active={active}
+        bumpNonce={slot.bumpNonce}
+        isGhost={slot.isGhost}
+        onPress={onPress}
+      />
+    </Marker>
   );
 }
 
@@ -337,11 +498,14 @@ export function MobileClusterOverlay({
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       {/* Standalone Floating ← Back Camera Breadcrumb */}
-      {showFloatingBack && topBreadcrumb ? (
-        <View
-          pointerEvents="box-none"
-          style={[styles.floatingBackWrap, { bottom: bottomOffset }]}
-        >
+      <AnimatedPresence
+        visible={showFloatingBack && Boolean(topBreadcrumb)}
+        variant="pill"
+        reducedMotion={tokens.reducedMotion}
+        pointerEvents="box-none"
+        style={[styles.floatingBackWrap, { bottom: bottomOffset }]}
+      >
+        {topBreadcrumb ? (
           <Pressable
             testID="cluster-back-breadcrumb"
             onPress={onBackCamera}
@@ -364,15 +528,21 @@ export function MobileClusterOverlay({
               Back to {topBreadcrumb.label}
             </Text>
           </Pressable>
-        </View>
-      ) : null}
+        ) : null}
+      </AnimatedPresence>
 
       {/* Phone Horizontal Snap-Scrolling Card Strip */}
-      {openCluster && !overflowOpen ? (
+      <AnimatedPresence
+        visible={Boolean(openCluster && !overflowOpen)}
+        variant="float-up"
+        reducedMotion={tokens.reducedMotion}
+        pointerEvents="box-none"
+        style={[styles.stripWrap, { bottom: bottomOffset }]}
+      >
         <View
           testID="cluster-card-strip"
           pointerEvents="box-none"
-          style={[styles.stripWrap, { bottom: bottomOffset }]}
+          style={styles.stripInner}
         >
           <View style={styles.stripHeaderRow} pointerEvents="box-none">
             <View style={styles.stripHeaderLeft}>
@@ -422,7 +592,7 @@ export function MobileClusterOverlay({
                 },
               ]}
             >
-              <X size={14} color={tokens.palette.inkSubtle} />
+              <X size={14} color={tokens.palette.errorText} />
             </Pressable>
           </View>
 
@@ -496,14 +666,16 @@ export function MobileClusterOverlay({
             ) : null}
           </ScrollView>
         </View>
-      ) : null}
+      </AnimatedPresence>
 
       {/* Grouped Overflow Card ("View all (N)") with Collapsible People / Moments / Places */}
-      {openCluster && overflowOpen ? (
-        <View
-          pointerEvents="box-none"
-          style={[styles.overflowWrap, { bottom: bottomOffset }]}
-        >
+      <AnimatedPresence
+        visible={Boolean(openCluster && overflowOpen)}
+        variant="sheet"
+        reducedMotion={tokens.reducedMotion}
+        pointerEvents="box-none"
+        style={[styles.overflowWrap, { bottom: bottomOffset }]}
+      >
           <FloatingSurface
             tokens={tokens}
             elevated
@@ -619,8 +791,7 @@ export function MobileClusterOverlay({
               })}
             </ScrollView>
           </FloatingSurface>
-        </View>
-      ) : null}
+      </AnimatedPresence>
     </View>
   );
 }
@@ -643,12 +814,14 @@ const styles = StyleSheet.create({
   },
   floatingBackText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   stripWrap: {
     position: 'absolute',
     left: 12,
     right: 12,
+  },
+  stripInner: {
     gap: 6,
   },
   stripHeaderRow: {
@@ -676,7 +849,7 @@ const styles = StyleSheet.create({
   },
   miniChipText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   stripCloseBtn: {
     width: 28,
@@ -706,10 +879,11 @@ const styles = StyleSheet.create({
   },
   stripCardTitle: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   stripCardSub: {
     fontSize: 11,
+    fontFamily: APP_FONTS.regular,
     marginTop: 1,
   },
   viewAllCard: {
@@ -724,7 +898,7 @@ const styles = StyleSheet.create({
   },
   viewAllText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   overflowWrap: {
     position: 'absolute',
@@ -743,7 +917,7 @@ const styles = StyleSheet.create({
   overflowHeading: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   doneBtn: {
     paddingHorizontal: 10,
@@ -753,7 +927,7 @@ const styles = StyleSheet.create({
   },
   doneBtnText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   overflowScroll: {
     maxHeight: 320,
@@ -773,7 +947,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   sectionCountWrap: {
     flexDirection: 'row',
@@ -782,7 +956,7 @@ const styles = StyleSheet.create({
   },
   sectionCount: {
     fontSize: 10,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.monoMedium,
     fontVariant: ['tabular-nums'],
   },
   sectionItems: {
@@ -830,7 +1004,7 @@ const styles = StyleSheet.create({
   },
   memberThumbInitial: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   pillContainer: {
     flexDirection: 'row',
@@ -862,7 +1036,7 @@ const styles = StyleSheet.create({
   },
   pillMemberText: {
     fontSize: 9,
-    fontWeight: '800',
+    fontFamily: APP_FONTS.bold,
     color: '#ffffff',
   },
   pillVideoDot: {
@@ -892,7 +1066,7 @@ const styles = StyleSheet.create({
   },
   pillLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     flexShrink: 1,
   },
   pillCountBadge: {
@@ -902,7 +1076,7 @@ const styles = StyleSheet.create({
   },
   pillCountText: {
     fontSize: 10,
-    fontWeight: '800',
+    fontFamily: APP_FONTS.monoSemiBold,
     fontVariant: ['tabular-nums'],
   },
 });

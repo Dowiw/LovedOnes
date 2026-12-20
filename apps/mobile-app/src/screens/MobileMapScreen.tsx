@@ -124,20 +124,24 @@ import {
   type MobileControlsViewMode,
 } from '../components/map/map-controls-popover';
 import {
+  AnimatedClusterMarker,
   MobileClusterOverlay,
-  MobileClusterPill,
   type MobileCameraBreadcrumb,
   type MobileClusterItemMeta,
 } from '../components/map/mobile-cluster-overlay';
 import {
   buildMobileScreenClusters,
   computeClusterSpreadBounds,
+  reconcileAnimatedClusters,
+  type AnimatedClusterSlot,
   type MobileCameraSnapshot,
 } from '../components/map/mobile-map-clustering';
 import { MobileMessengerFocusView } from '../components/map/mobile-messenger-focus-view';
 import { TopMapCapsule } from '../components/map/top-map-capsule';
 import { FloatingIconButton, FloatingSurface } from '../components/ui/floating-surface';
+import { APP_FONTS } from '../components/ui/fonts';
 import { buildMobileUiTokens } from '../components/ui/m3-tokens';
+import { AnimatedPresence } from '../components/ui/motion';
 import {
   formatDateAndClock,
   MobileTimelapseBar,
@@ -179,6 +183,7 @@ import {
   normalizeBearingDegrees,
 } from '../services/memberDetails';
 import { sendLocalNotification } from '../services/notifications';
+import { uploadMultipartFile } from '../services/multipartUpload';
 import {
   enqueueLocationPoints,
   flushOfflineLocations,
@@ -384,6 +389,10 @@ export function MobileMapScreen({
   });
   const [openClusterId, setOpenClusterId] = useState<string | null>(null);
   const lastClusterPressAtRef = useRef(0);
+  const lastClusterSnapshotAtRef = useRef(0);
+  const clusterTransitionIdRef = useRef(0);
+  const prevClusterSlotsRef = useRef<AnimatedClusterSlot[]>([]);
+  const [animatedClusterSlots, setAnimatedClusterSlots] = useState<AnimatedClusterSlot[]>([]);
   const [cameraHistory, setCameraHistory] = useState<MobileCameraBreadcrumb[]>([]);
 
   // Member inspection & Trails / Timelapse
@@ -2218,33 +2227,28 @@ export function MobileMapScreen({
     setUploadingAttachment(true);
     setChatAttachmentError(null);
     try {
-      const fd = new FormData();
-      fd.append('file', {
-        uri: file.uri,
-        name: file.name,
-        type: file.mimeType,
-      } as unknown as Blob);
+      const parameters: Record<string, string> = {};
       if (typeof file.width === 'number' && file.width > 0) {
-        fd.append('width', String(Math.round(file.width)));
+        parameters.width = String(Math.round(file.width));
       }
       if (typeof file.height === 'number' && file.height > 0) {
-        fd.append('height', String(Math.round(file.height)));
+        parameters.height = String(Math.round(file.height));
       }
       if (typeof file.durationMs === 'number' && file.durationMs >= 0) {
-        fd.append('durationMs', String(Math.round(file.durationMs)));
+        parameters.durationMs = String(Math.round(file.durationMs));
       }
-      const res = await fetch(
-        `${serverUrl}/api/realtime/groups/${activeGroup.id}/attachments`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${accessToken}` },
-          body: fd,
-        },
-      );
-      const data = (await res.json().catch(() => ({}))) as {
+      const res = await uploadMultipartFile<{
         attachment?: MessageAttachment;
         error?: string;
-      };
+      }>({
+        url: `${serverUrl}/api/realtime/groups/${activeGroup.id}/attachments`,
+        accessToken,
+        fileUri: file.uri,
+        fieldName: 'file',
+        mimeType: file.mimeType,
+        parameters,
+      });
+      const data = res.body ?? {};
       if (!res.ok || !data.attachment) {
         throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
       }
@@ -3169,17 +3173,15 @@ export function MobileMapScreen({
     return buildSolarTerminatorGeoJson(new Date(), { polarCapLat: 85.0 });
   }, [terminatorTick]);
 
-  // Keep chatOpen synchronized so read-cursor & unread badge logic works identically in both
-  // full-focus Messenger Chat and the floating Inspector Chat tab.
+  // Keep chatOpen synchronized so read-cursor & unread badge logic works in full-focus Chat.
   useEffect(() => {
-    const activeChatSurface =
-      mapViewMode === 'chat' || (inspectorOpen && inspectorTab === 'chat');
+    const activeChatSurface = mapViewMode === 'chat';
     setChatOpen(activeChatSurface);
     if (activeChatSurface) {
       setUnreadChatCount(0);
       setChatBanner(null);
     }
-  }, [mapViewMode, inspectorOpen, inspectorTab]);
+  }, [mapViewMode]);
 
   // Fetch location check-in requests for the active group (for Inspector Alerts tab)
   const authedFetchRef = useRef(authedFetch);
@@ -3510,6 +3512,31 @@ export function MobileMapScreen({
     windowHeight,
   ]);
 
+  // Reconcile collapsed cluster pills through the 3-pass blob-merge animator
+  useEffect(() => {
+    const collapsed = clusteringActive
+      ? screenClusters.filter((cluster) => cluster.isCluster)
+      : [];
+    clusterTransitionIdRef.current += 1;
+    const tid = clusterTransitionIdRef.current;
+    const nextSlots = reconcileAnimatedClusters(prevClusterSlotsRef.current, collapsed, {
+      nextTransitionId: tid,
+      reducedMotion: mobileTokens.reducedMotion,
+    });
+    prevClusterSlotsRef.current = nextSlots.filter((s) => !s.isGhost);
+    setAnimatedClusterSlots(nextSlots);
+
+    const hasGhosts = nextSlots.some((s) => s.isGhost);
+    if (!hasGhosts) return;
+
+    const cleanupTimer = setTimeout(() => {
+      setAnimatedClusterSlots((curr) =>
+        curr.filter((s) => !(s.isGhost && s.transitionId === tid)),
+      );
+    }, 240);
+    return () => clearTimeout(cleanupTimer);
+  }, [clusteringActive, screenClusters, mobileTokens.reducedMotion]);
+
   const openCluster = useMemo(
     () => screenClusters.find((c) => c.clusterId === openClusterId) ?? null,
     [screenClusters, openClusterId],
@@ -3645,7 +3672,7 @@ export function MobileMapScreen({
                         { borderWidth: 1, borderColor: ui.border, paddingVertical: 6 },
                       ]}
                     >
-                      <Text style={{ color: ui.ink, fontSize: 12, fontWeight: '600' }}>
+                      <Text style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold }}>
                         {item.message.content}
                         {item.compactTime ? ` · ${item.compactTime}` : ''}
                       </Text>
@@ -3913,7 +3940,7 @@ export function MobileMapScreen({
                     setPendingAttachments((prev) => prev.filter((a) => a.id !== att.id))
                   }
                 >
-                  <X size={12} color={ui.inkMuted} />
+                  <X size={12} color={ui.errorText} />
                 </TouchableOpacity>
               </View>
             ))}
@@ -3969,7 +3996,7 @@ export function MobileMapScreen({
           {audioRecorderState.isRecording ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
               <Square size={12} color="#ffffff" fill="#ffffff" />
-              <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '700' }}>
+              <Text style={{ color: '#ffffff', fontSize: 10, fontFamily: APP_FONTS.bold }}>
                 {Math.floor((audioRecorderState.durationMillis || 0) / 1000)}s
               </Text>
             </View>
@@ -3983,7 +4010,7 @@ export function MobileMapScreen({
             accessibilityLabel="Cancel voice memo"
             onPress={() => void handleCancelVoiceRecord()}
           >
-            <X size={15} color={ui.ink} />
+            <X size={15} color={ui.errorText} />
           </TouchableOpacity>
         )}
         <TextInput
@@ -4047,6 +4074,15 @@ export function MobileMapScreen({
           if (Math.abs(norm - mapBearingRef.current) >= 1.2 || wasVisible !== isVisible) {
             mapBearingRef.current = norm;
             setMapBearing(norm);
+          }
+          const now = Date.now();
+          if (now - lastClusterSnapshotAtRef.current >= 90) {
+            lastClusterSnapshotAtRef.current = now;
+            setCameraSnapshot({
+              center: [vs.center[0], vs.center[1]],
+              zoom: vs.zoom,
+              bearing: vs.bearing,
+            });
           }
         }}
         onRegionDidChange={(ev) => {
@@ -4765,25 +4801,15 @@ export function MobileMapScreen({
           );
         })}
 
-        {clusteringActive &&
-          screenClusters
-            .filter((cluster) => cluster.isCluster)
-            .map((cluster) => (
-              <Marker
-                key={`cluster-${cluster.clusterId}`}
-                id={`cluster-${cluster.clusterId}`}
-                lngLat={[cluster.anchorLongitude, cluster.anchorLatitude]}
-                onPress={() => handlePressClusterPill(cluster)}
-              >
-                <MobileClusterPill
-                  tokens={mobileTokens}
-                  cluster={cluster}
-                  label={cluster.summary.primaryLabel}
-                  active={openClusterId === cluster.clusterId}
-                  onPress={() => handlePressClusterPill(cluster)}
-                />
-              </Marker>
-            ))}
+        {animatedClusterSlots.map((slot) => (
+          <AnimatedClusterMarker
+            key={slot.slotId}
+            slot={slot}
+            tokens={mobileTokens}
+            active={!slot.isGhost && openClusterId === slot.cluster.clusterId}
+            onPress={() => handlePressClusterPill(slot.cluster)}
+          />
+        ))}
       </Map>
       </View>
 
@@ -4818,8 +4844,7 @@ export function MobileMapScreen({
             style={{
               color: ui.ink,
               fontSize: 12,
-              fontWeight: '700',
-              fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+              fontFamily: APP_FONTS.mono,
             }}
           >
             {formatDateAndClock(mobileCurrentRealMs)}
@@ -5239,19 +5264,21 @@ export function MobileMapScreen({
       )}
 
       {/* Trails Floating Panel Toggle & Overlay (when in Trails mode) */}
-      {!timelapseFocusMode && mapViewMode === 'trails' && (
-        <View
-          pointerEvents="box-none"
-          style={{
-            position: 'absolute',
-            left: 12,
-            right: 12,
-            bottom: !mobileTimelapseTimeline.isEmpty ? 176 : 64,
-            zIndex: 24,
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
+      <AnimatedPresence
+        visible={!timelapseFocusMode && mapViewMode === 'trails'}
+        variant="sheet"
+        reducedMotion={mobileTokens.reducedMotion}
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          left: 12,
+          right: 12,
+          bottom: !mobileTimelapseTimeline.isEmpty ? 176 : 64,
+          zIndex: 24,
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
           {trailsPanelOpen ? (
             <FloatingSurface
               tokens={mobileTokens}
@@ -5274,7 +5301,7 @@ export function MobileMapScreen({
                   <Text
                     style={{
                       fontSize: 13,
-                      fontWeight: '700',
+                      fontFamily: APP_FONTS.bold,
                       color: mobileTokens.palette.ink,
                     }}
                   >
@@ -5286,7 +5313,7 @@ export function MobileMapScreen({
                   accessibilityLabel="Collapse trails panel"
                   style={{ padding: 4 }}
                 >
-                  <X size={15} color={mobileTokens.palette.inkMuted} />
+                  <X size={15} color={mobileTokens.palette.errorText} />
                 </TouchableOpacity>
               </View>
               <ScrollView
@@ -5386,7 +5413,7 @@ export function MobileMapScreen({
               <Text
                 style={{
                   fontSize: 12,
-                  fontWeight: '600',
+                  fontFamily: APP_FONTS.semibold,
                   color: mobileTokens.palette.ink,
                 }}
               >
@@ -5394,8 +5421,7 @@ export function MobileMapScreen({
               </Text>
             </TouchableOpacity>
           )}
-        </View>
-      )}
+      </AnimatedPresence>
 
       {/* Cluster Card Strip, View All Overflow, and Auto-Dismissing Back Breadcrumb */}
       {!timelapseFocusMode && mapViewMode !== 'chat' && !inspectorOpen && (
@@ -5412,14 +5438,13 @@ export function MobileMapScreen({
         />
       )}
 
-      {/* Floating Tabbed Inspector (exact web copy: People | Chat | Places | Alerts) */}
+      {/* Floating Tabbed Inspector (People | Places | Alerts) */}
       {!timelapseFocusMode && mapViewMode !== 'chat' && (
         <GroupInspectorSheet
           tokens={mobileTokens}
           open={inspectorOpen}
           activeTab={inspectorTab}
           groupName={activeGroup?.name ?? 'Inspector'}
-          unreadChatCount={unreadChatCount}
           pendingRequestCount={pendingIncomingRequestCount}
           bottomOffset={64}
           maxHeight={Math.min(480, Math.round(windowHeight * 0.62))}
@@ -5428,17 +5453,9 @@ export function MobileMapScreen({
             if (nextTab === 'places') setDrawerMode('places');
             else if (nextTab === 'people') setDrawerMode('people');
           }}
-          onExpandChat={() => {
-            setInspectorOpen(false);
-            setMapViewMode('chat');
-          }}
           onClose={() => setInspectorOpen(false)}
         >
-          {inspectorTab === 'chat' ? (
-            <View style={{ height: Math.min(340, Math.round(windowHeight * 0.44)) }}>
-              {renderSharedChatStreamAndComposer(true)}
-            </View>
-          ) : inspectorTab === 'requests' ? (
+          {inspectorTab === 'requests' ? (
             <InspectorRequestsTab
               tokens={mobileTokens}
               myUserId={myUserId ?? null}
@@ -5704,14 +5721,7 @@ export function MobileMapScreen({
                     <Text style={styles.settingsHint}>Loading group members &amp; pins…</Text>
                   </View>
                 </View>
-              ) : (
-                <View style={styles.emptyDrawerBox}>
-                  <Text style={styles.settingsHint}>
-                    Tap any member above or directly on the map to view Last near at, Last seen
-                    at, and their 24h Trail.
-                  </Text>
-                </View>
-              )}
+              ) : null}
               </View>
             ) : (
               <View style={styles.placesSection}>
@@ -5950,7 +5960,15 @@ export function MobileMapScreen({
       )}
 
       {/* Messenger-Style Full-Focus Group Chat (exact web copy) */}
-      {mapViewMode === 'chat' && (
+      <AnimatedPresence
+        visible={mapViewMode === 'chat'}
+        variant="float-up"
+        reducedMotion={mobileTokens.reducedMotion}
+        enterDurationMs={250}
+        exitDurationMs={180}
+        pointerEvents={mapViewMode === 'chat' ? 'auto' : 'none'}
+        style={[StyleSheet.absoluteFill, { zIndex: 22 }]}
+      >
         <MobileMessengerFocusView
           tokens={mobileTokens}
           topInset={Math.max(insets.top + 4, 12)}
@@ -5968,16 +5986,11 @@ export function MobileMapScreen({
           onCreateGroup={handleCreateGroup}
           onOpenJoinQr={() => openJoinQrModal(false)}
           onOpenShareVideo={() => setShareVideoModalOpen(true)}
-          onCollapseToInspector={() => {
-            setMapViewMode(lastNonChatModeRef.current);
-            setInspectorTab('chat');
-            setInspectorOpen(true);
-          }}
           onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
         >
           {renderSharedChatStreamAndComposer(false)}
         </MobileMessengerFocusView>
-      )}
+      </AnimatedPresence>
 
       {/* Bottom Chrome: [Bottom-Left Controls] [Bottom-Center Mode Dock] [Bottom-Right Inspector Toggle] */}
       {!timelapseFocusMode && (
@@ -6115,7 +6128,7 @@ export function MobileMapScreen({
                 testID="mobile-inspector-trigger"
                 tokens={mobileTokens}
                 active={inspectorOpen}
-                badgeCount={unreadChatCount + pendingIncomingRequestCount}
+                badgeCount={pendingIncomingRequestCount}
                 accessibilityLabel="Toggle group inspector panel"
                 onPress={() => {
                   setGroupPopoverOpen(false);
@@ -7031,7 +7044,7 @@ export function createMobileStyles(
       backgroundColor: isDark ? 'rgba(24, 24, 27, 0.94)' : 'rgba(255, 255, 255, 0.96)',
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: 999,
@@ -7047,7 +7060,7 @@ export function createMobileStyles(
     },
     placeMarkerLabel: {
       fontSize: 10,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 7,
       paddingVertical: 2,
       borderRadius: 8,
@@ -7099,7 +7112,7 @@ export function createMobileStyles(
       backgroundColor: ui.ctaBg,
       color: ui.ctaText,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 999,
@@ -7181,8 +7194,8 @@ export function createMobileStyles(
       shadowOffset: { width: 0, height: 4 },
       elevation: 4,
     },
-    groupPillName: { color: ui.ink, fontSize: 13, fontWeight: '700', flexShrink: 1 },
-    groupPillChevron: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    groupPillName: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold, flexShrink: 1 },
+    groupPillChevron: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     pickingBanner: {
       flex: 1,
       flexDirection: 'row',
@@ -7195,8 +7208,8 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       paddingVertical: 9,
     },
-    pickingBannerText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
-    pickingCancelText: { color: '#93c5fd', fontSize: 12, fontWeight: '700' },
+    pickingBannerText: { color: '#ffffff', fontSize: 12, fontFamily: APP_FONTS.bold },
+    pickingCancelText: { color: '#93c5fd', fontSize: 12, fontFamily: APP_FONTS.bold },
     profileAvatarBtn: {
       width: 44,
       height: 44,
@@ -7213,7 +7226,7 @@ export function createMobileStyles(
       elevation: 5,
     },
     topAvatarImg: { width: '100%', height: '100%' },
-    topAvatarInitial: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
+    topAvatarInitial: { color: '#ffffff', fontSize: 15, fontFamily: APP_FONTS.bold },
     floatingControlsWrap: {
       position: 'absolute',
       left: 14,
@@ -7265,14 +7278,14 @@ export function createMobileStyles(
     mapOptionsTitle: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       textTransform: 'uppercase',
       letterSpacing: 0.6,
     },
     mapOptionsCloseText: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     mapOptionsRow: {
       flexDirection: 'row',
@@ -7283,7 +7296,7 @@ export function createMobileStyles(
     mapOptionsLabel: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
     },
     mapOptionsPillBtn: {
       borderRadius: 8,
@@ -7300,7 +7313,7 @@ export function createMobileStyles(
     mapOptionsPillText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     mapOptionsPillTextActive: {
       color: ui.ctaText,
@@ -7324,7 +7337,7 @@ export function createMobileStyles(
     mapOptionsSegText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     mapOptionsSegTextActive: {
       color: ui.ctaText,
@@ -7352,7 +7365,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    floatingBadgeText: { color: ui.ctaText, fontSize: 10, fontWeight: '700' },
+    floatingBadgeText: { color: ui.ctaText, fontSize: 10, fontFamily: APP_FONTS.bold },
     chatToastBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7390,7 +7403,7 @@ export function createMobileStyles(
     loadingPillText: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
     },
     loadingDrawerRow: {
       flexDirection: 'row',
@@ -7400,9 +7413,9 @@ export function createMobileStyles(
       paddingHorizontal: 4,
     },
     chatToastTextWrap: { flex: 1 },
-    chatToastSender: { color: '#e4e4e7', fontSize: 11, fontWeight: '700' },
-    chatToastBody: { color: '#ffffff', fontSize: 13, fontWeight: '500', marginTop: 1 },
-    chatToastAction: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+    chatToastSender: { color: '#e4e4e7', fontSize: 11, fontFamily: APP_FONTS.bold },
+    chatToastBody: { color: '#ffffff', fontSize: 13, fontFamily: APP_FONTS.medium, marginTop: 1 },
+    chatToastAction: { color: '#ffffff', fontSize: 12, fontFamily: APP_FONTS.bold },
     bottomSheet: {
       position: 'absolute',
       left: 0,
@@ -7441,13 +7454,13 @@ export function createMobileStyles(
     drawerHeaderTitle: {
       color: ui.ink,
       fontSize: 15,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       flex: 1,
     },
     drawerCollapseText: {
       color: ui.inkMuted,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     memberStripScroll: {
       flexGrow: 0,
@@ -7455,7 +7468,7 @@ export function createMobileStyles(
     },
     memberStrip: {
       gap: 8,
-      paddingVertical: 2,
+      paddingVertical: 4,
     },
     memberChip: {
       flexDirection: 'row',
@@ -7474,7 +7487,7 @@ export function createMobileStyles(
     },
     memberChipAvatar: { width: 18, height: 18, borderRadius: 999 },
     memberChipDot: { width: 7, height: 7, borderRadius: 999 },
-    memberChipText: { color: ui.ink, fontSize: 12, fontWeight: '600' },
+    memberChipText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
     memberChipTextSelected: { color: ui.ctaText },
     openMapsBtn: {
       backgroundColor: ui.ctaBg,
@@ -7486,7 +7499,7 @@ export function createMobileStyles(
     openMapsBtnText: {
       color: ui.ctaText,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     shareInput: {
       borderWidth: 1,
@@ -7497,6 +7510,7 @@ export function createMobileStyles(
       paddingVertical: 9,
       fontSize: 13,
       color: ui.ink,
+      fontFamily: APP_FONTS.regular,
     },
     shareLinkCard: {
       flexDirection: 'row',
@@ -7519,7 +7533,7 @@ export function createMobileStyles(
     shareOpenBtnText: {
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     shareRevokeBtn: {
       borderRadius: 8,
@@ -7532,10 +7546,15 @@ export function createMobileStyles(
     shareRevokeBtnText: {
       color: ui.errorText,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     drawerBodyScroll: { flex: 1 },
-    drawerBodyContent: { paddingBottom: 10, gap: 10 },
+    drawerBodyContent: {
+      paddingHorizontal: 12,
+      paddingTop: 6,
+      paddingBottom: 12,
+      gap: 10,
+    },
     memberDetailCard: {
       backgroundColor: ui.surfaceMuted,
       borderRadius: 14,
@@ -7550,7 +7569,7 @@ export function createMobileStyles(
       justifyContent: 'space-between',
     },
     memberDetailIdentity: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    memberDetailName: { color: ui.ink, fontSize: 16, fontWeight: '700' },
+    memberDetailName: { color: ui.ink, fontSize: 16, fontFamily: APP_FONTS.bold },
     privacyStatusPill: {
       backgroundColor: ui.badgeSuccessBg,
       borderColor: ui.badgeSuccessBorder,
@@ -7563,20 +7582,20 @@ export function createMobileStyles(
       backgroundColor: ui.badgeWarnBg,
       borderColor: ui.badgeWarnBorder,
     },
-    privacyStatusText: { color: ui.ink, fontSize: 10, fontWeight: '700' },
-    closeMiniText: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    privacyStatusText: { color: ui.ink, fontSize: 10, fontFamily: APP_FONTS.bold },
+    closeMiniText: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     detailMetaRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       gap: 10,
     },
-    detailMetaLabel: { color: ui.inkMuted, fontSize: 12, fontWeight: '600' },
-    detailMetaValue: { color: ui.ink, fontSize: 12, fontWeight: '600', flex: 1, textAlign: 'right' },
+    detailMetaLabel: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    detailMetaValue: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold, flex: 1, textAlign: 'right' },
     detailMetaMono: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      fontFamily: APP_FONTS.mono,
     },
     detailActionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
     detailTrailBtn: {
@@ -7594,7 +7613,7 @@ export function createMobileStyles(
     detailTrailBtnActive: {
       backgroundColor: ui.ctaBg,
     },
-    detailTrailBtnText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    detailTrailBtnText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     detailTrailBtnTextActive: { color: ui.ctaText },
     trailModePillRow: {
       flexDirection: 'row',
@@ -7615,7 +7634,7 @@ export function createMobileStyles(
     trailModePillText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     trailModePillTextActive: {
       color: ui.ctaText,
@@ -7640,17 +7659,18 @@ export function createMobileStyles(
     trailPointTitle: {
       color: ui.ink,
       fontSize: 12,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     trailPointMeta: {
       color: ui.inkMuted,
       fontSize: 11,
       marginTop: 2,
+      fontFamily: APP_FONTS.regular,
     },
     trailPointClose: {
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     detailFocusBtn: {
       borderRadius: 10,
@@ -7658,7 +7678,7 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       justifyContent: 'center',
     },
-    detailFocusBtnText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    detailFocusBtnText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     emptyDrawerBox: {
       backgroundColor: ui.surfaceMuted,
       borderRadius: 12,
@@ -7678,7 +7698,7 @@ export function createMobileStyles(
       paddingHorizontal: 12,
       paddingVertical: 6,
     },
-    addPlacePillText: { color: ui.ctaText, fontSize: 11, fontWeight: '700' },
+    addPlacePillText: { color: ui.ctaText, fontSize: 11, fontFamily: APP_FONTS.bold },
     placeFormCard: {
       backgroundColor: ui.surfaceMuted,
       borderRadius: 14,
@@ -7700,7 +7720,7 @@ export function createMobileStyles(
       backgroundColor: ui.ctaBg,
       borderColor: ui.ctaBg,
     },
-    scopeChipText: { color: ui.inkSubtle, fontSize: 11, fontWeight: '600' },
+    scopeChipText: { color: ui.inkSubtle, fontSize: 11, fontFamily: APP_FONTS.semibold },
     scopeChipTextActive: { color: ui.ctaText },
     radiusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
     radiusChip: {
@@ -7712,7 +7732,7 @@ export function createMobileStyles(
       paddingVertical: 5,
     },
     radiusChipActive: { backgroundColor: ui.ctaBg, borderColor: ui.ctaBg },
-    radiusChipText: { color: ui.inkSubtle, fontSize: 11, fontWeight: '600' },
+    radiusChipText: { color: ui.inkSubtle, fontSize: 11, fontFamily: APP_FONTS.semibold },
     radiusChipTextActive: { color: ui.ctaText },
     coordBtnRow: { flexDirection: 'row', gap: 8 },
     coordActionBtn: {
@@ -7724,7 +7744,7 @@ export function createMobileStyles(
       paddingVertical: 8,
       alignItems: 'center',
     },
-    coordActionText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    coordActionText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     placeListItem: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7742,7 +7762,7 @@ export function createMobileStyles(
     placeScopeTag: { borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 },
     placeTagPrivate: { backgroundColor: isDark ? 'rgba(99, 102, 241, 0.2)' : '#eef2ff' },
     placeTagShared: { backgroundColor: isDark ? 'rgba(20, 184, 166, 0.2)' : '#f0fdfa' },
-    placeScopeTagText: { fontSize: 10, fontWeight: '700' },
+    placeScopeTagText: { fontSize: 10, fontFamily: APP_FONTS.bold },
     placeTagTextPrivate: { color: isDark ? '#a5b4fc' : '#4338ca' },
     placeTagTextShared: { color: isDark ? '#5eead4' : '#0f766e' },
     placeDeleteBtn: {
@@ -7751,7 +7771,7 @@ export function createMobileStyles(
       borderRadius: 8,
       backgroundColor: ui.errorBg,
     },
-    placeDeleteText: { color: ui.errorText, fontSize: 11, fontWeight: '700' },
+    placeDeleteText: { color: ui.errorText, fontSize: 11, fontFamily: APP_FONTS.bold },
     tabBar: {
       flexDirection: 'row',
       gap: 8,
@@ -7765,7 +7785,7 @@ export function createMobileStyles(
       backgroundColor: ui.surfaceMuted,
     },
     tabItemActive: { backgroundColor: ui.surfaceChip },
-    tabLabel: { color: ui.inkSubtle, fontSize: 12, fontWeight: '700' },
+    tabLabel: { color: ui.inkSubtle, fontSize: 12, fontFamily: APP_FONTS.bold },
     tabLabelActive: { color: ui.ink },
     chatTabRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     unreadBadge: {
@@ -7777,7 +7797,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    unreadBadgeText: { color: ui.ctaText, fontSize: 10, fontWeight: '700' },
+    unreadBadgeText: { color: ui.ctaText, fontSize: 10, fontFamily: APP_FONTS.bold },
     profileHubCard: { maxHeight: '86%' },
     hubIdentityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, paddingRight: 8 },
     hubAvatarCircle: {
@@ -7790,7 +7810,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    hubAvatarInitial: { color: '#ffffff', fontSize: 17, fontWeight: '700' },
+    hubAvatarInitial: { color: '#ffffff', fontSize: 17, fontFamily: APP_FONTS.bold },
     hubScroll: { gap: 10, paddingBottom: 16 },
     hubFeedbackBanner: {
       backgroundColor: ui.surfaceChip,
@@ -7798,7 +7818,7 @@ export function createMobileStyles(
       paddingHorizontal: 12,
       paddingVertical: 8,
     },
-    hubFeedbackText: { color: ui.ink, fontSize: 12, fontWeight: '600' },
+    hubFeedbackText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
     hubSectionCard: {
       borderRadius: 12,
       borderWidth: 1,
@@ -7812,7 +7832,7 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    hubInlineLink: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    hubInlineLink: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     segmentedRow: {
       flexDirection: 'row',
       gap: 6,
@@ -7828,10 +7848,10 @@ export function createMobileStyles(
       justifyContent: 'center',
     },
     segmentBtnActive: { backgroundColor: ui.ctaBg },
-    segmentText: { color: ui.inkSubtle, fontSize: 12, fontWeight: '700' },
+    segmentText: { color: ui.inkSubtle, fontSize: 12, fontFamily: APP_FONTS.bold },
     segmentTextActive: { color: ui.ctaText },
-    locationPromptBody: { color: ui.inkSubtle, fontSize: 14, lineHeight: 20 },
-    boldText: { color: ui.ink, fontWeight: '700' },
+    locationPromptBody: { color: ui.inkSubtle, fontSize: 14, lineHeight: 20, fontFamily: APP_FONTS.regular },
+    boldText: { color: ui.ink, fontFamily: APP_FONTS.bold },
     settingsLinkBtn: { alignSelf: 'center', paddingVertical: 6 },
     modalWrap: { flex: 1, backgroundColor: ui.canvas, paddingTop: 52 },
     modalHeader: {
@@ -7843,8 +7863,8 @@ export function createMobileStyles(
       borderBottomWidth: 1,
       borderBottomColor: ui.border,
     },
-    modalTitle: { color: ui.ink, fontSize: 18, fontWeight: '700' },
-    modalSubtitle: { color: ui.inkMuted, fontSize: 12 },
+    modalTitle: { color: ui.ink, fontSize: 18, fontFamily: APP_FONTS.bold },
+    modalSubtitle: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.regular },
     closePill: {
       backgroundColor: ui.surface,
       borderColor: ui.borderStrong,
@@ -7853,17 +7873,17 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       paddingVertical: 7,
     },
-    closeText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    closeText: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
     chatList: { flex: 1, backgroundColor: ui.canvas },
     chatListContent: { padding: 16, gap: 10 },
     chatEmptyWrap: { paddingVertical: 40, alignItems: 'center' },
-    chatEmptyText: { color: ui.inkMuted, fontSize: 13, textAlign: 'center' },
+    chatEmptyText: { color: ui.inkMuted, fontSize: 13, textAlign: 'center', fontFamily: APP_FONTS.regular },
     dateSeparator: { alignItems: 'center', marginVertical: 8 },
     dateSeparatorText: {
       backgroundColor: ui.surfaceChip,
       color: ui.inkSubtle,
       fontSize: 11,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
       paddingHorizontal: 10,
       paddingVertical: 3,
       borderRadius: 999,
@@ -7882,14 +7902,14 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
-    chatAvatarInitials: { color: ui.ctaText, fontSize: 11, fontWeight: '700' },
+    chatAvatarInitials: { color: ui.ctaText, fontSize: 11, fontFamily: APP_FONTS.bold },
     chatColumn: { maxWidth: '78%' },
     chatColumnMine: { alignItems: 'flex-end' },
     chatColumnOther: { alignItems: 'flex-start' },
     chatMetaHeader: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
       marginBottom: 3,
       paddingHorizontal: 2,
     },
@@ -7901,10 +7921,10 @@ export function createMobileStyles(
       borderWidth: 1,
       borderBottomLeftRadius: 4,
     },
-    chatBody: { fontSize: 14, lineHeight: 19 },
+    chatBody: { fontSize: 14, lineHeight: 19, fontFamily: APP_FONTS.regular },
     chatBodyMine: { color: ui.ctaText },
     chatBodyOther: { color: ui.ink },
-    chatTimeFooter: { color: ui.inkMuted, fontSize: 10, marginTop: 2, paddingHorizontal: 2 },
+    chatTimeFooter: { color: ui.inkMuted, fontSize: 10, marginTop: 2, paddingHorizontal: 2, fontFamily: APP_FONTS.regular },
     chatTimeFooterMine: { color: ui.inkMuted },
     chatComposer: {
       flexDirection: 'row',
@@ -7927,6 +7947,7 @@ export function createMobileStyles(
       paddingVertical: 10,
       color: ui.ink,
       fontSize: 14,
+      fontFamily: APP_FONTS.regular,
     },
     sendIconBtn: {
       width: 40,
@@ -7937,7 +7958,7 @@ export function createMobileStyles(
       justifyContent: 'center',
     },
     sendIconBtnDisabled: { opacity: 0.4 },
-    sendBtnText: { color: ui.ctaText, fontWeight: '700', fontSize: 16 },
+    sendBtnText: { color: ui.ctaText, fontFamily: APP_FONTS.bold, fontSize: 16 },
     flexOne: { flex: 1 },
     sheetBackdrop: {
       flex: 1,
@@ -7980,7 +8001,7 @@ export function createMobileStyles(
       paddingHorizontal: 14,
       paddingVertical: 12,
     },
-    menuRowAction: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    menuRowAction: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     themeSegmentGroup: {
       flexDirection: 'row',
       backgroundColor: isDark ? '#3f3f46' : '#e4e4e7',
@@ -7998,7 +8019,7 @@ export function createMobileStyles(
     },
     themeSegmentText: {
       fontSize: 11,
-      fontWeight: '600',
+      fontFamily: APP_FONTS.semibold,
       color: ui.inkSubtle,
     },
     themeSegmentTextActive: {
@@ -8036,10 +8057,10 @@ export function createMobileStyles(
       justifyContent: 'center',
     },
     settingsAvatarImg: { width: '100%', height: '100%' },
-    settingsAvatarInitial: { color: '#ffffff', fontSize: 22, fontWeight: '700' },
+    settingsAvatarInitial: { color: '#ffffff', fontSize: 22, fontFamily: APP_FONTS.bold },
     avatarMeta: { flex: 1, gap: 4 },
-    settingsSectionTitle: { color: ui.ink, fontSize: 14, fontWeight: '700' },
-    settingsHint: { color: ui.inkMuted, fontSize: 12 },
+    settingsSectionTitle: { color: ui.ink, fontSize: 14, fontFamily: APP_FONTS.bold },
+    settingsHint: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.regular },
     removePhotoBtn: {
       alignSelf: 'flex-start',
       backgroundColor: ui.surfaceChip,
@@ -8048,8 +8069,8 @@ export function createMobileStyles(
       paddingVertical: 5,
       marginTop: 2,
     },
-    removePhotoText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
-    fieldLabel: { color: ui.inkMuted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+    removePhotoText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
+    fieldLabel: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.bold, textTransform: 'uppercase' },
     fieldInput: {
       backgroundColor: ui.surfaceMuted,
       borderColor: ui.border,
@@ -8059,9 +8080,10 @@ export function createMobileStyles(
       paddingVertical: 10,
       color: ui.ink,
       fontSize: 14,
+      fontFamily: APP_FONTS.regular,
     },
-    errorText: { color: ui.errorText, fontSize: 12, fontWeight: '600' },
-    successText: { color: ui.badgeSuccessText, fontSize: 12, fontWeight: '600' },
+    errorText: { color: ui.errorText, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    successText: { color: ui.badgeSuccessText, fontSize: 12, fontFamily: APP_FONTS.semibold },
     primaryBlackBtn: {
       flexDirection: 'row',
       backgroundColor: ui.ctaBg,
@@ -8072,7 +8094,7 @@ export function createMobileStyles(
       gap: 8,
       marginTop: 4,
     },
-    primaryBlackText: { color: ui.ctaText, fontSize: 13, fontWeight: '700' },
+    primaryBlackText: { color: ui.ctaText, fontSize: 13, fontFamily: APP_FONTS.bold },
     outlineBlackBtn: {
       flexDirection: 'row',
       backgroundColor: ui.secondaryBg,
@@ -8085,7 +8107,7 @@ export function createMobileStyles(
       gap: 8,
       marginTop: 4,
     },
-    outlineBlackText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    outlineBlackText: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
     btnBusy: { opacity: 0.72 },
     signOutFullBtn: {
       backgroundColor: ui.surface,
@@ -8095,7 +8117,7 @@ export function createMobileStyles(
       paddingVertical: 13,
       alignItems: 'center',
     },
-    signOutFullText: { color: ui.errorText, fontSize: 13, fontWeight: '700' },
+    signOutFullText: { color: ui.errorText, fontSize: 13, fontFamily: APP_FONTS.bold },
     scannerFull: { flex: 1, backgroundColor: '#000000' },
     scannerOverlayBar: {
       position: 'absolute',
@@ -8109,10 +8131,10 @@ export function createMobileStyles(
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    scannerOverlayText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
+    scannerOverlayText: { color: '#ffffff', fontSize: 13, fontFamily: APP_FONTS.bold },
     headerTitleFlex: { flex: 1, paddingRight: 12 },
-    previewGroupName: { color: ui.ink, fontSize: 18, fontWeight: '700' },
-    skipPromptText: { color: ui.ink, fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    previewGroupName: { color: ui.ink, fontSize: 18, fontFamily: APP_FONTS.bold },
+    skipPromptText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold, textAlign: 'center' },
     videoCalloutCard: {
       backgroundColor: isDark ? 'rgba(24,24,27,0.96)' : 'rgba(255,255,255,0.97)',
       borderColor: ui.border,
@@ -8123,8 +8145,8 @@ export function createMobileStyles(
       marginBottom: 4,
       maxWidth: 170,
     },
-    videoCalloutTitle: { color: ui.ink, fontSize: 10, fontWeight: '700' },
-    videoCalloutSub: { color: ui.inkMuted, fontSize: 9 },
+    videoCalloutTitle: { color: ui.ink, fontSize: 10, fontFamily: APP_FONTS.bold },
+    videoCalloutSub: { color: ui.inkMuted, fontSize: 9, fontFamily: APP_FONTS.regular },
     videoPinCircle: {
       width: 28,
       height: 28,
@@ -8140,19 +8162,19 @@ export function createMobileStyles(
       backgroundColor: '#059669',
       transform: [{ scale: 1.15 }],
     },
-    videoPinPlayText: { color: '#ffffff', fontSize: 10, fontWeight: '800', marginLeft: 1 },
+    videoPinPlayText: { color: '#ffffff', fontSize: 10, fontFamily: APP_FONTS.bold, marginLeft: 1 },
     videoPinDuration: {
       marginTop: 2,
       backgroundColor: 'rgba(9,9,11,0.85)',
       color: '#ffffff',
       fontSize: 9,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
       paddingHorizontal: 5,
       paddingVertical: 1,
       borderRadius: 999,
       overflow: 'hidden',
     },
-    videoRailBtnText: { color: ui.ink, fontSize: 14, fontWeight: '800' },
+    videoRailBtnText: { color: ui.ink, fontSize: 14, fontFamily: APP_FONTS.bold },
     videoPickBanner: {
       position: 'absolute',
       alignSelf: 'center',
@@ -8167,14 +8189,14 @@ export function createMobileStyles(
       paddingVertical: 8,
       zIndex: 28,
     },
-    videoPickBannerText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    videoPickBannerText: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     videoPickCancelBtn: {
       backgroundColor: ui.surfaceChip,
       borderRadius: 999,
       paddingHorizontal: 10,
       paddingVertical: 4,
     },
-    videoPickCancelText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    videoPickCancelText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     chatAttImage: {
       width: 200,
       height: 150,
@@ -8193,8 +8215,8 @@ export function createMobileStyles(
       backgroundColor:
         ui.ctaText === '#09090b' ? 'rgba(9, 9, 11, 0.08)' : 'rgba(255, 255, 255, 0.14)',
     },
-    chatAttFileName: { color: ui.ink, fontSize: 12, fontWeight: '600' },
-    chatAttFileSize: { color: ui.inkMuted, fontSize: 10 },
+    chatAttFileName: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    chatAttFileSize: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.regular },
     chatAttFileSizeMine: {
       color: ui.ctaText === '#09090b' ? 'rgba(9, 9, 11, 0.68)' : 'rgba(255, 255, 255, 0.75)',
     },
@@ -8218,8 +8240,8 @@ export function createMobileStyles(
       paddingVertical: 5,
       maxWidth: 170,
     },
-    pendingAttText: { color: ui.ink, fontSize: 11, fontWeight: '600', flexShrink: 1 },
-    pendingAttRemove: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    pendingAttText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold, flexShrink: 1 },
+    pendingAttRemove: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     chatToolBtn: {
       width: 34,
       height: 34,
@@ -8236,6 +8258,6 @@ export function createMobileStyles(
       backgroundColor: '#e11d48',
       borderColor: '#e11d48',
     },
-    chatToolBtnText: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    chatToolBtnText: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
   });
 }

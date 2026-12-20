@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
+import { APP_FONTS } from './fonts';
 import type { MobileUiTokens } from './m3-tokens';
 
 export interface DisclosureRowProps {
@@ -55,7 +56,7 @@ export function DisclosureRow({
               styles.label,
               {
                 color: tokens.palette.ink,
-                fontWeight: highlighted ? '600' : '500',
+                fontFamily: highlighted ? APP_FONTS.semibold : APP_FONTS.medium,
               },
             ]}
           >
@@ -126,6 +127,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 10,
+    fontFamily: APP_FONTS.regular,
     flexShrink: 1,
   },
   right: {
@@ -142,7 +144,7 @@ const styles = StyleSheet.create({
   },
   valueLabel: {
     fontSize: 10,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.monoMedium,
     fontVariant: ['tabular-nums'],
   },
 });

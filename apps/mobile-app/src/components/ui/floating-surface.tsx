@@ -8,6 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
+import { APP_FONTS } from './fonts';
 import type { MobileUiTokens } from './m3-tokens';
 
 export interface FloatingSurfaceProps {
@@ -200,7 +201,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 9,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.monoSemiBold,
     fontVariant: ['tabular-nums'],
   },
 });

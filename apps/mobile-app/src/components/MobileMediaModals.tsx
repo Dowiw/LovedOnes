@@ -26,7 +26,9 @@ import {
   loadCachedVideoShareGroups,
   saveCachedVideoShareGroups,
 } from '../services/mediaShareCache';
+import { uploadMultipartFile } from '../services/multipartUpload';
 import type { OnboardingPalette } from '../services/onboardingTheme';
+import { APP_FONTS } from './ui/fonts';
 
 export interface MobileGroupOption {
   id: string;
@@ -107,7 +109,7 @@ export function MobileAudioAttachmentRow({
           style={{
             color: isMine ? '#09090b' : ui.ctaText,
             fontSize: 10,
-            fontWeight: '800',
+            fontFamily: APP_FONTS.bold,
           }}
         >
           {status.playing ? '❚❚' : '▶'}
@@ -118,7 +120,7 @@ export function MobileAudioAttachmentRow({
           numberOfLines={1}
           style={{
             fontSize: 11,
-            fontWeight: '600',
+            fontFamily: APP_FONTS.semibold,
             color: isMine ? '#ffffff' : ui.ink,
           }}
         >
@@ -128,7 +130,7 @@ export function MobileAudioAttachmentRow({
           style={{
             fontSize: 10,
             color: isMine ? 'rgba(255,255,255,0.75)' : ui.inkMuted,
-            fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+            fontFamily: APP_FONTS.mono,
           }}
         >
           {totalSec > 0 ? `${currentSec}s / ${totalSec}s` : status.isLoaded ? 'Voice memo' : 'Tap to play'}
@@ -272,7 +274,7 @@ export function MobileLocationVideoPlayerModal({
           <View style={styles.playerHeader}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={{ color: ui.ink, fontSize: 14, fontWeight: '700' }}>
+                <Text style={{ color: ui.ink, fontSize: 14, fontFamily: APP_FONTS.bold }}>
                   {snippet.username}
                 </Text>
                 {fromStory && (
@@ -304,7 +306,7 @@ export function MobileLocationVideoPlayerModal({
                 onPress={onClose}
                 style={[styles.doneBtn, { backgroundColor: ui.surfaceChip }]}
               >
-                <Text style={{ color: ui.ink, fontSize: 12, fontWeight: '700' }}>Close</Text>
+                <Text style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>Close</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -510,30 +512,29 @@ export function MobileShareVideoModal({
         mode: isAllSelected ? 'all' : selectionMode,
         groupIds: selectedGroupIds,
       });
-      const fd = new FormData();
-      fd.append('video', {
-        uri: videoAsset.uri,
-        name: videoAsset.name,
-        type: videoAsset.mimeType,
-      } as unknown as Blob);
-      fd.append('latitude', String(resolvedLoc.latitude));
-      fd.append('longitude', String(resolvedLoc.longitude));
-      fd.append('durationMs', String(videoAsset.durationMs));
-      fd.append('groupIds', JSON.stringify(selectedGroupIds));
-      fd.append('recordedAt', new Date().toISOString());
-      if (resolvedLoc.placeId) fd.append('placeId', resolvedLoc.placeId);
-      if (locationLabel.trim()) fd.append('locationLabel', locationLabel.trim());
-      if (caption.trim()) fd.append('caption', caption.trim());
+      const parameters: Record<string, string> = {
+        latitude: String(resolvedLoc.latitude),
+        longitude: String(resolvedLoc.longitude),
+        durationMs: String(videoAsset.durationMs),
+        groupIds: JSON.stringify(selectedGroupIds),
+        recordedAt: new Date().toISOString(),
+      };
+      if (resolvedLoc.placeId) parameters.placeId = resolvedLoc.placeId;
+      if (locationLabel.trim()) parameters.locationLabel = locationLabel.trim();
+      if (caption.trim()) parameters.caption = caption.trim();
 
-      const res = await fetch(`${serverUrl}/api/realtime/location-videos`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken}` },
-        body: fd,
-      });
-      const body = (await res.json().catch(() => ({}))) as {
+      const res = await uploadMultipartFile<{
         snippet?: LocationVideoSnippet;
         error?: string;
-      };
+      }>({
+        url: `${serverUrl}/api/realtime/location-videos`,
+        accessToken,
+        fileUri: videoAsset.uri,
+        fieldName: 'video',
+        mimeType: videoAsset.mimeType,
+        parameters,
+      });
+      const body = res.body ?? {};
       if (!res.ok || !body.snippet) {
         throw new Error(body.error || `Upload failed (HTTP ${res.status})`);
       }
@@ -560,14 +561,14 @@ export function MobileShareVideoModal({
         }}
       >
         <View style={[styles.shareHeader, { borderBottomColor: ui.border }]}>
-          <Text style={{ color: ui.ink, fontSize: 17, fontWeight: '700' }}>
+          <Text style={{ color: ui.ink, fontSize: 17, fontFamily: APP_FONTS.bold }}>
             Share Location Video Moment
           </Text>
           <TouchableOpacity
             onPress={onClose}
             style={[styles.doneBtn, { backgroundColor: ui.surfaceChip }]}
           >
-            <Text style={{ color: ui.ink, fontSize: 12, fontWeight: '700' }}>Cancel</Text>
+            <Text style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>Cancel</Text>
           </TouchableOpacity>
         </View>
 
@@ -577,7 +578,7 @@ export function MobileShareVideoModal({
               onPress={() => void pickVideo(true)}
               style={[styles.pickVideoBtn, { backgroundColor: ui.surface, borderColor: ui.border }]}
             >
-              <Text style={{ color: ui.ink, fontSize: 13, fontWeight: '700' }}>
+              <Text style={{ color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold }}>
                 Record Video (≤60s)
               </Text>
             </TouchableOpacity>
@@ -585,7 +586,7 @@ export function MobileShareVideoModal({
               onPress={() => void pickVideo(false)}
               style={[styles.pickVideoBtn, { backgroundColor: ui.surface, borderColor: ui.border }]}
             >
-              <Text style={{ color: ui.ink, fontSize: 13, fontWeight: '700' }}>
+              <Text style={{ color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold }}>
                 Choose from Library
               </Text>
             </TouchableOpacity>
@@ -601,7 +602,7 @@ export function MobileShareVideoModal({
                 padding: 10,
               }}
             >
-              <Text numberOfLines={1} style={{ color: ui.ink, fontSize: 12, fontWeight: '600' }}>
+              <Text numberOfLines={1} style={{ color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold }}>
                 Selected: {videoAsset.name} ({Math.max(1, Math.round(videoAsset.durationMs / 1000))}s)
               </Text>
             </View>
@@ -620,7 +621,7 @@ export function MobileShareVideoModal({
                 },
               ]}
             >
-              <Text style={{ color: locationSource === 'gps' ? ui.ctaText : ui.ink, fontSize: 12, fontWeight: '700' }}>
+              <Text style={{ color: locationSource === 'gps' ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>
                 My GPS
               </Text>
             </TouchableOpacity>
@@ -634,7 +635,7 @@ export function MobileShareVideoModal({
                 { backgroundColor: locationSource === 'map' ? ui.ctaBg : ui.surfaceChip },
               ]}
             >
-              <Text style={{ color: locationSource === 'map' ? ui.ctaText : ui.ink, fontSize: 12, fontWeight: '700' }}>
+              <Text style={{ color: locationSource === 'map' ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>
                 Tap Map
               </Text>
             </TouchableOpacity>
@@ -652,7 +653,7 @@ export function MobileShareVideoModal({
                 },
               ]}
             >
-              <Text style={{ color: locationSource === 'place' ? ui.ctaText : ui.ink, fontSize: 12, fontWeight: '700' }}>
+              <Text style={{ color: locationSource === 'place' ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold }}>
                 Place
               </Text>
             </TouchableOpacity>
@@ -686,7 +687,7 @@ export function MobileShareVideoModal({
                       },
                     ]}
                   >
-                    <Text style={{ color: active ? ui.ctaText : ui.ink, fontSize: 12, fontWeight: '600' }}>
+                    <Text style={{ color: active ? ui.ctaText : ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold }}>
                       {p.name}
                     </Text>
                   </TouchableOpacity>
@@ -732,7 +733,7 @@ export function MobileShareVideoModal({
                   style={{
                     color: isAllSelected ? ui.ctaText : ui.ink,
                     fontSize: 11,
-                    fontWeight: '700',
+                    fontFamily: APP_FONTS.bold,
                   }}
                 >
                   {isAllSelected ? 'All Selected ✓' : 'Select All'}
@@ -760,7 +761,7 @@ export function MobileShareVideoModal({
                     style={{
                       color: checked ? ui.ctaText : ui.ink,
                       fontSize: 12,
-                      fontWeight: '600',
+                      fontFamily: APP_FONTS.semibold,
                     }}
                   >
                     {g.name} ({g.myPrivacy ?? 'EXACT'})
@@ -770,7 +771,7 @@ export function MobileShareVideoModal({
             })}
           </View>
 
-          {error ? <Text style={{ color: '#e11d48', fontSize: 12, fontWeight: '600' }}>{error}</Text> : null}
+          {error ? <Text style={{ color: '#e11d48', fontSize: 12, fontFamily: APP_FONTS.semibold }}>{error}</Text> : null}
 
           <TouchableOpacity
             disabled={uploading || !videoAsset || selectedGroupIds.length === 0}
@@ -784,7 +785,7 @@ export function MobileShareVideoModal({
             ]}
           >
             {uploading && <ActivityIndicator size="small" color={ui.ctaText} />}
-            <Text style={{ color: ui.ctaText, fontSize: 14, fontWeight: '700' }}>
+            <Text style={{ color: ui.ctaText, fontSize: 14, fontFamily: APP_FONTS.bold }}>
               {uploading ? 'Uploading…' : 'Share Video Moment'}
             </Text>
           </TouchableOpacity>
@@ -808,14 +809,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 12,
   },
-  lightboxTitle: { flex: 1, color: '#ffffff', fontSize: 13, fontWeight: '600', marginRight: 12 },
+  lightboxTitle: { flex: 1, color: '#ffffff', fontSize: 13, fontFamily: APP_FONTS.semibold, marginRight: 12 },
   lightboxCloseBtn: {
     backgroundColor: 'rgba(255,255,255,0.16)',
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  lightboxCloseText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+  lightboxCloseText: { color: '#ffffff', fontSize: 12, fontFamily: APP_FONTS.bold },
   lightboxImage: { flex: 1, width: '100%' },
   modalOverlay: {
     flex: 1,
@@ -841,21 +842,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
-  storyTagText: { color: '#059669', fontSize: 10, fontWeight: '700' },
+  storyTagText: { color: '#059669', fontSize: 10, fontFamily: APP_FONTS.bold },
   fuzzTag: {
     backgroundColor: 'rgba(245,158,11,0.18)',
     borderRadius: 999,
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
-  fuzzTagText: { color: '#d97706', fontSize: 10, fontWeight: '700' },
+  fuzzTagText: { color: '#d97706', fontSize: 10, fontFamily: APP_FONTS.bold },
   deleteBtn: {
     backgroundColor: 'rgba(225,29,72,0.12)',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  deleteBtnText: { color: '#e11d48', fontSize: 11, fontWeight: '700' },
+  deleteBtnText: { color: '#e11d48', fontSize: 11, fontFamily: APP_FONTS.bold },
   doneBtn: {
     borderRadius: 999,
     paddingHorizontal: 12,
@@ -886,7 +887,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sectionLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
+  sectionLabel: { fontSize: 11, fontFamily: APP_FONTS.bold, letterSpacing: 0.6 },
   locChip: {
     flex: 1,
     borderRadius: 10,
@@ -899,6 +900,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
+    fontFamily: APP_FONTS.regular,
   },
   selectAllBtn: {
     borderRadius: 8,

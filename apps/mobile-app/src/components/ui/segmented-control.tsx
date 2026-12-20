@@ -7,6 +7,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { APP_FONTS } from './fonts';
 import type { MobileUiTokens } from './m3-tokens';
 
 export interface SegmentedOption<T extends string> {
@@ -188,7 +189,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   badge: {
     minWidth: 16,
@@ -200,7 +201,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 9,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.monoSemiBold,
     fontVariant: ['tabular-nums'],
   },
   switchPill: {
@@ -212,6 +213,6 @@ const styles = StyleSheet.create({
   },
   switchText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
 });

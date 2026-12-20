@@ -12,14 +12,15 @@ import {
 } from 'react-native';
 import {
   MessageSquare,
-  Minimize2,
   PanelLeft,
   Plus,
   QrCode,
   Video,
   X,
 } from 'lucide-react-native';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
+import { AnimatedPresence } from '../ui/motion';
 import { SegmentedControl } from '../ui/segmented-control';
 import type { TopCapsuleGroupItem } from './top-map-capsule';
 
@@ -37,7 +38,6 @@ export interface MobileMessengerFocusViewProps {
   onCreateGroup: (name: string) => Promise<void>;
   onOpenJoinQr: () => void;
   onOpenShareVideo: () => void;
-  onCollapseToInspector: () => void;
   onBackToMap: () => void;
   children: React.ReactNode;
 }
@@ -45,7 +45,7 @@ export interface MobileMessengerFocusViewProps {
 /**
  * Direct mobile port of web's `MessengerFocusView.tsx`:
  * Full-focus group chat above the bottom mode dock, with slide-over group rail,
- * All/Media filter, share video shortcut, and collapse-to-inspector button.
+ * All/Media filter, and share video shortcut.
  */
 export function MobileMessengerFocusView({
   tokens,
@@ -61,7 +61,6 @@ export function MobileMessengerFocusView({
   onCreateGroup,
   onOpenJoinQr,
   onOpenShareVideo,
-  onCollapseToInspector,
   onBackToMap,
   children,
 }: MobileMessengerFocusViewProps) {
@@ -164,20 +163,6 @@ export function MobileMessengerFocusView({
             </Pressable>
           )}
           <Pressable
-            testID="messenger-collapse-btn"
-            onPress={onCollapseToInspector}
-            accessibilityLabel="Collapse chat into inspector"
-            style={({ pressed }) => [
-              styles.headerIconBtn,
-              {
-                borderRadius: tokens.radius.control,
-                backgroundColor: pressed ? tokens.trackBg : 'transparent',
-              },
-            ]}
-          >
-            <Minimize2 size={15} color={tokens.palette.inkSubtle} />
-          </Pressable>
-          <Pressable
             testID="messenger-back-map-btn"
             onPress={onBackToMap}
             accessibilityLabel="Back to map"
@@ -185,11 +170,11 @@ export function MobileMessengerFocusView({
               styles.headerIconBtn,
               {
                 borderRadius: tokens.radius.control,
-                backgroundColor: pressed ? tokens.trackBg : 'transparent',
+                backgroundColor: pressed ? tokens.palette.errorBg : 'transparent',
               },
             ]}
           >
-            <X size={16} color={tokens.palette.inkSubtle} />
+            <X size={16} color={tokens.palette.errorText} />
           </Pressable>
         </View>
       </View>
@@ -226,17 +211,28 @@ export function MobileMessengerFocusView({
       </KeyboardAvoidingView>
 
       {/* Collapsible Mobile Group Rail Drawer */}
-      {railOpen && (
-        <View style={styles.railOverlay}>
-          <View
-            style={[
-              styles.railCard,
-              {
-                backgroundColor: tokens.palette.surface,
-                borderRightColor: tokens.palette.border,
-              },
-            ]}
-          >
+      <AnimatedPresence
+        visible={railOpen}
+        variant="fade"
+        reducedMotion={tokens.reducedMotion}
+        enterDurationMs={200}
+        exitDurationMs={160}
+        style={styles.railOverlay}
+      >
+        <AnimatedPresence
+          visible={railOpen}
+          variant="slide-left"
+          reducedMotion={tokens.reducedMotion}
+          enterDurationMs={240}
+          exitDurationMs={170}
+          style={[
+            styles.railCard,
+            {
+              backgroundColor: tokens.palette.surface,
+              borderRightColor: tokens.palette.border,
+            },
+          ]}
+        >
             <View style={[styles.railHeader, { borderBottomColor: tokens.divider }]}>
               <View style={styles.railTitleRow}>
                 <MessageSquare size={15} color={tokens.palette.ink} />
@@ -249,8 +245,18 @@ export function MobileMessengerFocusView({
                   </Text>
                 </View>
               </View>
-              <Pressable onPress={() => setRailOpen(false)} style={styles.headerIconBtn}>
-                <X size={15} color={tokens.palette.inkMuted} />
+              <Pressable
+                onPress={() => setRailOpen(false)}
+                accessibilityLabel="Close groups drawer"
+                style={({ pressed }) => [
+                  styles.headerIconBtn,
+                  {
+                    borderRadius: tokens.radius.control,
+                    backgroundColor: pressed ? tokens.palette.errorBg : 'transparent',
+                  },
+                ]}
+              >
+                <X size={15} color={tokens.palette.errorText} />
               </Pressable>
             </View>
 
@@ -381,14 +387,13 @@ export function MobileMessengerFocusView({
                 );
               })}
             </ScrollView>
-          </View>
+        </AnimatedPresence>
 
-          <Pressable
-            style={styles.railScrim}
-            onPress={() => setRailOpen(false)}
-          />
-        </View>
-      )}
+        <Pressable
+          style={styles.railScrim}
+          onPress={() => setRailOpen(false)}
+        />
+      </AnimatedPresence>
     </View>
   );
 }
@@ -423,11 +428,12 @@ const styles = StyleSheet.create({
   },
   groupTitle: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.2,
   },
   groupSub: {
     fontSize: 10,
+    fontFamily: APP_FONTS.regular,
     marginTop: 1,
   },
   headerRight: {
@@ -479,7 +485,7 @@ const styles = StyleSheet.create({
   },
   railTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   railCount: {
     paddingHorizontal: 6,
@@ -488,7 +494,7 @@ const styles = StyleSheet.create({
   },
   railCountText: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.monoSemiBold,
     fontVariant: ['tabular-nums'],
   },
   railQuickActions: {
@@ -509,7 +515,7 @@ const styles = StyleSheet.create({
   },
   railMiniBtnText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   railNewGroupRow: {
     flexDirection: 'row',
@@ -532,7 +538,7 @@ const styles = StyleSheet.create({
   },
   railCreateText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   railList: {
     padding: 10,
@@ -548,11 +554,11 @@ const styles = StyleSheet.create({
   },
   railItemName: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
     flex: 1,
   },
   railItemMeta: {
     fontSize: 10,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
 });

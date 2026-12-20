@@ -13,6 +13,7 @@ import type {
   LocationRequestItem,
   PlaceTransitionEvent,
 } from '@loved-ones/shared';
+import { APP_FONTS } from '../ui/fonts';
 import type { MobileUiTokens } from '../ui/m3-tokens';
 
 export interface InspectorRequestsTabProps {
@@ -312,6 +313,7 @@ const styles = StyleSheet.create({
   },
   hintText: {
     fontSize: 12,
+    fontFamily: APP_FONTS.regular,
   },
   section: {
     gap: 8,
@@ -327,11 +329,12 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.semibold,
     letterSpacing: 0.6,
   },
   emptyText: {
     fontSize: 12,
+    fontFamily: APP_FONTS.regular,
   },
   requestCard: {
     borderWidth: 1,
@@ -347,7 +350,7 @@ const styles = StyleSheet.create({
   },
   requestTitle: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     flex: 1,
   },
   durPill: {
@@ -360,7 +363,7 @@ const styles = StyleSheet.create({
   },
   durText: {
     fontSize: 10,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.monoMedium,
     fontVariant: ['tabular-nums'],
   },
   requestMsg: {
@@ -383,7 +386,7 @@ const styles = StyleSheet.create({
   },
   acceptBtnText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   durationToggleBtn: {
     paddingHorizontal: 8,
@@ -393,7 +396,7 @@ const styles = StyleSheet.create({
   },
   durationToggleText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.monoMedium,
     fontVariant: ['tabular-nums'],
   },
   declineBtn: {
@@ -420,7 +423,7 @@ const styles = StyleSheet.create({
   },
   memberReqName: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   activityRow: {
     flexDirection: 'row',
@@ -434,15 +437,16 @@ const styles = StyleSheet.create({
   },
   activityText: {
     fontSize: 11,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.medium,
     flex: 1,
   },
   activityTime: {
     fontSize: 10,
+    fontFamily: APP_FONTS.mono,
     fontVariant: ['tabular-nums'],
   },
   statusBadge: {
     fontSize: 10,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.semibold,
   },
 });
