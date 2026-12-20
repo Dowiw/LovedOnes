@@ -185,6 +185,10 @@ import {
 import { sendLocalNotification } from '../services/notifications';
 import { uploadMultipartFile } from '../services/multipartUpload';
 import {
+  flushOfflineMoments,
+  getPendingMomentCount,
+} from '../services/offlineMomentQueue';
+import {
   enqueueLocationPoints,
   flushOfflineLocations,
   getPendingLocationCount,
@@ -558,6 +562,7 @@ export function MobileMapScreen({
   const [showTerminator, setShowTerminator] = useState(true);
   const [terminatorTick, setTerminatorTick] = useState(0);
   const [queuedCount, setQueuedCount] = useState(0);
+  const [queuedMomentCount, setQueuedMomentCount] = useState(0);
   const [localPmtilesUri, setLocalPmtilesUri] = useState<string | null>(null);
   const [mapRegions, setMapRegions] = useState<MapRegion[]>([]);
   const [mapRegionsLoaded, setMapRegionsLoaded] = useState(false);
@@ -1116,9 +1121,42 @@ export function MobileMapScreen({
     }
   }, [viewportHydrated, locations, selfCoord, handleFitAllMembers]);
 
+  const flushQueuedMomentsIfPossible = useCallback(async () => {
+    if (!serverUrl || !accessToken) return;
+    try {
+      const pending = await getPendingMomentCount();
+      setQueuedMomentCount(pending);
+      if (pending === 0) return;
+      const res = await flushOfflineMoments({
+        serverUrl,
+        accessToken,
+        onUploaded: (snippet) => {
+          const currentGroupId = activeGroupIdRef.current;
+          if (currentGroupId && snippet.groupIds.includes(currentGroupId)) {
+            setLocationVideos((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+            setTrailsMoments((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+          }
+        },
+      });
+      setQueuedMomentCount(res.remaining);
+      if (res.uploaded > 0) {
+        setHubStatusMsg(
+          `Uploaded ${res.uploaded} queued ${res.uploaded === 1 ? 'moment' : 'moments'}.`,
+        );
+      }
+    } catch {
+      // Leave queued on device until next reconnect
+    }
+  }, [serverUrl, accessToken]);
+
   useEffect(() => {
     void checkServerAppVersion(false);
     void authedFetch('/api/auth/me').catch(() => {});
+    void flushQueuedMomentsIfPossible();
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         persistCurrentViewport();
@@ -1126,10 +1164,11 @@ export function MobileMapScreen({
         void checkServerAppVersion(false);
         void authedFetch('/api/auth/me').catch(() => {});
         void getLocationPermissionStatus().then(setPermissionInfo).catch(() => {});
+        void flushQueuedMomentsIfPossible();
       }
     });
     return () => sub.remove();
-  }, [checkServerAppVersion, persistCurrentViewport]);
+  }, [checkServerAppVersion, persistCurrentViewport, flushQueuedMomentsIfPossible]);
 
   const fetchGroups = useCallback(async () => {
     if (!serverUrl || !accessToken) return;
@@ -1281,6 +1320,7 @@ export function MobileMapScreen({
 
     socket.on('connect', () => {
       void checkServerAppVersion(false);
+      void flushQueuedMomentsIfPossible();
     });
 
     socket.on('connect_error', (err) => {
@@ -6141,6 +6181,7 @@ export function MobileMapScreen({
                   <FloatingIconButton
                     testID="mobile-record-moment-btn"
                     tokens={mobileTokens}
+                    badgeCount={queuedMomentCount}
                     accessibilityLabel="Record photo or video moment"
                     onPress={() => {
                       closeAllFloatingOverlays();
@@ -7014,6 +7055,11 @@ export function MobileMapScreen({
               prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
             );
           }
+        }}
+        onQueued={(pendingCount) => {
+          setPickedVideoCoords(null);
+          setQueuedMomentCount(pendingCount);
+          setHubStatusMsg('Saved offline — will upload when back online.');
         }}
       />
 

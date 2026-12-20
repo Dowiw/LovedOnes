@@ -91,6 +91,10 @@ import {
   type TrailTripSummary,
 } from '@loved-ones/shared';
 import {
+  flushWebOfflineMoments,
+  getWebPendingMomentCount,
+} from '@/lib/offlineMomentQueue';
+import {
   createWebChatTransport,
   GroupChatController,
 } from '@/lib/groupChat';
@@ -340,6 +344,7 @@ export default function HomePage() {
     fromStory?: boolean;
   } | null>(null);
   const [shareVideoOpen, setShareVideoOpen] = useState(false);
+  const [queuedMomentCount, setQueuedMomentCount] = useState(0);
   const [pickingVideoCoords, setPickingVideoCoords] = useState(false);
   const [pickedVideoCoords, setPickedVideoCoords] = useState<{
     latitude: number;
@@ -1078,6 +1083,61 @@ export default function HomePage() {
     );
   }
 
+  const flushWebQueuedMoments = useCallback(
+    async (token: string) => {
+      if (!token) return;
+      const pending = await getWebPendingMomentCount();
+      setQueuedMomentCount(pending);
+      if (pending === 0) return;
+      const res = await flushWebOfflineMoments({
+        accessToken: token,
+        onUploaded: (snippet) => {
+          for (const gid of snippet.groupIds) {
+            const entry = groupCacheRef.current.get(gid);
+            if (
+              entry?.locationVideos !== undefined &&
+              !entry.locationVideos.some((v) => v.id === snippet.id)
+            ) {
+              groupCacheRef.current.patch(gid, {
+                locationVideos: [snippet, ...entry.locationVideos],
+              });
+            }
+          }
+          if (activeGroupIdRef.current && snippet.groupIds.includes(activeGroupIdRef.current)) {
+            setLocationVideos((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+            setTrailsMoments((prev) =>
+              prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
+            );
+          }
+        },
+      });
+      setQueuedMomentCount(res.remaining);
+      if (res.uploaded > 0) {
+        showInAppAlertToast({
+          id: `moment-flush-${Date.now()}`,
+          title: 'Offline Moments Uploaded',
+          subtitle: 'Sync complete',
+          body: `Uploaded ${res.uploaded} queued ${res.uploaded === 1 ? 'moment' : 'moments'}.`,
+          tab: 'people',
+        });
+      }
+    },
+    [showInAppAlertToast],
+  );
+
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    const token = session.accessToken;
+    void flushWebQueuedMoments(token);
+    const onOnline = () => {
+      void flushWebQueuedMoments(token);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [session?.accessToken, flushWebQueuedMoments]);
+
   function openChatTab() {
     openChatFocus();
   }
@@ -1546,6 +1606,7 @@ export default function HomePage() {
 
     let hasConnectedOnce = false;
     socket.on('connect', () => {
+      void flushWebQueuedMoments(session.accessToken);
       if (hasConnectedOnce) {
         void playSoundCue('socket_connect');
       }
@@ -3681,6 +3742,14 @@ export default function HomePage() {
                 className="lo-press relative rounded-lg p-2 text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
               >
                 <Video className="h-4 w-4" />
+                {queuedMomentCount > 0 && (
+                  <span
+                    title={`${queuedMomentCount} moment(s) queued offline`}
+                    className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white"
+                  >
+                    {queuedMomentCount > 9 ? '9+' : queuedMomentCount}
+                  </span>
+                )}
               </button>
             )}
             <button
@@ -5937,6 +6006,17 @@ export default function HomePage() {
               prev.some((v) => v.id === snippet.id) ? prev : [snippet, ...prev],
             );
           }
+        }}
+        onQueued={(pendingCount) => {
+          setPickedVideoCoords(null);
+          setQueuedMomentCount(pendingCount);
+          showInAppAlertToast({
+            id: `moment-queued-${Date.now()}`,
+            title: 'Saved Offline',
+            subtitle: 'Waiting for connection',
+            body: 'Your moment is saved on this device and will upload automatically when back online.',
+            tab: 'people',
+          });
         }}
       />
 

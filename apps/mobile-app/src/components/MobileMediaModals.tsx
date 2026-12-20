@@ -43,6 +43,10 @@ import {
   saveCachedVideoShareGroups,
 } from '../services/mediaShareCache';
 import { uploadMultipartFile } from '../services/multipartUpload';
+import {
+  enqueueOfflineMoment,
+  isTransientMomentUploadError,
+} from '../services/offlineMomentQueue';
 import type { OnboardingPalette } from '../services/onboardingTheme';
 import { APP_FONTS } from './ui/fonts';
 
@@ -407,6 +411,7 @@ export function MobileShareVideoModal({
   onStartPickOnMap,
   onClose,
   onCreated,
+  onQueued,
 }: {
   visible: boolean;
   serverUrl: string;
@@ -422,6 +427,7 @@ export function MobileShareVideoModal({
   onStartPickOnMap: () => void;
   onClose: () => void;
   onCreated: (snippet: LocationVideoSnippet) => void;
+  onQueued?: (pendingCount: number) => void;
 }) {
   const shareableGroups = useMemo(
     () => groups.filter((g) => g.myRole !== 'SPECTATOR'),
@@ -780,6 +786,29 @@ export function MobileShareVideoModal({
 
     setUploading(true);
     setError(null);
+    const recordedAt = new Date().toISOString();
+    const resolvedDuration = capturedAsset.kind === 'photo' ? 0 : capturedAsset.durationMs;
+    const queueForLater = async () => {
+      const { pendingCount } = await enqueueOfflineMoment({
+        sourceUri: capturedAsset.uri,
+        kind: capturedAsset.kind,
+        mimeType: capturedAsset.mimeType,
+        durationMs: resolvedDuration,
+        latitude: resolvedLoc.latitude,
+        longitude: resolvedLoc.longitude,
+        placeId: resolvedLoc.placeId,
+        locationLabel: locationLabel.trim() || null,
+        caption: caption.trim() || null,
+        groupIds: selectedGroupIds,
+        recordedAt,
+      });
+      setCapturedAsset(null);
+      setCaption('');
+      setLocationLabel('');
+      onQueued?.(pendingCount);
+      onClose();
+    };
+
     try {
       await saveCachedVideoShareGroups({
         mode: isAllSelected ? 'all' : selectionMode,
@@ -788,9 +817,9 @@ export function MobileShareVideoModal({
       const parameters: Record<string, string> = {
         latitude: String(resolvedLoc.latitude),
         longitude: String(resolvedLoc.longitude),
-        durationMs: String(capturedAsset.kind === 'photo' ? 0 : capturedAsset.durationMs),
+        durationMs: String(resolvedDuration),
         groupIds: JSON.stringify(selectedGroupIds),
-        recordedAt: new Date().toISOString(),
+        recordedAt,
       };
       if (resolvedLoc.placeId) parameters.placeId = resolvedLoc.placeId;
       if (locationLabel.trim()) parameters.locationLabel = locationLabel.trim();
@@ -809,6 +838,10 @@ export function MobileShareVideoModal({
       });
       const body = res.body ?? {};
       if (!res.ok || !body.snippet) {
+        if (isTransientMomentUploadError(res.status)) {
+          await queueForLater();
+          return;
+        }
         throw new Error(body.error || `Upload failed (HTTP ${res.status})`);
       }
       setCapturedAsset(null);
@@ -817,7 +850,22 @@ export function MobileShareVideoModal({
       onCreated(body.snippet);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      // Network/transport failure: persist file + metadata to SQLite for auto-retry when back online
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      if (
+        /network|fetch|offline|timeout|connect|unreachable|socket|reset|ECONN/i.test(msg)
+      ) {
+        try {
+          await queueForLater();
+          return;
+        } catch (queueErr) {
+          setError(
+            queueErr instanceof Error ? queueErr.message : 'Unable to save moment offline',
+          );
+          return;
+        }
+      }
+      setError(msg);
     } finally {
       setUploading(false);
     }
