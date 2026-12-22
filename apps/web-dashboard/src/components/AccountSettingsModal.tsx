@@ -101,9 +101,7 @@ export function AccountSettingsModal({
   const [imageUrlInput, setImageUrlInput] = useState('');
   const [showUrlField, setShowUrlField] = useState(false);
 
-  const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [profileSaved, setProfileSaved] = useState<string | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -135,7 +133,6 @@ export function AccountSettingsModal({
         : '',
     );
     setProfileError(null);
-    setProfileSaved(null);
     setPasswordError(null);
     setPasswordSaved(null);
     setCurrentPassword('');
@@ -148,29 +145,94 @@ export function AccountSettingsModal({
     setRecoveryNotice(null);
   }, [open, session.user]);
 
+  const profileSaveTimerRef = useRef<number | null>(null);
+  const profileSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (profileSaveTimerRef.current !== null) {
+        window.clearTimeout(profileSaveTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!open) return null;
 
   const hasSafeAvatar = isSafeAvatarUrl(avatarUrl);
+
+  function persistProfile(next: {
+    username: string;
+    email: string;
+    avatarUrl: string | null;
+    immediate?: boolean;
+  }) {
+    if (profileSaveTimerRef.current !== null) {
+      window.clearTimeout(profileSaveTimerRef.current);
+      profileSaveTimerRef.current = null;
+    }
+    const cleanName = next.username.trim();
+    const cleanEmail = next.email.trim();
+    if (cleanName.length < 2 || !cleanEmail.includes('@')) {
+      return;
+    }
+    if (
+      cleanName === session.user.username &&
+      cleanEmail === session.user.email &&
+      (next.avatarUrl ?? null) === (session.user.avatarUrl ?? null)
+    ) {
+      return;
+    }
+    setProfileError(null);
+    const run = () => {
+      const seq = ++profileSeqRef.current;
+      void apiUpdateProfile(session.accessToken, {
+        username: cleanName,
+        email: cleanEmail,
+        avatarUrl: next.avatarUrl,
+        haloColor,
+        fuzzCircleColor,
+      })
+        .then((updated) => {
+          if (seq !== profileSeqRef.current) return;
+          saveSession(updated);
+          onSessionUpdated(updated);
+        })
+        .catch((err) => {
+          if (seq !== profileSeqRef.current) return;
+          setProfileError(err instanceof Error ? err.message : 'Failed to update profile');
+        });
+    };
+    if (next.immediate) {
+      run();
+    } else {
+      profileSaveTimerRef.current = window.setTimeout(() => {
+        profileSaveTimerRef.current = null;
+        run();
+      }, 650);
+    }
+  }
 
   async function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setProfileError(null);
-    setProfileSaved(null);
     try {
       const processed = await cropAndResizeImageFile(file);
       setAvatarUrl(processed);
       setImageUrlInput('');
+      persistProfile({ username, email, avatarUrl: processed, immediate: true });
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'Failed to process photo');
     }
   }
 
-  function handleApplyUrl() {
-    const trimmed = imageUrlInput.trim();
+  function handleAvatarUrlInput(raw: string) {
+    setImageUrlInput(raw);
+    const trimmed = raw.trim();
     if (!trimmed) {
       setAvatarUrl(null);
+      persistProfile({ username, email, avatarUrl: null });
       return;
     }
     if (!isSafeAvatarUrl(trimmed)) {
@@ -179,31 +241,7 @@ export function AccountSettingsModal({
     }
     setProfileError(null);
     setAvatarUrl(trimmed);
-  }
-
-  async function handleSaveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    setProfileError(null);
-    setProfileSaved(null);
-    setProfileBusy(true);
-    try {
-      const next = await withMinDelay(
-        apiUpdateProfile(session.accessToken, {
-          username: username.trim(),
-          email: email.trim(),
-          avatarUrl,
-          haloColor,
-          fuzzCircleColor,
-        }),
-      );
-      saveSession(next);
-      onSessionUpdated(next);
-      setProfileSaved('Profile updated');
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Failed to update profile');
-    } finally {
-      setProfileBusy(false);
-    }
+    persistProfile({ username, email, avatarUrl: trimmed });
   }
 
   async function handleUpdatePassword(e: React.FormEvent) {
@@ -328,14 +366,14 @@ export function AccountSettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Close account settings"
-            className="rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="rounded-full p-1.5 text-rose-500 transition hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Profile Form */}
-        <form onSubmit={handleSaveProfile} className="space-y-4">
+        <form onSubmit={(e) => e.preventDefault()} className="space-y-4">
           <div className="flex items-center gap-4 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/60">
             <button
               type="button"
@@ -381,6 +419,7 @@ export function AccountSettingsModal({
                     onClick={() => {
                       setAvatarUrl(null);
                       setImageUrlInput('');
+                      persistProfile({ username, email, avatarUrl: null, immediate: true });
                     }}
                     className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                   >
@@ -400,22 +439,13 @@ export function AccountSettingsModal({
           </div>
 
           {showUrlField && (
-            <div className="flex gap-1.5">
-              <input
-                type="url"
-                value={imageUrlInput}
-                onChange={(e) => setImageUrlInput(e.target.value)}
-                placeholder="https://example.com/avatar.jpg"
-                className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-950"
-              />
-              <button
-                type="button"
-                onClick={handleApplyUrl}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
-              >
-                Apply
-              </button>
-            </div>
+            <input
+              type="url"
+              value={imageUrlInput}
+              onChange={(e) => handleAvatarUrlInput(e.target.value)}
+              placeholder="https://example.com/avatar.jpg"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-950"
+            />
           )}
 
           <div>
@@ -428,7 +458,11 @@ export function AccountSettingsModal({
               minLength={2}
               maxLength={64}
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setUsername(next);
+                persistProfile({ username: next, email, avatarUrl });
+              }}
               className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-950"
             />
           </div>
@@ -442,7 +476,11 @@ export function AccountSettingsModal({
               required
               maxLength={255}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setEmail(next);
+                persistProfile({ username, email: next, avatarUrl });
+              }}
               className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-700 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-950"
             />
           </div>
@@ -452,26 +490,6 @@ export function AccountSettingsModal({
               {profileError}
             </div>
           )}
-          {profileSaved && (
-            <div className="lo-feedback-in flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/50 dark:text-emerald-300">
-              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              {profileSaved}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={profileBusy}
-            className="lo-press relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-lg bg-zinc-950 py-2.5 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-80 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-          >
-            {profileBusy && (
-              <>
-                <span className="lo-progress-bar absolute inset-y-0 left-0 w-1/3 bg-white/15 dark:bg-zinc-950/15" />
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              </>
-            )}
-            <span>{profileBusy ? 'Saving Profile...' : 'Save Profile'}</span>
-          </button>
         </form>
 
         {(onOpenCustomize || onOpenSounds) && (

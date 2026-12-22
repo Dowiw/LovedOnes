@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   ScrollView,
   StyleSheet,
@@ -102,8 +101,6 @@ export function MobileCustomizeModal({
   const [pinExpanded, setPinExpanded] = useState(false);
   const [draftHalo, setDraftHalo] = useState<string | null>(haloColor);
   const [draftFuzz, setDraftFuzz] = useState<string | null>(fuzzCircleColor);
-  const [pinBusy, setPinBusy] = useState(false);
-  const [pinSaved, setPinSaved] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
 
@@ -112,7 +109,6 @@ export function MobileCustomizeModal({
       setActiveTab(initialTab);
       setDraftHalo(haloColor);
       setDraftFuzz(fuzzCircleColor);
-      setPinSaved(null);
       setPinError(null);
     }
   }, [visible, initialTab, haloColor, fuzzCircleColor]);
@@ -247,25 +243,28 @@ export function MobileCustomizeModal({
         mapAccents: { ...prev.mapAccents, fallbackTrailColor: clean },
       }));
     } else if (pickerTarget.kind === 'pin-halo') {
-      setDraftHalo(clean);
+      updateHaloAndSave(clean);
     } else if (pickerTarget.kind === 'pin-fuzz') {
-      setDraftFuzz(clean);
+      updateFuzzAndSave(clean);
     }
     setPickerTarget(null);
   }
 
-  async function handleSavePins() {
+  function persistPinAppearance(nextHalo: string | null, nextFuzz: string | null) {
     setPinError(null);
-    setPinSaved(null);
-    setPinBusy(true);
-    try {
-      await onSavePinAppearance(draftHalo, draftFuzz);
-      setPinSaved('Map pin colors saved');
-    } catch (err) {
+    void onSavePinAppearance(nextHalo, nextFuzz).catch((err) => {
       setPinError(err instanceof Error ? err.message : 'Unable to save map pin colors');
-    } finally {
-      setPinBusy(false);
-    }
+    });
+  }
+
+  function updateHaloAndSave(nextHalo: string | null) {
+    setDraftHalo(nextHalo);
+    persistPinAppearance(nextHalo, draftFuzz);
+  }
+
+  function updateFuzzAndSave(nextFuzz: string | null) {
+    setDraftFuzz(nextFuzz);
+    persistPinAppearance(draftHalo, nextFuzz);
   }
 
   return (
@@ -281,7 +280,7 @@ export function MobileCustomizeModal({
             <Text style={[s.title, { fontFamily: APP_FONTS.bold }]}>
               Personalized Theme &amp; Activity
             </Text>
-            <Text style={s.subtitle}>Saved locally for @{username} · Instant preview</Text>
+            <Text style={s.subtitle}>@{username}</Text>
           </View>
           <TouchableOpacity style={s.doneBtn} onPress={onClose}>
             <Text style={s.doneText}>Done</Text>
@@ -863,7 +862,7 @@ export function MobileCustomizeModal({
                     <View style={s.sectionRow}>
                       <Text style={s.fieldLabel}>User Halo Color</Text>
                       {draftHalo && (
-                        <TouchableOpacity onPress={() => setDraftHalo(null)}>
+                        <TouchableOpacity onPress={() => updateHaloAndSave(null)}>
                           <Text style={s.hintText}>Reset</Text>
                         </TouchableOpacity>
                       )}
@@ -872,7 +871,7 @@ export function MobileCustomizeModal({
                       {ONBOARDING_COLOR_PRESETS.map((preset) => (
                         <TouchableOpacity
                           key={`pin-halo-${preset.hex}`}
-                          onPress={() => setDraftHalo(preset.hex)}
+                          onPress={() => updateHaloAndSave(preset.hex)}
                           style={{
                             width: 24,
                             height: 24,
@@ -900,7 +899,7 @@ export function MobileCustomizeModal({
                     <View style={s.sectionRow}>
                       <Text style={s.fieldLabel}>Fuzzed Circle Color</Text>
                       {draftFuzz && (
-                        <TouchableOpacity onPress={() => setDraftFuzz(null)}>
+                        <TouchableOpacity onPress={() => updateFuzzAndSave(null)}>
                           <Text style={s.hintText}>Reset</Text>
                         </TouchableOpacity>
                       )}
@@ -909,7 +908,7 @@ export function MobileCustomizeModal({
                       {ONBOARDING_COLOR_PRESETS.map((preset) => (
                         <TouchableOpacity
                           key={`pin-fuzz-${preset.hex}`}
-                          onPress={() => setDraftFuzz(preset.hex)}
+                          onPress={() => updateFuzzAndSave(preset.hex)}
                           style={{
                             width: 24,
                             height: 24,
@@ -935,25 +934,6 @@ export function MobileCustomizeModal({
                     </View>
 
                     {pinError ? <Text style={s.resetAllText}>{pinError}</Text> : null}
-                    {pinSaved ? (
-                      <Text style={{ color: ui.badgeSuccessText, fontSize: 11, fontFamily: APP_FONTS.semibold }}>
-                        {pinSaved}
-                      </Text>
-                    ) : null}
-
-                    <TouchableOpacity
-                      style={[
-                        s.tabBtnActive,
-                        { borderRadius: 10, paddingVertical: 9, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6 },
-                      ]}
-                      disabled={pinBusy}
-                      onPress={() => void handleSavePins()}
-                    >
-                      {pinBusy && <ActivityIndicator size="small" color={ui.ctaText} />}
-                      <Text style={s.tabBtnTextActive}>
-                        {pinBusy ? 'Saving Pin Colors...' : 'Save Pin Colors'}
-                      </Text>
-                    </TouchableOpacity>
                   </View>
                 )}
               </View>

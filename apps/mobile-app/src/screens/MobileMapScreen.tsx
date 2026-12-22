@@ -2679,26 +2679,42 @@ export function MobileMapScreen({
     return res;
   }
 
-  async function handleSaveProfile() {
-    if (!serverUrl || !accessToken) return;
-    setAccountError(null);
-    setAccountMessage(null);
-    const trimmedAvatar = editAvatarUrl.trim();
-    if (trimmedAvatar && !isSafeAvatarUrl(trimmedAvatar)) {
-      setAccountError('Avatar must be a valid http(s) URL or raster image data URI.');
-      return;
-    }
-    setAccountBusy(true);
-    try {
-      const data = await withMinDelay(async () => {
-        const res = await authedFetch('/api/auth/me', {
+  const profileSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const profileSaveSeqRef = useRef(0);
+
+  const handleSaveProfile = useCallback(
+    async (overrides?: {
+      username?: string;
+      email?: string;
+      avatarUrl?: string;
+      haloColor?: string | null;
+      fuzzCircleColor?: string | null;
+    }) => {
+      if (!serverUrl || !accessToken) return;
+      const nextUsername = (overrides?.username ?? editUsername).trim();
+      const nextEmail = (overrides?.email ?? editEmail).trim();
+      const trimmedAvatar = (overrides?.avatarUrl ?? editAvatarUrl).trim();
+      const nextHalo = overrides?.haloColor !== undefined ? overrides.haloColor : editHaloColor;
+      const nextFuzz =
+        overrides?.fuzzCircleColor !== undefined ? overrides.fuzzCircleColor : editFuzzCircleColor;
+      if (nextUsername.length < 2 || !nextEmail.includes('@')) return;
+      if (trimmedAvatar && !isSafeAvatarUrl(trimmedAvatar)) {
+        setAccountError('Avatar must be a valid http(s) URL or raster image data URI.');
+        return;
+      }
+      const seq = ++profileSaveSeqRef.current;
+      setAccountError(null);
+      setAccountMessage(null);
+      setAccountBusy(true);
+      try {
+        const res = await authedFetchRef.current('/api/auth/me', {
           method: 'PATCH',
           body: JSON.stringify({
-            username: editUsername.trim(),
-            email: editEmail.trim(),
+            username: nextUsername,
+            email: nextEmail,
             avatarUrl: trimmedAvatar || null,
-            haloColor: editHaloColor,
-            fuzzCircleColor: editFuzzCircleColor,
+            haloColor: nextHalo,
+            fuzzCircleColor: nextFuzz,
           }),
         });
         const body = (await res.json()) as {
@@ -2707,39 +2723,93 @@ export function MobileMapScreen({
           refreshToken?: string;
           user?: MobileStoredConfig['user'];
         };
+        if (seq !== profileSaveSeqRef.current) return;
         if (!res.ok || !body.user) {
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
-        return body;
-      });
-      setUserProfile(data.user!);
-      if (data.accessToken) setAccessToken(data.accessToken);
-      if (data.refreshToken) setRefreshToken(data.refreshToken);
-      await saveStoredConfig({
-        accessToken: data.accessToken ?? accessToken,
-        refreshToken: data.refreshToken ?? refreshToken,
-        user: data.user!,
-      });
-      setLocations((prev) =>
-        prev.map((loc) =>
-          loc.userId === data.user!.id
-            ? {
-                ...loc,
-                username: data.user!.username,
-                avatarUrl: data.user!.avatarUrl ?? null,
-                haloColor: data.user!.haloColor ?? null,
-                fuzzCircleColor: data.user!.fuzzCircleColor ?? null,
-              }
-            : loc,
-        ),
-      );
-      setAccountMessage('Profile saved');
-    } catch (err) {
-      setAccountError(formatUserError(err, 'Unable to save profile'));
-    } finally {
-      setAccountBusy(false);
+        setUserProfile(body.user);
+        if (body.accessToken) setAccessToken(body.accessToken);
+        if (body.refreshToken) setRefreshToken(body.refreshToken);
+        await saveStoredConfig({
+          accessToken: body.accessToken ?? accessToken,
+          refreshToken: body.refreshToken ?? refreshToken,
+          user: body.user,
+        });
+        setLocations((prev) =>
+          prev.map((loc) =>
+            loc.userId === body.user!.id
+              ? {
+                  ...loc,
+                  username: body.user!.username,
+                  avatarUrl: body.user!.avatarUrl ?? null,
+                  haloColor: body.user!.haloColor ?? null,
+                  fuzzCircleColor: body.user!.fuzzCircleColor ?? null,
+                }
+              : loc,
+          ),
+        );
+        setAccountMessage(null);
+      } catch (err) {
+        if (seq !== profileSaveSeqRef.current) return;
+        setAccountError(formatUserError(err, 'Unable to save profile'));
+      } finally {
+        if (seq === profileSaveSeqRef.current) {
+          setAccountBusy(false);
+        }
+      }
+    },
+    [
+      serverUrl,
+      accessToken,
+      refreshToken,
+      editUsername,
+      editEmail,
+      editAvatarUrl,
+      editHaloColor,
+      editFuzzCircleColor,
+    ],
+  );
+
+  useEffect(() => {
+    if (!accountOpen || !userProfile) return;
+    const cleanName = editUsername.trim();
+    const cleanEmail = editEmail.trim();
+    const cleanAvatar = editAvatarUrl.trim();
+    const unchanged =
+      cleanName === userProfile.username &&
+      cleanEmail === userProfile.email &&
+      (cleanAvatar || null) === (userProfile.avatarUrl ?? null) &&
+      (editHaloColor ?? null) === (userProfile.haloColor ?? null) &&
+      (editFuzzCircleColor ?? null) === (userProfile.fuzzCircleColor ?? null);
+    if (unchanged) return;
+    if (cleanName.length < 2 || !cleanEmail.includes('@')) return;
+    if (cleanAvatar && !isSafeAvatarUrl(cleanAvatar)) {
+      setAccountError('Avatar must be a valid http(s) URL or raster image data URI.');
+      return;
     }
-  }
+    if (profileSaveTimerRef.current) {
+      clearTimeout(profileSaveTimerRef.current);
+    }
+    profileSaveTimerRef.current = setTimeout(() => {
+      profileSaveTimerRef.current = null;
+      void handleSaveProfile();
+    }, 650);
+    return () => {
+      if (profileSaveTimerRef.current) {
+        clearTimeout(profileSaveTimerRef.current);
+        profileSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    accountOpen,
+    userProfile,
+    editUsername,
+    editEmail,
+    editAvatarUrl,
+    editHaloColor,
+    editFuzzCircleColor,
+    handleSaveProfile,
+  ]);
 
   async function handleSendRecoveryCode() {
     if (!serverUrl || !accessToken) return;
@@ -6403,18 +6473,6 @@ export function MobileMapScreen({
                 </TouchableOpacity>
 
                 {accountError && <Text style={styles.errorText}>{accountError}</Text>}
-                {accountMessage && <Text style={styles.successText}>{accountMessage}</Text>}
-
-                <TouchableOpacity
-                  style={[styles.primaryBlackBtn, accountBusy && styles.btnBusy]}
-                  disabled={accountBusy}
-                  onPress={() => void handleSaveProfile()}
-                >
-                  {accountBusy && <ActivityIndicator size="small" color={ui.ctaText} />}
-                  <Text style={styles.primaryBlackText}>
-                    {accountBusy ? 'Saving Profile...' : 'Save Profile'}
-                  </Text>
-                </TouchableOpacity>
               </View>
 
               <View style={styles.settingsCard}>
