@@ -21,8 +21,8 @@ export function NavBar({ user, onSignOut }: NavBarProps) {
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-white/90 px-3 py-2 shadow-[0_8px_28px_rgba(9,9,11,0.06)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/90 dark:shadow-[0_8px_28px_rgba(0,0,0,0.4)] sm:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-4">
           <Link href="/" className="flex shrink-0 items-center gap-2 text-sm font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950">
-              <BrandMark className="h-5 w-5" />
+            <span className="flex h-8 w-10 items-center justify-center rounded-full border border-zinc-200/80 bg-white px-1 dark:border-zinc-700/80 dark:bg-zinc-900">
+              <BrandMark className="h-5 w-7" />
             </span>
             <span className="hidden xs:inline sm:inline">LovedOnes</span>
           </Link>

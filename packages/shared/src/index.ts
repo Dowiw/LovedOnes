@@ -14,4 +14,5 @@ export * from './groupCache.js';
 export * from './customization.js';
 export * from './media.js';
 export * from './sounds.js';
+export * from './brand.js';
 export * from './data/world-land-110m.js';
