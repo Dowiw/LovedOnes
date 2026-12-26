@@ -5062,22 +5062,24 @@ export function MobileMapScreen({
         {places
           .filter((place) => !clusteredKeys.has(`place:${place.id}`))
           .map((place) => (
-          <Marker key={`place-${place.id}`} id={`place-${place.id}`} lngLat={[place.longitude, place.latitude]}>
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => {
-                setSelectedPlaceId(place.id);
-                setDrawerMode('places');
-                setInspectorTab('places');
-                setInspectorOpen(true);
-                cameraRef.current?.flyTo({
-                  center: [place.longitude, place.latitude],
-                  zoom: 14.8,
-                  duration: 550,
-                });
-              }}
-              style={styles.marker}
-            >
+          <Marker
+            key={`place-${place.id}`}
+            id={`place-${place.id}`}
+            lngLat={[place.longitude, place.latitude]}
+            onPress={() => {
+              lastClusterPressAtRef.current = Date.now();
+              setSelectedPlaceId(place.id);
+              setDrawerMode('places');
+              setInspectorTab('places');
+              setInspectorOpen(true);
+              cameraRef.current?.flyTo({
+                center: [place.longitude, place.latitude],
+                zoom: 14.8,
+                duration: 550,
+              });
+            }}
+          >
+            <View style={styles.marker}>
               <Text
                 style={[
                   styles.placeMarkerLabel,
@@ -5097,7 +5099,7 @@ export function MobileMapScreen({
                   },
                 ]}
               />
-            </TouchableOpacity>
+            </View>
           </Marker>
         ))}
 
@@ -5151,12 +5153,16 @@ export function MobileMapScreen({
               : DEFAULT_EXACT_HALO_COLOR;
           const isSelected = selectedMemberId === loc.userId;
           return (
-            <Marker key={loc.userId} id={loc.userId} lngLat={[loc.longitude, loc.latitude]}>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => handleSelectMember(loc)}
-                style={styles.marker}
-              >
+            <Marker
+              key={loc.userId}
+              id={loc.userId}
+              lngLat={[loc.longitude, loc.latitude]}
+              onPress={() => {
+                lastClusterPressAtRef.current = Date.now();
+                handleSelectMember(loc);
+              }}
+            >
+              <View style={styles.marker}>
                 <Text style={[styles.markerLabel, isSelected && styles.markerLabelSelected]}>
                   {loc.username}
                   {loc.isFuzzed ? ' (~1km)' : ''}
@@ -5178,7 +5184,7 @@ export function MobileMapScreen({
                     <View style={[styles.markerDot, { backgroundColor: resolvedHalo }]} />
                   </View>
                 )}
-              </TouchableOpacity>
+              </View>
             </Marker>
           );
         })}
@@ -5230,12 +5236,12 @@ export function MobileMapScreen({
               key={`vid-${snippet.id}`}
               id={`vid-${snippet.id}`}
               lngLat={[snippet.longitude, snippet.latitude]}
+              onPress={() => {
+                lastClusterPressAtRef.current = Date.now();
+                setActiveVideoModal({ snippet, fromStory: false });
+              }}
             >
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => setActiveVideoModal({ snippet, fromStory: false })}
-                style={styles.marker}
-              >
+              <View style={styles.marker}>
                 {isActiveMoment && (
                   <View style={styles.videoCalloutCard}>
                     <Text style={styles.videoCalloutTitle} numberOfLines={1}>
@@ -5264,7 +5270,7 @@ export function MobileMapScreen({
                 <Text style={styles.videoPinDuration}>
                   {isPhotoMoment ? 'Photo' : snippet.isFuzzed ? `~${durSec}s` : `${durSec}s`}
                 </Text>
-              </TouchableOpacity>
+              </View>
             </Marker>
           );
         })}
