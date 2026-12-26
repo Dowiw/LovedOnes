@@ -502,6 +502,19 @@ export function MobileMapScreen({
   const [updateCheckState, setUpdateCheckState] = useState<
     'idle' | 'checking' | 'latest' | 'behind' | 'error'
   >('idle');
+
+  useEffect(() => {
+    if (!hubStatusMsg && updateCheckState !== 'latest' && updateCheckState !== 'error') {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setHubStatusMsg(null);
+      setUpdateCheckState((prev) =>
+        prev === 'latest' || prev === 'error' ? 'idle' : prev,
+      );
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [hubStatusMsg, updateCheckState]);
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
   const [locationPromptBusy, setLocationPromptBusy] = useState<'always' | 'once' | null>(null);
   const [locationPromptMsg, setLocationPromptMsg] = useState<string | null>(null);
