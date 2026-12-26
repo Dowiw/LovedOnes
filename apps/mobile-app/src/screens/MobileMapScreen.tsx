@@ -499,6 +499,9 @@ export function MobileMapScreen({
 
   // Permissions Prompt & workspace feedback
   const [hubStatusMsg, setHubStatusMsg] = useState<string | null>(null);
+  const [updateCheckState, setUpdateCheckState] = useState<
+    'idle' | 'checking' | 'latest' | 'behind' | 'error'
+  >('idle');
   const [locationPromptOpen, setLocationPromptOpen] = useState(false);
   const [locationPromptBusy, setLocationPromptBusy] = useState<'always' | 'once' | null>(null);
   const [locationPromptMsg, setLocationPromptMsg] = useState<string | null>(null);
@@ -1002,11 +1005,20 @@ export function MobileMapScreen({
         platform,
       ).catch(() => null);
       if (!info) {
-        if (manual) setHubStatusMsg('Unable to check app updates right now.');
-        return;
+        if (manual) {
+          setUpdateCheckState('error');
+          setHubStatusMsg('Unable to check app updates right now.');
+        }
+        return null;
       }
       setAppVersionInfo(info);
       if (info.updateAvailable) {
+        setUpdateCheckState('behind');
+        if (manual) {
+          setHubStatusMsg(
+            `v${INSTALLED_APP_VERSION} → v${info.latestMobileVersion}`,
+          );
+        }
         if (alertedUpdateVersionRef.current !== info.latestMobileVersion || manual) {
           alertedUpdateVersionRef.current = info.latestMobileVersion;
           const notice = formatAppUpdateNotice(info, INSTALLED_APP_VERSION);
@@ -1025,8 +1037,10 @@ export function MobileMapScreen({
           ]);
         }
       } else if (manual) {
-        setHubStatusMsg(`App is up to date (v${INSTALLED_APP_VERSION})`);
+        setUpdateCheckState('latest');
+        setHubStatusMsg('You are in the latest version');
       }
+      return info;
     },
     [serverUrl],
   );
@@ -2318,12 +2332,43 @@ export function MobileMapScreen({
   }
 
   async function handleCheckOta() {
+    if (updateCheckState === 'checking') return;
+    setUpdateCheckState('checking');
+    setHubStatusMsg(null);
+    const startedAt = Date.now();
+    const waitMinSpin = async () => {
+      const remaining = 700 - (Date.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+    };
     try {
       const res = await checkForOtaUpdate();
-      setHubStatusMsg(res.message);
-      await checkServerAppVersion(!res.updated);
+      const serverInfo = await checkServerAppVersion(false);
+      await waitMinSpin();
+      if (serverInfo?.updateAvailable) {
+        setUpdateCheckState('behind');
+        setHubStatusMsg(`v${INSTALLED_APP_VERSION} → v${serverInfo.latestMobileVersion}`);
+      } else if (res.updated) {
+        setUpdateCheckState('idle');
+        setHubStatusMsg(res.message);
+      } else {
+        setUpdateCheckState('latest');
+        setHubStatusMsg('You are in the latest version');
+      }
     } catch {
-      await checkServerAppVersion(true);
+      const serverInfo = await checkServerAppVersion(false);
+      await waitMinSpin();
+      if (serverInfo?.updateAvailable) {
+        setUpdateCheckState('behind');
+        setHubStatusMsg(`v${INSTALLED_APP_VERSION} → v${serverInfo.latestMobileVersion}`);
+      } else if (serverInfo) {
+        setUpdateCheckState('latest');
+        setHubStatusMsg('You are in the latest version');
+      } else {
+        setUpdateCheckState('error');
+        setHubStatusMsg('Unable to check app updates right now.');
+      }
     }
   }
 
@@ -5279,8 +5324,26 @@ export function MobileMapScreen({
                 ? `${shareLinks.length} active`
                 : 'Create'
           }
-          permissionLabel={permissionInfo?.label ?? 'Manage'}
-          appVersionLabel={`v${INSTALLED_APP_VERSION}`}
+          permissionLabel={
+            permissionInfo?.level === 'always'
+              ? 'Always'
+              : permissionInfo?.level === 'foreground'
+                ? 'While using'
+                : permissionInfo?.level === 'denied'
+                  ? 'Not granted'
+                  : 'Manage'
+          }
+          appVersionLabel={
+            appVersionInfo?.updateAvailable
+              ? `v${INSTALLED_APP_VERSION} → v${appVersionInfo.latestMobileVersion}`
+              : ''
+          }
+          appVersionMono={Boolean(appVersionInfo?.updateAvailable)}
+          updateCheckState={
+            appVersionInfo?.updateAvailable && updateCheckState === 'idle'
+              ? 'behind'
+              : updateCheckState
+          }
           feedbackMessage={hubStatusMsg}
           onCancelPicking={() => {
             if (pickingVideoCoords) {

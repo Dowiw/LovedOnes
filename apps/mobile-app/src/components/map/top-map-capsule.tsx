@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Image,
   Pressable,
   ScrollView,
@@ -10,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Download,
@@ -56,6 +59,8 @@ export interface TopMapCapsuleProps {
   shareLinksLabel: string;
   permissionLabel: string;
   appVersionLabel: string;
+  appVersionMono?: boolean;
+  updateCheckState?: 'idle' | 'checking' | 'latest' | 'behind' | 'error';
   feedbackMessage?: string | null;
   onCancelPicking?: () => void;
   onToggleGroupPopover: () => void;
@@ -93,6 +98,8 @@ export function TopMapCapsule({
   shareLinksLabel,
   permissionLabel,
   appVersionLabel,
+  appVersionMono = false,
+  updateCheckState = 'idle',
   feedbackMessage,
   onCancelPicking,
   onToggleGroupPopover,
@@ -111,6 +118,32 @@ export function TopMapCapsule({
   const [showNewGroupForm, setShowNewGroupForm] = useState(false);
   const [draftGroupName, setDraftGroupName] = useState('');
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const spinAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (updateCheckState !== 'checking') {
+      spinAnim.stopAnimation();
+      spinAnim.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.timing(spinAnim, {
+        toValue: 1,
+        duration: 850,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [updateCheckState, spinAnim]);
+
+  const updateSpinRotate = spinAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
 
   const safeAvatar = isSafeAvatarUrl(avatarUrl ?? null) ? avatarUrl! : null;
 
@@ -527,18 +560,49 @@ export function TopMapCapsule({
                 style={[
                   styles.feedbackPill,
                   {
-                    backgroundColor: tokens.rowBg,
-                    borderColor: tokens.palette.border,
+                    backgroundColor:
+                      updateCheckState === 'latest'
+                        ? tokens.isDark
+                          ? 'rgba(16, 185, 129, 0.14)'
+                          : '#ecfdf5'
+                        : tokens.rowBg,
+                    borderColor:
+                      updateCheckState === 'latest'
+                        ? tokens.isDark
+                          ? 'rgba(52, 211, 153, 0.34)'
+                          : '#a7f3d0'
+                        : tokens.palette.border,
                     borderRadius: tokens.radius.control,
                   },
                 ]}
               >
-                <Text
-                  selectable
-                  style={[styles.feedbackText, { color: tokens.palette.inkSubtle }]}
-                >
-                  {feedbackMessage}
-                </Text>
+                <View style={styles.feedbackRow}>
+                  {updateCheckState === 'latest' ? (
+                    <Check
+                      size={13}
+                      color={tokens.isDark ? '#34d399' : '#059669'}
+                      strokeWidth={1.8}
+                    />
+                  ) : null}
+                  <Text
+                    selectable
+                    style={[
+                      styles.feedbackText,
+                      {
+                        color:
+                          updateCheckState === 'latest'
+                            ? tokens.isDark
+                              ? '#6ee7b7'
+                              : '#065f46'
+                            : tokens.palette.inkSubtle,
+                        fontFamily:
+                          updateCheckState === 'behind' ? APP_FONTS.mono : APP_FONTS.regular,
+                      },
+                    ]}
+                  >
+                    {feedbackMessage}
+                  </Text>
+                </View>
               </View>
             ) : null}
 
@@ -573,9 +637,35 @@ export function TopMapCapsule({
               />
               <MenuActionRow
                 tokens={tokens}
-                icon={<RefreshCw size={14} color={tokens.palette.inkMuted} />}
+                icon={
+                  <Animated.View
+                    style={
+                      updateCheckState === 'checking'
+                        ? { transform: [{ rotate: updateSpinRotate }] }
+                        : undefined
+                    }
+                  >
+                    <RefreshCw size={14} color={tokens.palette.inkMuted} />
+                  </Animated.View>
+                }
                 label="App Updates"
-                value={appVersionLabel}
+                value={
+                  updateCheckState === 'checking'
+                    ? 'Checking…'
+                    : updateCheckState === 'latest'
+                      ? undefined
+                      : appVersionLabel
+                }
+                valueTrailing={
+                  updateCheckState === 'latest' ? (
+                    <Check
+                      size={14}
+                      color={tokens.isDark ? '#34d399' : '#059669'}
+                      strokeWidth={1.8}
+                    />
+                  ) : undefined
+                }
+                valueMono={appVersionMono && updateCheckState === 'behind'}
                 onPress={onCheckUpdates}
               />
             </View>
@@ -609,12 +699,16 @@ function MenuActionRow({
   icon,
   label,
   value,
+  valueMono = false,
+  valueTrailing,
   onPress,
 }: {
   tokens: MobileUiTokens;
   icon: React.ReactNode;
   label: string;
   value?: string;
+  valueMono?: boolean;
+  valueTrailing?: React.ReactNode;
   onPress: () => void;
 }) {
   return (
@@ -629,18 +723,30 @@ function MenuActionRow({
       ]}
     >
       <View style={styles.menuRowLeft}>
-        {icon}
+        <View style={styles.iconSlot}>{icon}</View>
         <Text numberOfLines={1} style={[styles.menuRowLabel, { color: tokens.palette.ink }]}>
           {label}
         </Text>
       </View>
       <View style={styles.menuRowRight}>
         {value ? (
-          <Text numberOfLines={1} style={[styles.menuRowValue, { color: tokens.palette.inkMuted }]}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.menuRowValue,
+              {
+                color: tokens.palette.inkMuted,
+                fontFamily: valueMono ? APP_FONTS.mono : APP_FONTS.regular,
+              },
+            ]}
+          >
             {value}
           </Text>
         ) : null}
-        <ChevronRight size={14} color={tokens.palette.inkMuted} />
+        {valueTrailing}
+        <View style={styles.iconSlot}>
+          <ChevronRight size={14} color={tokens.palette.inkMuted} />
+        </View>
       </View>
     </Pressable>
   );
@@ -905,9 +1011,16 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderCurve: 'continuous',
   },
+  feedbackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   feedbackText: {
+    flex: 1,
     fontSize: 11,
     lineHeight: 15,
+    fontFamily: APP_FONTS.regular,
   },
   menuList: {
     gap: 2,
@@ -925,21 +1038,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    flexShrink: 1,
+    flex: 1,
+    minWidth: 0,
   },
   menuRowLabel: {
+    flexShrink: 1,
     fontSize: 12,
     fontFamily: APP_FONTS.medium,
   },
   menuRowRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     gap: 5,
-    maxWidth: '48%',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '52%',
   },
   menuRowValue: {
-    fontSize: 10,
-    fontFamily: APP_FONTS.mono,
+    flexShrink: 1,
+    fontSize: 11,
+    textAlign: 'right',
+    fontFamily: APP_FONTS.regular,
+  },
+  iconSlot: {
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   signOutWrap: {
     borderTopWidth: 1,
