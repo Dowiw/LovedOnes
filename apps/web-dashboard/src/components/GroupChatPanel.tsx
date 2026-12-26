@@ -567,13 +567,13 @@ export function GroupChatPanel({
                     )}
                     {receipt.status === 'sent' && (
                       <>
-                        <Check className="h-3 w-3" />
+                        <Check className="h-3 w-3" strokeWidth={1.5} />
                         <span>Sent</span>
                       </>
                     )}
                     {receipt.status === 'read' && (
                       <>
-                        <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" strokeWidth={1.5} />
                         <span>
                           Read by{' '}
                           {receipt.readers

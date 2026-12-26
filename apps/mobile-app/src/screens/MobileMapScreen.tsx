@@ -45,6 +45,8 @@ import { io, Socket } from 'socket.io-client';
 import {
   ArrowUp,
   Camera as CameraIcon,
+  Check,
+  CheckCheck,
   Mic,
   PanelRight,
   Paperclip,
@@ -3957,19 +3959,6 @@ export function MobileMapScreen({
                   chatMessagesById,
                 )
               : null;
-            const receiptLabel =
-              receipt?.status === 'sending'
-                ? `${item.compactTime ? `${item.compactTime} · ` : ''}Sending…`
-                : receipt?.status === 'failed'
-                  ? 'Failed to send'
-                  : receipt?.status === 'read'
-                    ? `${item.compactTime ? `${item.compactTime} · ` : ''}✓✓ Read by ${receipt.readers
-                        .slice(0, 2)
-                        .map((r) => r.username)
-                        .join(', ')}${
-                        receipt.readers.length > 2 ? ` +${receipt.readers.length - 2}` : ''
-                      }`
-                    : `${item.compactTime ? `${item.compactTime} · ` : ''}✓ Sent`;
 
             return (
               <View key={item.message.id}>
@@ -4252,14 +4241,56 @@ export function MobileMapScreen({
                         </View>
                       );
                     })()}
-                    {item.isMine || (!item.showSenderHeader && item.compactTime) ? (
-                      <Text
+                    {item.isMine && receipt ? (
+                      <View
                         style={[
-                          styles.chatTimeFooter,
-                          item.isMine && styles.chatTimeFooterMine,
+                          styles.chatReceiptRow,
+                          styles.chatTimeFooterMine,
                         ]}
                       >
-                        {item.isMine ? receiptLabel : item.compactTime}
+                        {item.compactTime ? (
+                          <Text style={styles.chatTimeFooter}>
+                            {item.compactTime} ·
+                          </Text>
+                        ) : null}
+                        {receipt.status === 'sending' ? (
+                          <Text style={styles.chatTimeFooter}>Sending…</Text>
+                        ) : receipt.status === 'failed' ? (
+                          <Text style={[styles.chatTimeFooter, { color: ui.errorText }]}>
+                            Failed to send
+                          </Text>
+                        ) : receipt.status === 'read' ? (
+                          <>
+                            <CheckCheck
+                              size={12}
+                              color="#10b981"
+                              strokeWidth={1.5}
+                            />
+                            <Text style={styles.chatTimeFooter}>
+                              Read by{' '}
+                              {receipt.readers
+                                .slice(0, 2)
+                                .map((r) => r.username)
+                                .join(', ')}
+                              {receipt.readers.length > 2
+                                ? ` +${receipt.readers.length - 2}`
+                                : ''}
+                            </Text>
+                          </>
+                        ) : (
+                          <>
+                            <Check
+                              size={12}
+                              color={ui.inkMuted}
+                              strokeWidth={1.5}
+                            />
+                            <Text style={styles.chatTimeFooter}>Sent</Text>
+                          </>
+                        )}
+                      </View>
+                    ) : !item.showSenderHeader && item.compactTime ? (
+                      <Text style={styles.chatTimeFooter}>
+                        {item.compactTime}
                       </Text>
                     ) : null}
                   </View>
@@ -8310,7 +8341,14 @@ export function createMobileStyles(
     chatBodyMine: { color: ui.ctaText },
     chatBodyOther: { color: ui.ink },
     chatTimeFooter: { color: ui.inkMuted, fontSize: 10, marginTop: 2, paddingHorizontal: 2, fontFamily: APP_FONTS.regular },
-    chatTimeFooterMine: { color: ui.inkMuted },
+    chatTimeFooterMine: { color: ui.inkMuted, alignSelf: 'flex-end' },
+    chatReceiptRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      marginTop: 2,
+      paddingHorizontal: 2,
+    },
     chatComposer: {
       flexDirection: 'row',
       alignItems: 'center',
