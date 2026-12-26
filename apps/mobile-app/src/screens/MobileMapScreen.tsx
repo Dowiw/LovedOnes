@@ -6249,7 +6249,7 @@ export function MobileMapScreen({
         <MobileMessengerFocusView
           tokens={mobileTokens}
           topInset={Math.max(insets.top + 4, 12)}
-          bottomDockAllowance={Math.max(insets.bottom, 8)}
+          bottomDockAllowance={0}
           groups={groups}
           activeGroup={activeGroup}
           visibleMemberCount={locations.length}
@@ -6265,7 +6265,7 @@ export function MobileMapScreen({
           onOpenShareVideo={() => setShareVideoModalOpen(true)}
           onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
         >
-          {renderSharedChatStreamAndComposer(false, Math.max(insets.bottom, 8))}
+          {renderSharedChatStreamAndComposer(false, 0)}
         </MobileMessengerFocusView>
       </AnimatedPresence>
 
