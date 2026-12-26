@@ -19,7 +19,7 @@ import {
   View,
 } from 'react-native';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
-import { Eye, EyeOff, QrCode } from 'lucide-react-native';
+import { Eye, EyeOff, QrCode, X } from 'lucide-react-native';
 import type {
   OnboardingHandshakeResponse,
   QrInvitePayload,
@@ -81,7 +81,6 @@ type OnboardingStep =
 
 const LOCKED_SETUP_STEPS: ReadonlySet<OnboardingStep> = new Set([
   'connecting',
-  'create_account',
 ]);
 
 export interface QrOnboardingScreenProps {
@@ -277,9 +276,17 @@ export function QrOnboardingScreen({
       if (LOCKED_SETUP_STEPS.has(step)) {
         return true;
       }
-      if (step === 'first_time_choice' || step === 'existing_login' || step === 'waiting_admin') {
+      if (
+        step === 'first_time_choice' ||
+        step === 'existing_login' ||
+        step === 'waiting_admin' ||
+        step === 'create_account'
+      ) {
         setError(null);
         setNotice(null);
+        if (step === 'create_account') {
+          setInvite(null);
+        }
         transitionTo('welcome');
         return true;
       }
@@ -932,7 +939,7 @@ export function QrOnboardingScreen({
   }
 
   const topPad = Math.max(insets.top + 16, 48);
-  const bottomPad = 20;
+  const bottomPad = Math.max(insets.bottom + 16, 24);
   const hostLabel = formatServerHostLabel(serverUrl);
   const activePending = isPendingRecordActive(pendingReg, nowMs) ? pendingReg : null;
   const currentServerPing = serverUrl
@@ -1226,8 +1233,8 @@ export function QrOnboardingScreen({
               gap: 16,
             }}
           >
-            {/* Top Bar — Arrow-only back button ONLY on steps that allow going back */}
-            {!LOCKED_SETUP_STEPS.has(step) && step !== 'waiting_admin' && (
+            {/* Top Bar — Arrow-only back button on steps that allow going back */}
+            {!LOCKED_SETUP_STEPS.has(step) && step !== 'waiting_admin' && step !== 'create_account' && (
               <View style={styles.navBar}>
                 <BackArrowButton
                   palette={palette}
@@ -1787,7 +1794,7 @@ export function QrOnboardingScreen({
               </View>
             )}
 
-            {/* Locked Step: Create Account Request (Mandatory + Color & Photo, NO BACK) */}
+            {/* Create Account Request (with Connected-to-URL pill + Exit button) */}
             {step === 'create_account' && (
               <View
                 style={[
@@ -1795,27 +1802,58 @@ export function QrOnboardingScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <View
-                  style={[
-                    styles.verifiedPill,
-                    {
-                      backgroundColor: palette.badgeSuccessBg,
-                      borderColor: palette.badgeSuccessBorder,
-                    },
-                  ]}
-                >
+                <View style={styles.createHeaderRow}>
                   <View
-                    style={[styles.contextDot, { backgroundColor: palette.badgeSuccessDot }]}
-                  />
-                  <Text
-                    numberOfLines={1}
                     style={[
-                      styles.verifiedPillText,
-                      { color: palette.badgeSuccessText, fontFamily: APP_FONTS.semibold },
+                      styles.verifiedPill,
+                      {
+                        flexShrink: 1,
+                        backgroundColor: palette.badgeSuccessBg,
+                        borderColor: palette.badgeSuccessBorder,
+                      },
                     ]}
                   >
-                    {invite ? `JOINING ${invite.groupName.toUpperCase()}` : `CONNECTED · ${hostLabel}`}
-                  </Text>
+                    <View
+                      style={[styles.contextDot, { backgroundColor: palette.badgeSuccessDot }]}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.verifiedPillText,
+                        { color: palette.badgeSuccessText, fontFamily: APP_FONTS.semibold },
+                      ]}
+                    >
+                      {invite ? `Joining ${invite.groupName}` : `Connected to ${hostLabel}`}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Exit account setup"
+                    hitSlop={10}
+                    activeOpacity={0.72}
+                    style={[
+                      styles.exitIconBtn,
+                      {
+                        backgroundColor:
+                          resolvedTheme === 'dark'
+                            ? 'rgba(244, 63, 94, 0.14)'
+                            : 'rgba(244, 63, 94, 0.08)',
+                      },
+                    ]}
+                    onPress={() => {
+                      setError(null);
+                      setNotice(null);
+                      setInvite(null);
+                      transitionTo('welcome');
+                    }}
+                  >
+                    <X
+                      size={18}
+                      color={resolvedTheme === 'dark' ? '#fb7185' : '#e11d48'}
+                      strokeWidth={2.2}
+                    />
+                  </TouchableOpacity>
                 </View>
 
                 <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
@@ -2143,14 +2181,11 @@ export function QrOnboardingScreen({
                       style={styles.eyeToggleBtn}
                       onPress={() => setShowPassword((v) => !v)}
                     >
-                      <Text
-                        style={[
-                          styles.eyeToggleText,
-                          { color: palette.inkSubtle, fontFamily: APP_FONTS.bold },
-                        ]}
-                      >
-                        {showPassword ? 'Hide' : 'Show'}
-                      </Text>
+                      {showPassword ? (
+                        <EyeOff size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                      ) : (
+                        <Eye size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                      )}
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -3640,6 +3675,20 @@ const styles = StyleSheet.create({
     width: '100%',
     marginTop: 6,
   },
+  createHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  exitIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   verifiedPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3648,13 +3697,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingVertical: 6,
     maxWidth: '100%',
   },
   verifiedPillText: {
-    fontSize: 11,
-    fontFamily: APP_FONTS.bold,
-    letterSpacing: 0.7,
+    fontSize: 12,
+    fontFamily: APP_FONTS.semibold,
+    letterSpacing: 0.1,
     flexShrink: 1,
   },
   contextDot: {
