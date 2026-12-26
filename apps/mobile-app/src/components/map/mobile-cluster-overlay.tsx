@@ -360,11 +360,13 @@ export function AnimatedClusterMarker({
   slot,
   tokens,
   active,
+  displayLabel,
   onPress,
 }: {
   slot: AnimatedClusterSlot;
   tokens: MobileUiTokens;
   active: boolean;
+  displayLabel?: string;
   onPress: () => void;
 }) {
   const [coord, setCoord] = useState<[number, number]>([
@@ -420,7 +422,7 @@ export function AnimatedClusterMarker({
       <MobileClusterPill
         tokens={tokens}
         cluster={slot.cluster}
-        label={slot.cluster.summary.primaryLabel}
+        label={displayLabel ?? slot.cluster.summary.primaryLabel}
         active={active}
         bumpNonce={slot.bumpNonce}
         isGhost={slot.isGhost}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_USER_CUSTOMIZATION, UserCustomizationSchema } from '@loved-ones/shared';
+import {
+  DEFAULT_USER_CUSTOMIZATION,
+  UserCustomizationSchema,
+  findCountryAtCoordinates,
+  pickZoomAwareClusterLabel,
+} from '@loved-ones/shared';
+import { buildMobileMapStyle } from '../services/pmtilesStyle';
 import { buildMobileUiTokens } from '../components/ui/m3-tokens';
 import {
   buildMobileScreenClusters,
@@ -235,5 +241,52 @@ describe('Mobile UI Rehaul (#38): M3 tokens & screen-space clustering', () => {
     expect(freshPassC?.bumpNonce).toBe(0);
     expect(freshPassC?.fromLat).toBeCloseTo(52.51, 4);
     expect(freshPassC?.toLat).toBeCloseTo(52.5245, 4);
+  });
+
+  it('fades basemap layers inside buildMobileMapStyle without relying on Marker parent opacity', () => {
+    const full = buildMobileMapStyle('http://localhost:8080', null, 'en', false, 'light', 1);
+    const faded = buildMobileMapStyle('http://localhost:8080', null, 'en', false, 'light', 0.4);
+    const bgFull = full.layers.find((l) => l.id === 'background') as {
+      paint?: Record<string, unknown>;
+    };
+    const bgFaded = faded.layers.find((l) => l.id === 'background') as {
+      paint?: Record<string, unknown>;
+    };
+    const landFull = full.layers.find((l) => l.id === 'landuse-green') as {
+      paint?: Record<string, unknown>;
+    };
+    const landFaded = faded.layers.find((l) => l.id === 'landuse-green') as {
+      paint?: Record<string, unknown>;
+    };
+
+    expect(bgFaded.paint?.['background-color']).not.toBe(bgFull.paint?.['background-color']);
+    expect(Number(landFaded.paint?.['fill-opacity'])).toBeLessThan(
+      Number(landFull.paint?.['fill-opacity']),
+    );
+  });
+
+  it('resolves zoom-aware relative area labels (Germany when zoomed out, Berlin at city zoom)', () => {
+    const country = findCountryAtCoordinates(52.52, 13.405);
+    expect(country).toBe('Germany');
+
+    const zoomedOut = pickZoomAwareClusterLabel({
+      zoom: 4.5,
+      fallbackLabel: 'Morning Café',
+      hasPlaceInCluster: true,
+      placeLabel: 'Morning Café',
+      countryName: country,
+      candidates: [{ kind: 'locality', label: 'Berlin', distanceMeters: 400 }],
+    });
+    expect(zoomedOut.label).toBe('Germany');
+
+    const cityZoom = pickZoomAwareClusterLabel({
+      zoom: 11,
+      fallbackLabel: 'Morning Café',
+      hasPlaceInCluster: true,
+      placeLabel: 'Morning Café',
+      countryName: country,
+      candidates: [{ kind: 'locality', label: 'Berlin', distanceMeters: 400 }],
+    });
+    expect(cityZoom.label).toBe('Berlin');
   });
 });

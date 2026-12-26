@@ -21,7 +21,15 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import { Camera, type CameraRef, GeoJSONSource, Layer, Map, Marker } from '@maplibre/maplibre-react-native';
+import {
+  Camera,
+  type CameraRef,
+  GeoJSONSource,
+  Layer,
+  Map,
+  type MapRef,
+  Marker,
+} from '@maplibre/maplibre-react-native';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -62,8 +70,14 @@ import {
   GroupSnapshotCache,
   hexToRgba,
   isPointCoveredByRegions,
+  CLUSTER_GEO_MAX_RADIUS_METERS,
+  findCountryAtCoordinates,
+  haversineMeters,
   isSafeAvatarUrl,
   isSafeHexColor,
+  normalizeProtomapsPlaceKind,
+  pickZoomAwareClusterLabel,
+  type ClusterGeoCandidate,
   mergeChatReadCursor,
   parseInviteInput,
   parseUserCustomization,
@@ -577,7 +591,17 @@ export function MobileMapScreen({
   const [permissionInfo, setPermissionInfo] = useState<LocationPermissionResult | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
+  const mapViewRef = useRef<MapRef | null>(null);
   const cameraRef = useRef<CameraRef | null>(null);
+  const [mapPlaceFeatures, setMapPlaceFeatures] = useState<
+    Array<{
+      kind: ClusterGeoCandidate['kind'];
+      label: string;
+      localLabel: string;
+      lon: number;
+      lat: number;
+    }>
+  >([]);
   const chatScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const offlineAbortRef = useRef<AbortController | null>(null);
 
@@ -779,9 +803,58 @@ export function MobileMapScreen({
         labelLanguage,
         useCompositeServerTiles,
         resolvedMapTheme,
+        mobileTokens.mapOpacity,
       ),
-    [serverUrl, localPmtilesUri, labelLanguage, useCompositeServerTiles, resolvedMapTheme],
+    [
+      serverUrl,
+      localPmtilesUri,
+      labelLanguage,
+      useCompositeServerTiles,
+      resolvedMapTheme,
+      mobileTokens.mapOpacity,
+    ],
   );
+
+  const refreshMapPlaceFeatures = useCallback(async () => {
+    const mapInstance = mapViewRef.current;
+    if (!mapInstance) return;
+    try {
+      const features = await mapInstance.queryRenderedFeatures({
+        layers: ['places-cities', 'places-neighborhoods'],
+      });
+      if (!Array.isArray(features)) return;
+      const parsed: Array<{
+        kind: ClusterGeoCandidate['kind'];
+        label: string;
+        localLabel: string;
+        lon: number;
+        lat: number;
+      }> = [];
+      for (const f of features) {
+        const props = (f.properties ?? undefined) as Record<string, unknown> | undefined;
+        const kind = normalizeProtomapsPlaceKind(props?.kind);
+        if (!kind) continue;
+        const geom = f.geometry;
+        if (!geom || geom.type !== 'Point' || !Array.isArray(geom.coordinates)) continue;
+        const lon = Number(geom.coordinates[0]);
+        const lat = Number(geom.coordinates[1]);
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+        const en = typeof props?.['name:en'] === 'string' ? props['name:en'].trim() : '';
+        const local = typeof props?.name === 'string' ? props.name.trim() : '';
+        if (!en && !local) continue;
+        parsed.push({
+          kind,
+          label: en || local,
+          localLabel: local || en,
+          lon,
+          lat,
+        });
+      }
+      setMapPlaceFeatures(parsed);
+    } catch {
+      // Style may not be finished loading yet; country polygon lookup handles zoomed-out labels immediately.
+    }
+  }, []);
 
   const refreshQueueCount = useCallback(async () => {
     const cnt = await getPendingLocationCount();
@@ -3653,6 +3726,84 @@ export function MobileMapScreen({
     [screenClusters, openClusterId],
   );
 
+  const clusterLabelMap = useMemo(() => {
+    const map = new globalThis.Map<string, { label: string; heading: string }>();
+    const zoom = cameraSnapshot.zoom;
+    for (const cluster of screenClusters) {
+      if (!cluster.isCluster) continue;
+      const placeItems = cluster.items.filter((i) => i.kind === 'place');
+      const hasPlaceInCluster = placeItems.length > 0;
+      const singlePlaceLabel =
+        placeItems.length === 1 ? placeItems[0]!.label : null;
+      const onlyFuzzed =
+        cluster.items.length > 0 &&
+        cluster.items.every((item) => {
+          if (item.kind === 'member') {
+            const loc = locations.find((l) => l.userId === item.id);
+            return Boolean(loc && loc.privacyMode === 'FUZZED');
+          }
+          if (item.kind === 'video') {
+            const vid = locationVideos.find((v) => v.id === item.id);
+            return Boolean(vid?.isFuzzed);
+          }
+          return false;
+        });
+
+      const countryPolygon = findCountryAtCoordinates(
+        cluster.anchorLatitude,
+        cluster.anchorLongitude,
+      );
+      let resolvedCountryName = countryPolygon;
+      const candidates: ClusterGeoCandidate[] = [];
+      const countryHintLower = countryPolygon?.trim().toLowerCase() ?? '';
+
+      for (const feat of mapPlaceFeatures) {
+        const display = labelLanguage === 'local' ? feat.localLabel : feat.label;
+        if (
+          feat.kind === 'country' &&
+          countryHintLower &&
+          labelLanguage === 'local' &&
+          (feat.label.toLowerCase() === countryHintLower ||
+            feat.localLabel.toLowerCase() === countryHintLower)
+        ) {
+          resolvedCountryName = feat.localLabel || feat.label;
+        }
+        if (feat.kind === 'country' && countryHintLower) continue;
+        const distMeters = haversineMeters(
+          cluster.anchorLatitude,
+          cluster.anchorLongitude,
+          feat.lat,
+          feat.lon,
+        );
+        if (distMeters > CLUSTER_GEO_MAX_RADIUS_METERS[feat.kind]) continue;
+        candidates.push({
+          kind: feat.kind,
+          label: display,
+          distanceMeters: distMeters,
+        });
+      }
+
+      const resolved = pickZoomAwareClusterLabel({
+        zoom,
+        fallbackLabel: cluster.summary.primaryLabel,
+        hasPlaceInCluster,
+        placeLabel: singlePlaceLabel,
+        countryName: resolvedCountryName,
+        candidates,
+        onlyFuzzed,
+      });
+      map.set(cluster.clusterId, { label: resolved.label, heading: resolved.heading });
+    }
+    return map;
+  }, [
+    screenClusters,
+    cameraSnapshot.zoom,
+    mapPlaceFeatures,
+    labelLanguage,
+    locations,
+    locationVideos,
+  ]);
+
   const handlePressClusterPill = useCallback(
     (cluster: (typeof screenClusters)[number]) => {
       lastClusterPressAtRef.current = Date.now();
@@ -3663,7 +3814,8 @@ export function MobileMapScreen({
 
       const bounds = computeClusterSpreadBounds(cluster, cameraViewRef.current.zoom);
       if (bounds.hasSpread) {
-        const backLabel = activeGroup?.name ?? 'Map';
+        const backLabel =
+          clusterLabelMap.get(cluster.clusterId)?.label ?? activeGroup?.name ?? 'Map';
         setCameraHistory((prev) => [
           ...prev.slice(-3),
           {
@@ -3686,7 +3838,7 @@ export function MobileMapScreen({
 
       setOpenClusterId((prev) => (prev === cluster.clusterId ? null : cluster.clusterId));
     },
-    [activeGroup?.name],
+    [activeGroup?.name, clusterLabelMap],
   );
 
   const handleSelectClusterItem = useCallback(
@@ -4162,13 +4314,17 @@ export function MobileMapScreen({
         { backgroundColor: mobileTokens.palette.canvas },
       ]}
     >
-      <View style={[styles.map, { opacity: mobileTokens.mapOpacity }]}>
+      <View style={styles.map}>
       <Map
+        ref={mapViewRef}
         style={styles.map}
         mapStyle={mapStyle}
         compass={false}
         logo={false}
         attribution={false}
+        onDidFinishLoadingMap={() => {
+          void refreshMapPlaceFeatures();
+        }}
         onRegionIsChanging={(ev) => {
           const vs = ev.nativeEvent;
           if (timelapseFollowUserId && Date.now() > programmaticCameraMoveUntilRef.current) {
@@ -4213,6 +4369,7 @@ export function MobileMapScreen({
           mapBearingRef.current = norm;
           setMapBearing(norm);
           hasSavedViewportRef.current = true;
+          void refreshMapPlaceFeatures();
           hasAutoFramedRef.current = true;
           schedulePersistViewport();
         }}
@@ -4927,6 +5084,7 @@ export function MobileMapScreen({
             slot={slot}
             tokens={mobileTokens}
             active={!slot.isGhost && openClusterId === slot.cluster.clusterId}
+            displayLabel={clusterLabelMap.get(slot.cluster.clusterId)?.label}
             onPress={() => handlePressClusterPill(slot.cluster)}
           />
         ))}
@@ -5544,6 +5702,9 @@ export function MobileMapScreen({
         <MobileClusterOverlay
           tokens={mobileTokens}
           openCluster={openCluster}
+          openClusterHeading={
+            openCluster ? (clusterLabelMap.get(openCluster.clusterId)?.heading ?? null) : null
+          }
           itemMetaMap={clusterItemMetaMap}
           cameraHistory={cameraHistory}
           bottomOffset={64}
