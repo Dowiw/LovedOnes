@@ -162,6 +162,7 @@ import {
   MobileTrailsTabContent,
   type MobileTrailsTimeRange,
 } from '../components/MobileTrailsControls';
+import { MobileChatVideoCard } from '../components/MobileChatVideoCard';
 import {
   formatMobileBytes,
   MobileAudioAttachmentRow,
@@ -4010,159 +4011,247 @@ export function MobileMapScreen({
                         {item.message.senderUsername} · {item.compactTime}
                       </Text>
                     )}
-                    <View
-                      style={[
-                        styles.chatBubble,
-                        item.isMine
+                    {(() => {
+                      const allAtts = item.message.attachments ?? [];
+                      const visualAtts = allAtts.filter(
+                        (a) => a.kind === 'image' || a.kind === 'video',
+                      );
+                      const nonVisualAtts = allAtts.filter(
+                        (a) => a.kind !== 'image' && a.kind !== 'video',
+                      );
+                      const isFramelessMedia =
+                        visualAtts.length > 0 && nonVisualAtts.length === 0;
+
+                      if (isFramelessMedia) {
+                        const captionBg = item.isMine
                           ? customization.mapAccents.chatBubbleStyle === 'tinted'
-                            ? {
-                                backgroundColor: resolvedInterfaceTokens.accentSoftBg,
-                                borderWidth: 1,
-                                borderColor: resolvedInterfaceTokens.accentBorder,
-                                borderBottomRightRadius: 4,
-                              }
-                            : styles.chatBubbleMine
-                          : styles.chatBubbleOther,
-                      ]}
-                    >
-                      {(item.message.attachments ?? []).length > 0 && (
-                        <View style={{ gap: 6, marginBottom: item.message.content ? 6 : 0 }}>
-                          {(item.message.attachments ?? []).map((att) => {
-                            const attUri = `${serverUrl}/api/realtime/groups/${encodeURIComponent(
-                              item.message.groupId,
-                            )}/attachments/${encodeURIComponent(att.id)}`;
-                            if (att.kind === 'image') {
-                              return (
-                                <TouchableOpacity
-                                  key={att.id}
-                                  activeOpacity={0.9}
-                                  onPress={() => setLightboxAttachment(att)}
-                                >
-                                  <Image
-                                    source={{
-                                      uri: attUri,
-                                      headers: { Authorization: `Bearer ${accessToken}` },
-                                    }}
-                                    style={styles.chatAttImage}
-                                    resizeMode="cover"
+                            ? resolvedInterfaceTokens.accentSoftBg
+                            : ui.ctaBg
+                          : ui.surface;
+                        const captionColor = item.isMine
+                          ? customization.mapAccents.chatBubbleStyle === 'tinted'
+                            ? resolvedInterfaceTokens.accentSoftText
+                            : ui.ctaText
+                          : ui.ink;
+
+                        return (
+                          <View style={styles.chatMediaCard}>
+                            <View style={styles.chatMediaStack}>
+                              {visualAtts.map((att) => {
+                                const attUri = `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                                  item.message.groupId,
+                                )}/attachments/${encodeURIComponent(att.id)}`;
+                                if (att.kind === 'image') {
+                                  return (
+                                    <TouchableOpacity
+                                      key={att.id}
+                                      activeOpacity={0.92}
+                                      onPress={() => setLightboxAttachment(att)}
+                                    >
+                                      <Image
+                                        source={{
+                                          uri: attUri,
+                                          headers: { Authorization: `Bearer ${accessToken}` },
+                                        }}
+                                        style={styles.chatAttImageFrameless}
+                                        resizeMode="cover"
+                                      />
+                                    </TouchableOpacity>
+                                  );
+                                }
+                                return (
+                                  <MobileChatVideoCard
+                                    key={att.id}
+                                    uri={attUri}
+                                    accessToken={accessToken}
+                                    durationMs={att.durationMs}
+                                    width={220}
+                                    height={165}
+                                    onOpenFullscreen={() =>
+                                      setActiveVideoModal({
+                                        snippet: {
+                                          id: att.id,
+                                          userId: att.uploaderId,
+                                          username: item.message.senderUsername,
+                                          latitude: 0,
+                                          longitude: 0,
+                                          isFuzzed: false,
+                                          placeId: null,
+                                          placeName: null,
+                                          locationLabel: att.originalFilename,
+                                          caption: null,
+                                          mimeType: att.mimeType,
+                                          byteSize: att.byteSize,
+                                          durationMs: att.durationMs ?? 1000,
+                                          recordedAt: att.createdAt,
+                                          createdAt: att.createdAt,
+                                          groupIds: [att.groupId],
+                                        },
+                                        fromStory: false,
+                                      })
+                                    }
                                   />
-                                </TouchableOpacity>
-                              );
-                            }
-                            if (att.kind === 'audio') {
-                              return (
-                                <MobileAudioAttachmentRow
-                                  key={att.id}
-                                  uri={attUri}
-                                  accessToken={accessToken}
-                                  filename={att.originalFilename}
-                                  durationMs={att.durationMs}
-                                  isMine={item.isMine}
-                                  ui={ui}
-                                />
-                              );
-                            }
-                            if (att.kind === 'video') {
-                              return (
-                                <TouchableOpacity
-                                  key={att.id}
-                                  activeOpacity={0.85}
-                                  onPress={() =>
-                                    setActiveVideoModal({
-                                      snippet: {
-                                        id: att.id,
-                                        userId: att.uploaderId,
-                                        username: item.message.senderUsername,
-                                        latitude: 0,
-                                        longitude: 0,
-                                        isFuzzed: false,
-                                        placeId: null,
-                                        placeName: null,
-                                        locationLabel: att.originalFilename,
-                                        caption: null,
-                                        mimeType: att.mimeType,
-                                        byteSize: att.byteSize,
-                                        durationMs: att.durationMs ?? 1000,
-                                        recordedAt: att.createdAt,
-                                        createdAt: att.createdAt,
-                                        groupIds: [att.groupId],
-                                      },
-                                      fromStory: false,
-                                    })
-                                  }
-                                  style={[
-                                    styles.chatAttFileCard,
-                                    item.isMine && styles.chatAttFileCardMine,
-                                  ]}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.chatAttFileName,
-                                      item.isMine && styles.chatBodyMine,
-                                    ]}
-                                    numberOfLines={1}
-                                  >
-                                    Video · {att.originalFilename}
-                                  </Text>
-                                  <Text
-                                    style={[
-                                      styles.chatAttFileSize,
-                                      item.isMine && styles.chatAttFileSizeMine,
-                                    ]}
-                                  >
-                                    {formatMobileBytes(att.byteSize)}
-                                  </Text>
-                                </TouchableOpacity>
-                              );
-                            }
-                            return (
-                              <TouchableOpacity
-                                key={att.id}
-                                activeOpacity={0.85}
-                                onPress={() => void Linking.openURL(attUri).catch(() => {})}
+                                );
+                              })}
+                            </View>
+                            {item.message.content ? (
+                              <View
                                 style={[
-                                  styles.chatAttFileCard,
-                                  item.isMine && styles.chatAttFileCardMine,
+                                  styles.chatMediaCaption,
+                                  { backgroundColor: captionBg },
                                 ]}
                               >
                                 <Text
-                                  style={[
-                                    styles.chatAttFileName,
-                                    item.isMine && styles.chatBodyMine,
-                                  ]}
-                                  numberOfLines={1}
+                                  selectable
+                                  style={[styles.chatBody, { color: captionColor }]}
                                 >
-                                  {att.originalFilename}
+                                  {item.message.content}
                                 </Text>
-                                <Text
-                                  style={[
-                                    styles.chatAttFileSize,
-                                    item.isMine && styles.chatAttFileSizeMine,
-                                  ]}
-                                >
-                                  {formatMobileBytes(att.byteSize)}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                      )}
-                      {item.message.content ? (
-                        <Text
-                          selectable
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      }
+
+                      return (
+                        <View
                           style={[
-                            styles.chatBody,
+                            styles.chatBubble,
                             item.isMine
                               ? customization.mapAccents.chatBubbleStyle === 'tinted'
-                                ? { color: resolvedInterfaceTokens.accentSoftText }
-                                : styles.chatBodyMine
-                              : styles.chatBodyOther,
+                                ? {
+                                    backgroundColor: resolvedInterfaceTokens.accentSoftBg,
+                                    borderWidth: 1,
+                                    borderColor: resolvedInterfaceTokens.accentBorder,
+                                    borderBottomRightRadius: 4,
+                                  }
+                                : styles.chatBubbleMine
+                              : styles.chatBubbleOther,
                           ]}
                         >
-                          {item.message.content}
-                        </Text>
-                      ) : null}
-                    </View>
+                          {allAtts.length > 0 && (
+                            <View style={{ gap: 6, marginBottom: item.message.content ? 6 : 0 }}>
+                              {allAtts.map((att) => {
+                                const attUri = `${serverUrl}/api/realtime/groups/${encodeURIComponent(
+                                  item.message.groupId,
+                                )}/attachments/${encodeURIComponent(att.id)}`;
+                                if (att.kind === 'image') {
+                                  return (
+                                    <TouchableOpacity
+                                      key={att.id}
+                                      activeOpacity={0.9}
+                                      onPress={() => setLightboxAttachment(att)}
+                                    >
+                                      <Image
+                                        source={{
+                                          uri: attUri,
+                                          headers: { Authorization: `Bearer ${accessToken}` },
+                                        }}
+                                        style={styles.chatAttImage}
+                                        resizeMode="cover"
+                                      />
+                                    </TouchableOpacity>
+                                  );
+                                }
+                                if (att.kind === 'audio') {
+                                  return (
+                                    <MobileAudioAttachmentRow
+                                      key={att.id}
+                                      uri={attUri}
+                                      accessToken={accessToken}
+                                      filename={att.originalFilename}
+                                      durationMs={att.durationMs}
+                                      isMine={item.isMine}
+                                      ui={ui}
+                                    />
+                                  );
+                                }
+                                if (att.kind === 'video') {
+                                  return (
+                                    <View key={att.id} style={styles.chatAttInlineVideoWrap}>
+                                      <MobileChatVideoCard
+                                        uri={attUri}
+                                        accessToken={accessToken}
+                                        durationMs={att.durationMs}
+                                        width={220}
+                                        height={165}
+                                        onOpenFullscreen={() =>
+                                          setActiveVideoModal({
+                                            snippet: {
+                                              id: att.id,
+                                              userId: att.uploaderId,
+                                              username: item.message.senderUsername,
+                                              latitude: 0,
+                                              longitude: 0,
+                                              isFuzzed: false,
+                                              placeId: null,
+                                              placeName: null,
+                                              locationLabel: att.originalFilename,
+                                              caption: null,
+                                              mimeType: att.mimeType,
+                                              byteSize: att.byteSize,
+                                              durationMs: att.durationMs ?? 1000,
+                                              recordedAt: att.createdAt,
+                                              createdAt: att.createdAt,
+                                              groupIds: [att.groupId],
+                                            },
+                                            fromStory: false,
+                                          })
+                                        }
+                                      />
+                                    </View>
+                                  );
+                                }
+                                return (
+                                  <TouchableOpacity
+                                    key={att.id}
+                                    activeOpacity={0.85}
+                                    onPress={() => void Linking.openURL(attUri).catch(() => {})}
+                                    style={[
+                                      styles.chatAttFileCard,
+                                      item.isMine && styles.chatAttFileCardMine,
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.chatAttFileName,
+                                        item.isMine && styles.chatBodyMine,
+                                      ]}
+                                      numberOfLines={1}
+                                    >
+                                      {att.originalFilename}
+                                    </Text>
+                                    <Text
+                                      style={[
+                                        styles.chatAttFileSize,
+                                        item.isMine && styles.chatAttFileSizeMine,
+                                      ]}
+                                    >
+                                      {formatMobileBytes(att.byteSize)}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          )}
+                          {item.message.content ? (
+                            <Text
+                              selectable
+                              style={[
+                                styles.chatBody,
+                                item.isMine
+                                  ? customization.mapAccents.chatBubbleStyle === 'tinted'
+                                    ? { color: resolvedInterfaceTokens.accentSoftText }
+                                    : styles.chatBodyMine
+                                  : styles.chatBodyOther,
+                              ]}
+                            >
+                              {item.message.content}
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })()}
                     {item.isMine || (!item.showSenderHeader && item.compactTime) ? (
                       <Text
                         style={[
@@ -8493,6 +8582,27 @@ export function createMobileStyles(
       paddingVertical: 4,
     },
     videoPickCancelText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
+    chatMediaCard: {
+      width: 220,
+      borderRadius: 18,
+      overflow: 'hidden',
+    },
+    chatMediaStack: {
+      gap: 2,
+    },
+    chatAttImageFrameless: {
+      width: 220,
+      height: 165,
+      backgroundColor: ui.surfaceMuted,
+    },
+    chatAttInlineVideoWrap: {
+      borderRadius: 12,
+      overflow: 'hidden',
+    },
+    chatMediaCaption: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
     chatAttImage: {
       width: 200,
       height: 150,
