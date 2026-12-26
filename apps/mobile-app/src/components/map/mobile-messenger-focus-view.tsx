@@ -91,7 +91,6 @@ export function MobileMessengerFocusView({
         {
           backgroundColor: tokens.palette.canvas,
           paddingTop: topInset,
-          paddingBottom: bottomDockAllowance,
         },
       ]}
     >

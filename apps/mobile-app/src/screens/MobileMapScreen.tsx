@@ -3872,7 +3872,7 @@ export function MobileMapScreen({
     [locations, locationVideos, trailsMoments, places],
   );
 
-  const renderSharedChatStreamAndComposer = (compactMode: boolean) => (
+  const renderSharedChatStreamAndComposer = (compactMode: boolean, bottomSafeInset = 0) => (
     <View style={styles.flexOne}>
       <ScrollView
         ref={chatScrollRef}
@@ -4220,7 +4220,7 @@ export function MobileMapScreen({
       <View
         style={[
           styles.chatComposer,
-          { paddingBottom: compactMode ? 10 : 12 },
+          { paddingBottom: (compactMode ? 10 : 12) + bottomSafeInset },
         ]}
       >
         <TouchableOpacity
@@ -6265,7 +6265,7 @@ export function MobileMapScreen({
           onOpenShareVideo={() => setShareVideoModalOpen(true)}
           onBackToMap={() => setMapViewMode(lastNonChatModeRef.current)}
         >
-          {renderSharedChatStreamAndComposer(false)}
+          {renderSharedChatStreamAndComposer(false, Math.max(insets.bottom, 8))}
         </MobileMessengerFocusView>
       </AnimatedPresence>
 
