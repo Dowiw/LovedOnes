@@ -785,102 +785,102 @@ export function LocationVideoPlayerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex h-dvh w-full flex-col bg-zinc-950/95 pb-[var(--lo-safe-bottom,0px)] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="lo-float-in w-full max-w-xl overflow-hidden rounded-none border border-zinc-200/80 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+        className="flex items-center justify-between gap-3 px-4 py-3 text-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2.5 dark:border-zinc-800">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-950 dark:text-zinc-50">
-              <span>{snippet.username}</span>
-              <span className="font-mono text-[10px] font-normal text-zinc-500 dark:text-zinc-400">
-                {new Date(snippet.recordedAt).toLocaleString()}
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-50">
+            <span>{snippet.username}</span>
+            <span className="font-mono text-[10px] font-normal text-zinc-400">
+              {new Date(snippet.recordedAt).toLocaleString()}
+            </span>
+            {fromStory && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <Film className="h-2.5 w-2.5" />
+                Story Mode
               </span>
-              {fromStory && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  <Film className="h-2.5 w-2.5" />
-                  Story Mode
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-              <MapPin className="h-3 w-3 shrink-0" />
-              <span className="truncate">{contextText}</span>
-              {snippet.isFuzzed && (
-                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
-                  Fuzzed
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            {canDelete && (
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void handleDelete()}
-                title="Delete moment"
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-              >
-                {deleting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="h-4 w-4" />
-                )}
-              </button>
             )}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <MapPin className="h-3 w-3 shrink-0" />
+            <span className="truncate">{contextText}</span>
+            {snippet.isFuzzed && (
+              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                Fuzzed
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {canDelete && (
             <button
               type="button"
-              onClick={onClose}
-              aria-label="Close moment"
-              className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+              disabled={deleting}
+              onClick={() => void handleDelete()}
+              title="Delete moment"
+              className="rounded-full p-2 text-zinc-300 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-50"
             >
-              <X className="h-4 w-4" />
+              {deleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
             </button>
-          </div>
-        </div>
-
-        <div className="bg-black">
-          {snippet.mimeType.startsWith('image/') ? (
-            <img
-              key={`${snippet.id}-${snippet.byteSize}`}
-              src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
-              alt={snippet.caption || `${snippet.username}'s moment`}
-              onError={() => setError('Unable to load this photo moment in your browser.')}
-              className="mx-auto max-h-[65dvh] w-full object-contain"
-            />
-          ) : (
-            <video
-              key={`${snippet.id}-${snippet.byteSize}`}
-              src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
-              controls
-              autoPlay
-              playsInline
-              onError={() => setError('Unable to play this video clip in your browser.')}
-              className="max-h-[65dvh] w-full object-contain"
-            />
           )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close moment"
+            className="rounded-full bg-rose-500/20 p-2 text-rose-400 hover:bg-rose-500/30 hover:text-rose-300"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
+      </div>
 
-        {(snippet.caption || fromStory || error) && (
-          <div className="space-y-1.5 px-4 py-3 text-xs">
-            {snippet.caption && (
-              <p className="text-zinc-800 dark:text-zinc-100">{snippet.caption}</p>
-            )}
-            {fromStory && (
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                Close this card to resume Timelapse playback.
-              </p>
-            )}
-            {error && (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">{error}</p>
-            )}
-          </div>
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center bg-black"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {snippet.mimeType.startsWith('image/') ? (
+          <img
+            key={`${snippet.id}-${snippet.byteSize}`}
+            src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+            alt={snippet.caption || `${snippet.username}'s moment`}
+            onError={() => setError('Unable to load this photo moment in your browser.')}
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <video
+            key={`${snippet.id}-${snippet.byteSize}`}
+            src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+            controls
+            autoPlay
+            playsInline
+            onError={() => setError('Unable to play this video clip in your browser.')}
+            className="h-full w-full object-contain"
+          />
         )}
       </div>
+
+      {(snippet.caption || fromStory || error) && (
+        <div
+          className="space-y-1 px-4 py-3 text-xs text-zinc-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {snippet.caption && <p className="text-zinc-50">{snippet.caption}</p>}
+          {fromStory && (
+            <p className="text-[11px] text-zinc-400">
+              Close this view to resume Timelapse playback.
+            </p>
+          )}
+          {error && <p className="text-[11px] text-rose-400">{error}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -904,11 +904,11 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-zinc-950/85 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex h-dvh w-full flex-col bg-zinc-950/95 pb-[var(--lo-safe-bottom,0px)] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="mb-3 flex w-full max-w-4xl items-center justify-between text-xs text-white"
+        className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-white"
         onClick={(e) => e.stopPropagation()}
       >
         <span className="truncate font-medium">{image.filename}</span>
@@ -916,7 +916,7 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
           <a
             href={image.url}
             download={image.filename}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold text-white hover:bg-white/25"
+            className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 font-semibold text-white hover:bg-white/25"
           >
             <Download className="h-3.5 w-3.5" />
             Download
@@ -924,18 +924,23 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25"
+            aria-label="Close photo"
+            className="rounded-full bg-rose-500/20 p-2 text-rose-400 hover:bg-rose-500/30 hover:text-rose-300"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       </div>
-      <img
-        src={image.url}
-        alt={image.filename}
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center bg-black"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[82dvh] max-w-full rounded-none object-contain shadow-2xl"
-      />
+      >
+        <img
+          src={image.url}
+          alt={image.filename}
+          className="h-full w-full object-contain"
+        />
+      </div>
     </div>
   );
 }

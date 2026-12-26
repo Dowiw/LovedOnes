@@ -48,6 +48,7 @@ import {
   isTransientMomentUploadError,
 } from '../services/offlineMomentQueue';
 import type { OnboardingPalette } from '../services/onboardingTheme';
+import { useSafeAreaInsets } from '../services/safeArea';
 import { APP_FONTS } from './ui/fonts';
 
 export interface MobileGroupOption {
@@ -173,23 +174,38 @@ export function MobileImageLightboxModal({
   accessToken: string;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   if (!visible || !uri) return null;
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.lightboxBackdrop}>
+    <Modal visible={visible} transparent={false} statusBarTranslucent animationType="fade" onRequestClose={onClose}>
+      <View
+        style={[
+          styles.lightboxBackdrop,
+          {
+            paddingTop: Math.max(insets.top + 8, 24),
+            paddingBottom: Math.max(insets.bottom + 8, 16),
+          },
+        ]}
+      >
         <View style={styles.lightboxTopBar}>
           <Text numberOfLines={1} style={styles.lightboxTitle}>
             {filename || 'Photo'}
           </Text>
-          <TouchableOpacity onPress={onClose} style={styles.lightboxCloseBtn}>
-            <Text style={styles.lightboxCloseText}>Close</Text>
+          <TouchableOpacity
+            onPress={onClose}
+            accessibilityLabel="Close photo"
+            style={styles.fullscreenCloseBtn}
+          >
+            <X size={18} color="#fb7185" strokeWidth={2.2} />
           </TouchableOpacity>
         </View>
-        <Image
-          source={{ uri, headers: { Authorization: `Bearer ${accessToken}` } }}
-          resizeMode="contain"
-          style={styles.lightboxImage}
-        />
+        <View style={styles.fullscreenStage}>
+          <Image
+            source={{ uri, headers: { Authorization: `Bearer ${accessToken}` } }}
+            resizeMode="contain"
+            style={styles.lightboxImage}
+          />
+        </View>
       </View>
     </Modal>
   );
@@ -246,6 +262,7 @@ export function MobileLocationVideoPlayerModal({
   onClose: () => void;
   onDeleted: (snippetId: string) => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -288,76 +305,88 @@ export function MobileLocationVideoPlayerModal({
   };
 
   return (
-    <Modal visible={Boolean(snippet)} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View style={[styles.playerCard, { backgroundColor: ui.surface, borderColor: ui.border }]}>
-          <View style={styles.playerHeader}>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={{ color: ui.ink, fontSize: 14, fontFamily: APP_FONTS.bold }}>
-                  {snippet.username}
-                </Text>
-                {fromStory && (
-                  <View style={styles.storyTag}>
-                    <Text style={styles.storyTagText}>Story Mode</Text>
-                  </View>
-                )}
-                {snippet.isFuzzed && (
-                  <View style={styles.fuzzTag}>
-                    <Text style={styles.fuzzTagText}>Fuzzed</Text>
-                  </View>
-                )}
-              </View>
-              <Text style={{ color: ui.inkMuted, fontSize: 11, marginTop: 2 }}>
-                {contextText} · {new Date(snippet.recordedAt).toLocaleString()}
+    <Modal
+      visible={Boolean(snippet)}
+      transparent={false}
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <View
+        style={[
+          styles.fullscreenBackdrop,
+          {
+            paddingTop: Math.max(insets.top + 6, 20),
+            paddingBottom: Math.max(insets.bottom + 6, 12),
+          },
+        ]}
+      >
+        <View style={styles.fullscreenHeader}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.fullscreenAuthor}>
+                {snippet.username}
               </Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {canDelete && (
-                <TouchableOpacity
-                  disabled={deleting}
-                  onPress={() => void handleDelete()}
-                  style={[styles.deleteBtn, deleting && { opacity: 0.5 }]}
-                >
-                  <Text style={styles.deleteBtnText}>{deleting ? '…' : 'Delete'}</Text>
-                </TouchableOpacity>
+              {fromStory && (
+                <View style={styles.storyTag}>
+                  <Text style={styles.storyTagText}>Story Mode</Text>
+                </View>
               )}
+              {snippet.isFuzzed && (
+                <View style={styles.fuzzTag}>
+                  <Text style={styles.fuzzTagText}>Fuzzed</Text>
+                </View>
+              )}
+            </View>
+            <Text numberOfLines={1} style={styles.fullscreenMeta}>
+              {contextText} · {new Date(snippet.recordedAt).toLocaleString()}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {canDelete && (
               <TouchableOpacity
-                onPress={onClose}
-                accessibilityLabel="Close moment"
-                style={[styles.doneBtn, { backgroundColor: ui.errorBg }]}
+                disabled={deleting}
+                onPress={() => void handleDelete()}
+                style={[styles.fullscreenDeleteBtn, deleting && { opacity: 0.5 }]}
               >
-                <X size={16} color={ui.errorText} />
+                <Text style={styles.deleteBtnText}>{deleting ? '…' : 'Delete'}</Text>
               </TouchableOpacity>
-            </View>
-          </View>
-
-          <View style={styles.videoBox}>
-            {snippet.mimeType.startsWith('image/') ? (
-              <Image
-                source={{ uri: streamUri, headers: { Authorization: `Bearer ${accessToken}` } }}
-                resizeMode="contain"
-                style={styles.videoPlayerView}
-              />
-            ) : (
-              <MobileVideoPlayerBody uri={streamUri} accessToken={accessToken} />
             )}
+            <TouchableOpacity
+              onPress={onClose}
+              accessibilityLabel="Close moment"
+              style={styles.fullscreenCloseBtn}
+            >
+              <X size={18} color="#fb7185" strokeWidth={2.2} />
+            </TouchableOpacity>
           </View>
+        </View>
 
-          {(snippet.caption || fromStory || error) && (
-            <View style={{ padding: 12, gap: 4 }}>
-              {snippet.caption ? (
-                <Text style={{ color: ui.ink, fontSize: 13 }}>{snippet.caption}</Text>
-              ) : null}
-              {fromStory ? (
-                <Text style={{ color: ui.inkMuted, fontSize: 11 }}>
-                  Close to resume Timelapse playback.
-                </Text>
-              ) : null}
-              {error ? <Text style={{ color: '#e11d48', fontSize: 12 }}>{error}</Text> : null}
-            </View>
+        <View style={styles.fullscreenStage}>
+          {snippet.mimeType.startsWith('image/') ? (
+            <Image
+              source={{ uri: streamUri, headers: { Authorization: `Bearer ${accessToken}` } }}
+              resizeMode="contain"
+              style={styles.videoPlayerView}
+            />
+          ) : (
+            <MobileVideoPlayerBody uri={streamUri} accessToken={accessToken} />
           )}
         </View>
+
+        {(snippet.caption || fromStory || error) && (
+          <View style={styles.fullscreenFooter}>
+            {snippet.caption ? (
+              <Text style={styles.fullscreenCaption}>{snippet.caption}</Text>
+            ) : null}
+            {fromStory ? (
+              <Text style={styles.fullscreenMeta}>
+                Close to resume Timelapse playback.
+              </Text>
+            ) : null}
+            {error ? <Text style={{ color: '#fb7185', fontSize: 12 }}>{error}</Text> : null}
+          </View>
+        )}
       </View>
     </Modal>
   );
@@ -1284,26 +1313,82 @@ export function MobileShareVideoModal({
 const styles = StyleSheet.create({
   lightboxBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(9,9,11,0.94)',
-    paddingTop: 48,
-    paddingBottom: 24,
-    paddingHorizontal: 16,
+    backgroundColor: '#09090b',
   },
   lightboxTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    gap: 12,
   },
-  lightboxTitle: { flex: 1, color: '#ffffff', fontSize: 13, fontFamily: APP_FONTS.semibold, marginRight: 12 },
-  lightboxCloseBtn: {
-    backgroundColor: 'rgba(255,255,255,0.16)',
+  lightboxTitle: {
+    flex: 1,
+    color: '#fafafa',
+    fontSize: 13,
+    fontFamily: APP_FONTS.semibold,
+  },
+  lightboxImage: {
+    width: '100%',
+    height: '100%',
+  },
+  fullscreenBackdrop: {
+    flex: 1,
+    backgroundColor: '#09090b',
+  },
+  fullscreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    gap: 10,
+  },
+  fullscreenAuthor: {
+    color: '#fafafa',
+    fontSize: 14,
+    fontFamily: APP_FONTS.bold,
+  },
+  fullscreenMeta: {
+    color: 'rgba(244, 244, 245, 0.7)',
+    fontSize: 11,
+    marginTop: 2,
+    fontFamily: APP_FONTS.regular,
+  },
+  fullscreenDeleteBtn: {
+    backgroundColor: 'rgba(244, 63, 94, 0.18)',
     borderRadius: 999,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
   },
-  lightboxCloseText: { color: '#ffffff', fontSize: 12, fontFamily: APP_FONTS.bold },
-  lightboxImage: { flex: 1, width: '100%' },
+  fullscreenCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(244, 63, 94, 0.18)',
+  },
+  fullscreenStage: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#000000',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fullscreenFooter: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+    gap: 4,
+  },
+  fullscreenCaption: {
+    color: '#fafafa',
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: APP_FONTS.regular,
+  },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(9,9,11,0.75)',
