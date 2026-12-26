@@ -3377,10 +3377,7 @@ export default function HomePage() {
 
             {/* Right Form Panel (Desktop) / Full Minimal Screen (Mobile) */}
             <div className="relative flex min-h-dvh flex-col justify-between px-6 py-8 lg:justify-center lg:px-12 xl:px-16">
-              <div className="flex items-center justify-between lg:absolute lg:right-8 lg:top-8">
-                <span className="text-sm font-bold tracking-tight text-zinc-950 dark:text-zinc-50 lg:hidden">
-                  LovedOnes
-                </span>
+              <div className="flex items-center justify-end lg:absolute lg:right-8 lg:top-8">
                 <button
                   type="button"
                   title={`Theme: ${mapThemePreference === 'system' ? 'Auto' : mapThemePreference === 'dark' ? 'Dark' : 'Light'}`}
@@ -3403,8 +3400,11 @@ export default function HomePage() {
                 </button>
               </div>
 
-              <div className="my-auto py-8 lg:py-0">
-                <div className="mb-6 flex justify-center lg:hidden">
+              <div className="my-auto py-6 lg:py-0">
+                <div className="mb-6 flex flex-col items-center gap-3 text-center lg:hidden">
+                  <span className="text-4xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+                    LovedOnes
+                  </span>
                   <BrandMark className="h-24 w-32" textured />
                 </div>
                 {loginFormCard}

@@ -1104,7 +1104,9 @@ export function QrOnboardingScreen({
             <View style={styles.welcomeSpacer} />
           )}
 
-          <View style={styles.welcomeHeaderRow}>
+          <View style={styles.welcomeSpacer} />
+
+          <View style={styles.heroCenter}>
             <Text
               style={[
                 styles.editorialWordmark,
@@ -1113,11 +1115,9 @@ export function QrOnboardingScreen({
             >
               LovedOnes
             </Text>
-          </View>
 
-          <View style={styles.heroCenter}>
             <View style={styles.crayonHeroWrap}>
-              <BrandMark width={212} height={154} scheme={resolvedTheme} />
+              <BrandMark width={220} height={160} scheme={resolvedTheme} />
             </View>
 
             <Text
@@ -3339,17 +3339,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 8,
   },
-  welcomeHeaderRow: {
-    paddingTop: 8,
-    paddingHorizontal: 2,
-  },
   editorialWordmark: {
-    fontSize: 16,
-    letterSpacing: -0.3,
+    fontSize: 40,
+    lineHeight: 46,
+    letterSpacing: -0.9,
+    textAlign: 'center',
+    marginBottom: 14,
     fontFamily: APP_FONTS.bold,
   },
   crayonHeroWrap: {
-    marginBottom: 22,
+    marginBottom: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3482,7 +3481,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     textAlign: 'center',
-    maxWidth: 270,
+    maxWidth: 300,
     fontFamily: APP_FONTS.regular,
   },
   heroErrorBox: {
