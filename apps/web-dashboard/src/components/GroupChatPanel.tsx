@@ -210,8 +210,14 @@ export function GroupChatPanel({
     };
   }, [groupId]);
 
+  const lastScrolledGroupRef = useRef<string | null>(null);
+
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const isGroupSwitch = lastScrolledGroupRef.current !== groupId;
+    lastScrolledGroupRef.current = groupId;
+    chatBottomRef.current?.scrollIntoView({
+      behavior: isGroupSwitch ? 'auto' : 'smooth',
+    });
   }, [messages.length, groupId]);
 
   const chatMessagesById = useMemo(

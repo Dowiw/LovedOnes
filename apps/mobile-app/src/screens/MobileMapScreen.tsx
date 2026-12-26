@@ -622,6 +622,7 @@ export function MobileMapScreen({
     }>
   >([]);
   const chatScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const chatSnapGroupIdRef = useRef<string | null>(null);
   const offlineAbortRef = useRef<AbortController | null>(null);
 
   const activeGroup = useMemo(
@@ -965,12 +966,24 @@ export function MobileMapScreen({
   }, [showTerminator]);
 
   useEffect(() => {
-    if (!chatOpen) return;
+    if (!chatOpen) {
+      chatSnapGroupIdRef.current = null;
+      return;
+    }
+    const isGroupSwitchOrOpen = chatSnapGroupIdRef.current !== activeGroupId;
+    if (isGroupSwitchOrOpen) {
+      chatSnapGroupIdRef.current = activeGroupId;
+      chatScrollRef.current?.scrollToEnd({ animated: false });
+      const raf = requestAnimationFrame(() => {
+        chatScrollRef.current?.scrollToEnd({ animated: false });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
     const timer = setTimeout(() => {
-      chatScrollRef.current?.scrollToEnd({ animated: true });
-    }, 80);
+      chatScrollRef.current?.scrollToEnd({ animated: false });
+    }, 40);
     return () => clearTimeout(timer);
-  }, [chatOpen, messages.length]);
+  }, [chatOpen, activeGroupId, messages.length]);
 
   const chatMessagesById = useMemo(
     () => new globalThis.Map(messages.map((m) => [m.id, m])),
@@ -3940,7 +3953,7 @@ export function MobileMapScreen({
         style={[styles.chatList, compactMode && { maxHeight: 248 }]}
         contentContainerStyle={styles.chatListContent}
         keyboardShouldPersistTaps="handled"
-        onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+        onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: false })}
       >
         {messagesLoading && visibleChatDisplayItems.length === 0 ? (
           <View style={[styles.chatEmptyWrap, { gap: 10 }]}>
