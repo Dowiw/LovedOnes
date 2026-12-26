@@ -356,7 +356,7 @@ export function MobileClusterPill({
   );
 }
 
-export function AnimatedClusterMarker({
+export const AnimatedClusterMarker = React.memo(function AnimatedClusterMarker({
   slot,
   tokens,
   active,
@@ -430,7 +430,7 @@ export function AnimatedClusterMarker({
       />
     </Marker>
   );
-}
+});
 
 /**
  * Direct mobile port of web's `ClusterOverlay.tsx` phone experience:
@@ -438,7 +438,7 @@ export function AnimatedClusterMarker({
  * - Thumb-friendly horizontal snap Card Strip above the bottom dock
  * - Grouped `View all (N)` overflow card with collapsible `People` / `Moments` / `Places` sections
  */
-export function MobileClusterOverlay({
+export const MobileClusterOverlay = React.memo(function MobileClusterOverlay({
   tokens,
   openCluster,
   openClusterHeading,
@@ -801,7 +801,7 @@ export function MobileClusterOverlay({
       </AnimatedPresence>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   floatingBackWrap: {

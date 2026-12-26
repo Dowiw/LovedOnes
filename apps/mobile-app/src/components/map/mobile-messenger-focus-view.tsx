@@ -47,7 +47,7 @@ export interface MobileMessengerFocusViewProps {
  * Full-focus group chat above the bottom mode dock, with slide-over group rail,
  * All/Media filter, and share video shortcut.
  */
-export function MobileMessengerFocusView({
+export const MobileMessengerFocusView = React.memo(function MobileMessengerFocusView({
   tokens,
   topInset,
   bottomDockAllowance,
@@ -214,16 +214,16 @@ export function MobileMessengerFocusView({
         visible={railOpen}
         variant="fade"
         reducedMotion={tokens.reducedMotion}
-        enterDurationMs={200}
-        exitDurationMs={160}
+        enterDurationMs={150}
+        exitDurationMs={115}
         style={styles.railOverlay}
       >
         <AnimatedPresence
           visible={railOpen}
           variant="slide-left"
           reducedMotion={tokens.reducedMotion}
-          enterDurationMs={240}
-          exitDurationMs={170}
+          enterDurationMs={170}
+          exitDurationMs={125}
           style={[
             styles.railCard,
             {
@@ -397,7 +397,7 @@ export function MobileMessengerFocusView({
       </AnimatedPresence>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {

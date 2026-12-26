@@ -31,7 +31,7 @@ const MODE_ITEMS: ReadonlyArray<{
  * Direct mobile port of web's Bottom-Center Floating Map View Mode Switcher:
  * `Live | Trails | Places | Chat (badge) | Fit All`.
  */
-export function BottomModeDock({
+export const BottomModeDock = React.memo(function BottomModeDock({
   tokens,
   mode,
   unreadChatCount,
@@ -110,7 +110,7 @@ export function BottomModeDock({
       )}
     </FloatingSurface>
   );
-}
+});
 
 const styles = StyleSheet.create({
   dockRow: {

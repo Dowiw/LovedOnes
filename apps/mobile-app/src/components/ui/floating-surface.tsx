@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -25,7 +26,7 @@ export interface FloatingSurfaceProps {
  * Unified frosted-glass M3 floating surface matching web's `rounded-xl border bg-white/95 backdrop-blur-xl`
  * across both Android and iOS.
  */
-export function FloatingSurface({
+export const FloatingSurface = React.memo(function FloatingSurface({
   tokens,
   children,
   style,
@@ -42,6 +43,9 @@ export function FloatingSurface({
     : tokens.isDark
       ? '0 8px 24px rgba(0, 0, 0, 0.36)'
       : '0 8px 24px rgba(9, 9, 11, 0.10)';
+  // Android software/offscreen BlurView over a live MapLibre surface adds heavy per-frame
+  // latency while `tokens.floatingBg` is already ~95% opaque; keep native blur on iOS only.
+  const useNativeBlur = tokens.glassBlur && Platform.OS === 'ios';
 
   return (
     <View
@@ -57,7 +61,7 @@ export function FloatingSurface({
         style,
       ]}
     >
-      {tokens.glassBlur && (
+      {useNativeBlur && (
         <BlurView
           intensity={tokens.isDark ? 36 : 42}
           tint={tokens.isDark ? 'dark' : 'light'}
@@ -68,7 +72,7 @@ export function FloatingSurface({
       <View
         style={[
           styles.surfaceTint,
-          { backgroundColor: tokens.floatingBg },
+          useNativeBlur && { backgroundColor: tokens.floatingBg },
           contentStyle,
         ]}
       >
@@ -76,7 +80,7 @@ export function FloatingSurface({
       </View>
     </View>
   );
-}
+});
 
 export interface FloatingIconButtonProps {
   tokens: MobileUiTokens;
@@ -93,7 +97,7 @@ export interface FloatingIconButtonProps {
 /**
  * 40×40 floating square corner trigger matching web's bottom-left Controls and bottom-right Inspector buttons.
  */
-export function FloatingIconButton({
+export const FloatingIconButton = React.memo(function FloatingIconButton({
   tokens,
   active = false,
   onPress,
@@ -160,7 +164,7 @@ export function FloatingIconButton({
       )}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   surfaceShell: {

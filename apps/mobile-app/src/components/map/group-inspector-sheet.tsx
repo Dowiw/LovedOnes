@@ -36,7 +36,7 @@ export interface GroupInspectorSheetProps {
  * Direct mobile port of web's Floating Tabbed Inspector (`People | Places | Alerts`),
  * triggered by the bottom-right `PanelRight` toggle button.
  */
-export function GroupInspectorSheet({
+export const GroupInspectorSheet = React.memo(function GroupInspectorSheet({
   tokens,
   open,
   activeTab,
@@ -133,7 +133,7 @@ export function GroupInspectorSheet({
       </FloatingSurface>
     </AnimatedPresence>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: {

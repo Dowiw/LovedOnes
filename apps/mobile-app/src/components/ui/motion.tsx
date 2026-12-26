@@ -37,8 +37,8 @@ export function AnimatedPresence({
   visible,
   variant = 'float-up',
   reducedMotion = false,
-  enterDurationMs = 260,
-  exitDurationMs = 175,
+  enterDurationMs = 170,
+  exitDurationMs = 120,
   style,
   pointerEvents,
   children,
@@ -48,7 +48,9 @@ export function AnimatedPresence({
 
   useEffect(() => {
     if (visible) {
-      setRendered(true);
+      if (!rendered) {
+        setRendered(true);
+      }
       if (reducedMotion) {
         progress.setValue(1);
         return;
@@ -151,7 +153,7 @@ export function AnimatedContentSwap({
     progress.setValue(0);
     Animated.timing(progress, {
       toValue: 1,
-      duration: 210,
+      duration: 140,
       easing: MOTION_EASE_OUT,
       useNativeDriver: true,
     }).start();

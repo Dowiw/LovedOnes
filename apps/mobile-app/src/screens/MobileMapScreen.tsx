@@ -6456,8 +6456,8 @@ export function MobileMapScreen({
         visible={mapViewMode === 'chat'}
         variant="float-up"
         reducedMotion={mobileTokens.reducedMotion}
-        enterDurationMs={250}
-        exitDurationMs={180}
+        enterDurationMs={175}
+        exitDurationMs={125}
         pointerEvents={mapViewMode === 'chat' ? 'auto' : 'none'}
         style={[StyleSheet.absoluteFill, { zIndex: 22 }]}
       >

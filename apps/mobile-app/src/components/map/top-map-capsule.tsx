@@ -81,7 +81,7 @@ export interface TopMapCapsuleProps {
  * Direct mobile port of web's Top-Left Calm Capsule & Progressive Disclosure Popovers
  * (`Group Switcher + Privacy` and `Workspace Menu`).
  */
-export function TopMapCapsule({
+export const TopMapCapsule = React.memo(function TopMapCapsule({
   tokens,
   activeGroup,
   groups,
@@ -692,7 +692,7 @@ export function TopMapCapsule({
       </AnimatedPresence>
     </View>
   );
-}
+});
 
 function MenuActionRow({
   tokens,

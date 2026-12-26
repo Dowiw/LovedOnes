@@ -70,7 +70,7 @@ export interface MapControlsPopoverProps {
  * Direct mobile port of web's Bottom-Left Progressive Disclosure Controls
  * (`SlidersHorizontal` / `X` trigger + Main Controls + `< Customizations` sub-view).
  */
-export function MapControlsPopover({
+export const MapControlsPopover = React.memo(function MapControlsPopover({
   tokens,
   open,
   view,
@@ -463,7 +463,7 @@ export function MapControlsPopover({
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {
