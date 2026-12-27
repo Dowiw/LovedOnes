@@ -648,7 +648,7 @@ export default function HomePage() {
       const next = custom.detail ?? null;
       if (!next && sessionRef.current) {
         setAccountSettingsOpen(false);
-        setAuthError('Session expired — please sign in again.');
+        setAuthError('Session expired. Please sign in again.');
       }
       sessionRef.current = next;
       setSession(next);
@@ -966,7 +966,7 @@ export default function HomePage() {
       if (res.sent > 0) {
         setPushFeedback(`Test notification sent (${res.sent})`);
       } else {
-        setPushError('No active push subscription delivered — try re-enabling alerts.');
+        setPushError('No active push subscription delivered. Try re-enabling alerts.');
       }
     } catch (err) {
       setPushError(err instanceof Error ? err.message : 'Failed to send test push');
@@ -1418,10 +1418,10 @@ export default function HomePage() {
     if (typeof document === 'undefined') return;
     document.title =
       unreadChatCount > 0
-        ? `(${unreadChatCount}) LovedOnes — Private Group Map`
-        : 'LovedOnes — Private Group Map';
+        ? `(${unreadChatCount}) LovedOnes · Private Group Map`
+        : 'LovedOnes · Private Group Map';
     return () => {
-      document.title = 'LovedOnes — Private Group Map';
+      document.title = 'LovedOnes · Private Group Map';
     };
   }, [unreadChatCount]);
 
@@ -5885,7 +5885,7 @@ export default function HomePage() {
             aria-label={geoSharing ? 'Center on my live location' : 'Share and center on live GPS'}
             title={
               geoSharing
-                ? 'Live GPS active — click to center on you'
+                ? 'Live GPS active. Click to center on you'
                 : 'Share live GPS & center on you'
             }
             className={`lo-press relative flex h-11 w-11 items-center justify-center rounded-full border shadow-[0_10px_28px_rgba(9,9,11,0.14)] backdrop-blur-xl transition ${

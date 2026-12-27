@@ -237,12 +237,14 @@ import {
   clearUserCustomization,
   getBackgroundTrackingEnabled,
   getMapThemePreference,
+  getOfflineMapAutoUpdatePreference,
   getSavedMapViewport,
   getShowTerminatorPreference,
   getUserCustomization,
   type MobileMapThemePreference,
   MobileStoredConfig,
   saveMapThemePreference,
+  saveOfflineMapAutoUpdatePreference,
   saveSavedMapViewport,
   saveShowTerminatorPreference,
   saveStoredConfig,
@@ -578,6 +580,8 @@ export function MobileMapScreen({
   const [estimatedRegionBytes, setEstimatedRegionBytes] = useState<number | null>(null);
   const [estimatingSize, setEstimatingSize] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<OfflineDownloadProgress | null>(null);
+  const [offlineAutoUpdateDaily, setOfflineAutoUpdateDaily] = useState(false);
+  const offlineAutoUpdateAttemptedRef = useRef(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [shareLinks, setShareLinks] = useState<LocationShareLinkItem[]>([]);
   const [shareLinksLoading, setShareLinksLoading] = useState(false);
@@ -2234,12 +2238,32 @@ export function MobileMapScreen({
     }
   }
 
-  async function handleCacheOfflineMap() {
+  useEffect(() => {
+    let active = true;
+    void getOfflineMapAutoUpdatePreference()
+      .then((enabled) => {
+        if (active) setOfflineAutoUpdateDaily(enabled);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleToggleOfflineAutoUpdate() {
+    const next = !offlineAutoUpdateDaily;
+    setOfflineAutoUpdateDaily(next);
+    await saveOfflineMapAutoUpdatePreference(next).catch(() => {});
+  }
+
+  async function handleCacheOfflineMap(silent = false) {
     if (cachingOffline || !serverUrl) return;
     const controller = new AbortController();
     offlineAbortRef.current = controller;
     setCachingOffline(true);
-    setOfflineMessage(null);
+    if (!silent) {
+      setOfflineMessage(null);
+    }
     setDownloadProgress({
       bytesWritten: 0,
       totalBytes: estimatedRegionBytes ?? targetCacheRegion?.sizeBytes ?? 0,
@@ -2265,15 +2289,19 @@ export function MobileMapScreen({
           lastModified: Date.now(),
         },
       );
-      setOfflineMessage(
-        `Cached ${targetCacheRegion?.displayName ?? targetCacheRegion?.name ?? 'regional'} map (${formatCacheBytes(result.sizeBytes)})`,
-      );
+      if (!silent) {
+        setOfflineMessage(
+          `Cached ${targetCacheRegion?.displayName ?? targetCacheRegion?.name ?? 'regional'} map (${formatCacheBytes(result.sizeBytes)})`,
+        );
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (/cancelled/i.test(msg)) {
-        setOfflineMessage('Offline map download cancelled.');
-      } else {
-        setOfflineMessage(formatUserError(err, 'Unable to download offline map right now.'));
+      if (!silent) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/cancelled/i.test(msg)) {
+          setOfflineMessage('Offline map download cancelled.');
+        } else {
+          setOfflineMessage(formatUserError(err, 'Unable to download offline map right now.'));
+        }
       }
     } finally {
       offlineAbortRef.current = null;
@@ -2281,6 +2309,34 @@ export function MobileMapScreen({
       setDownloadProgress(null);
     }
   }
+
+  useEffect(() => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const maybeAutoUpdate = () => {
+      if (
+        !offlineAutoUpdateDaily ||
+        !cacheInfo?.exists ||
+        !serverUrl ||
+        cachingOffline ||
+        offlineAutoUpdateAttemptedRef.current
+      ) {
+        return;
+      }
+      const lastUpdatedMs = cacheInfo.lastModified ?? 0;
+      if (Date.now() - lastUpdatedMs >= DAY_MS) {
+        offlineAutoUpdateAttemptedRef.current = true;
+        void handleCacheOfflineMap(true);
+      }
+    };
+    maybeAutoUpdate();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        offlineAutoUpdateAttemptedRef.current = false;
+        maybeAutoUpdate();
+      }
+    });
+    return () => sub.remove();
+  }, [offlineAutoUpdateDaily, cacheInfo?.exists, cacheInfo?.lastModified, serverUrl, cachingOffline]);
 
   function handleCancelOfflineDownload() {
     offlineAbortRef.current?.abort();
@@ -7084,7 +7140,7 @@ export function MobileMapScreen({
                 </TouchableOpacity>
               </View>
               <Text style={styles.settingsHint}>
-                People on the same link see only each other—never other group members.
+                People on the same link see only each other, never other group members.
               </Text>
 
               <TextInput
@@ -7242,6 +7298,10 @@ export function MobileMapScreen({
                 </TouchableOpacity>
               </View>
 
+              <Text style={styles.settingsHint}>
+                Downloads map tiles to your device so the map loads faster and works offline.
+              </Text>
+
               <View style={styles.settingsCard}>
                 <Text style={styles.fieldLabel}>Target Region</Text>
                 <Text style={styles.settingsSectionTitle}>
@@ -7305,14 +7365,57 @@ export function MobileMapScreen({
 
               {!cachingOffline && (
                 <>
-                  <TouchableOpacity
-                    style={styles.primaryBlackBtn}
-                    onPress={() => void handleCacheOfflineMap()}
-                  >
-                    <Text style={styles.primaryBlackText}>
-                      {cacheInfo?.exists ? 'Update Cached Map' : 'Download Map for Offline Use'}
+                  <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
+                    <TouchableOpacity
+                      style={[styles.primaryBlackBtn, { flex: 1, justifyContent: 'center' }]}
+                      onPress={() => void handleCacheOfflineMap()}
+                    >
+                      <Text style={styles.primaryBlackText}>
+                        {cacheInfo?.exists ? 'Update Cached Map' : 'Download Map for Offline Use'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      accessibilityRole="switch"
+                      accessibilityLabel="Auto update cached map daily"
+                      accessibilityState={{ checked: offlineAutoUpdateDaily }}
+                      activeOpacity={0.8}
+                      onPress={() => void handleToggleOfflineAutoUpdate()}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingHorizontal: 12,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: offlineAutoUpdateDaily ? ui.ctaBg : ui.border,
+                        backgroundColor: offlineAutoUpdateDaily ? ui.ctaBg : ui.surfaceMuted,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: 999,
+                          backgroundColor: offlineAutoUpdateDaily ? '#10b981' : ui.inkMuted,
+                        }}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontFamily: APP_FONTS.semibold,
+                          color: offlineAutoUpdateDaily ? ui.ctaText : ui.ink,
+                        }}
+                      >
+                        Auto
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  {offlineAutoUpdateDaily && (
+                    <Text style={styles.settingsHint}>
+                      Updates the cached map once a day.
                     </Text>
-                  </TouchableOpacity>
+                  )}
 
                   {cacheInfo?.exists && (
                     <TouchableOpacity
@@ -7449,7 +7552,7 @@ export function MobileMapScreen({
 
                   {joinIsPrompt && (
                     <TouchableOpacity style={styles.closePill} onPress={closeJoinQrModal}>
-                      <Text style={styles.skipPromptText}>Skip for now — take me to the map</Text>
+                      <Text style={styles.skipPromptText}>Skip for now, take me to the map</Text>
                     </TouchableOpacity>
                   )}
                 </ScrollView>
@@ -7493,7 +7596,7 @@ export function MobileMapScreen({
         onQueued={(pendingCount) => {
           setPickedVideoCoords(null);
           setQueuedMomentCount(pendingCount);
-          setHubStatusMsg('Saved offline — will upload when back online.');
+          setHubStatusMsg('Saved offline. Will upload when back online.');
         }}
       />
 

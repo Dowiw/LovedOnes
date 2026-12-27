@@ -85,6 +85,7 @@ const KEYS = {
   adaptiveTrackingState: 'lovedones.adaptiveTrackingState',
   savedMapViewport: 'lovedones.savedMapViewport',
   showTerminator: 'lovedones.showTerminator',
+  offlineMapAutoUpdateDaily: 'lovedones.offlineMapAutoUpdateDaily',
   userCustomizationPrefix: 'lovedones.customPrefs.v1.',
 } as const;
 
@@ -129,6 +130,22 @@ export async function saveShowTerminatorPreference(
 ): Promise<void> {
   const s = store ?? (await getExpoSecureStore());
   await s.setItemAsync(KEYS.showTerminator, enabled ? 'true' : 'false');
+}
+
+export async function getOfflineMapAutoUpdatePreference(
+  store?: SecureKeyValueStore,
+): Promise<boolean> {
+  const s = store ?? (await getExpoSecureStore());
+  const raw = await s.getItemAsync(KEYS.offlineMapAutoUpdateDaily);
+  return raw === 'true';
+}
+
+export async function saveOfflineMapAutoUpdatePreference(
+  enabled: boolean,
+  store?: SecureKeyValueStore,
+): Promise<void> {
+  const s = store ?? (await getExpoSecureStore());
+  await s.setItemAsync(KEYS.offlineMapAutoUpdateDaily, enabled ? 'true' : 'false');
 }
 
 function getMobileCustomizationKey(userId: string): string {

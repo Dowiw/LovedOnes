@@ -1171,7 +1171,7 @@ export function MobileShareVideoModal({
               <View style={styles.storyPermissionBox}>
                 <Text style={styles.storyPermissionTitle}>Camera Access Needed</Text>
                 <Text style={styles.storyPermissionSub}>
-                  Allow camera access to snap photos or hold to record video moments—or choose one from your gallery below.
+                  Allow camera access to snap photos or hold to record video moments, or choose one from your gallery below.
                 </Text>
                 <TouchableOpacity
                   onPress={() => void requestCameraPermission()}

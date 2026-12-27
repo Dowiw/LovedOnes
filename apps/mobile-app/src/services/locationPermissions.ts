@@ -78,7 +78,7 @@ export async function requestLocationPermissionsOnLaunch(
     return {
       level: 'denied',
       canAskAgain: Boolean(fg.canAskAgain ?? true),
-      label: 'Location Permission Denied — Tap to Grant',
+      label: 'Location Permission Denied. Tap to Grant',
     };
   }
 

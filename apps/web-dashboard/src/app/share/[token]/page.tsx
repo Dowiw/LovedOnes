@@ -519,7 +519,7 @@ export default function PublicSharePage() {
                   </button>
                 </div>
                 <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                  Guests on this link see only each other—never private group members.
+                  Guests on this link see only each other, never private group members.
                 </p>
               </form>
             )}

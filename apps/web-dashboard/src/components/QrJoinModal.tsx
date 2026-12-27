@@ -243,7 +243,7 @@ export function QrJoinModal({
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {isOnboardingPrompt
-                  ? 'Scan an invite QR code, upload a screenshot, or paste the invite link — or skip to explore the map first.'
+                  ? 'Scan an invite QR code, upload a screenshot, or paste the invite link, or skip to explore the map first.'
                   : 'Scan an admin QR code, upload an invite image, or paste an invite link/token.'}
               </p>
             </div>
@@ -456,7 +456,7 @@ export function QrJoinModal({
               onClick={onClose}
               className="lo-press w-full rounded-lg border border-zinc-200 bg-white py-2 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 dark:hover:text-zinc-50"
             >
-              Skip for now — take me to the map
+              Skip for now, take me to the map
             </button>
           </div>
         )}

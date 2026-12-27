@@ -25,7 +25,7 @@ const jetbrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: 'LovedOnes — Private Group Map',
+  title: 'LovedOnes · Private Group Map',
   description:
     'Self-hosted real-time group location sharing, privacy modes, geofenced places, and chat',
   applicationName: 'LovedOnes',
