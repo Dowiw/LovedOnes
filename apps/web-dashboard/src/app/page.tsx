@@ -90,6 +90,7 @@ import {
   type TrailDisplayMode,
   type TrailsResponseMeta,
   type TrailTripSummary,
+  type TripDetail,
 } from '@loved-ones/shared';
 import {
   flushWebOfflineMoments,
@@ -129,6 +130,7 @@ import {
   TrailsTimelapseOverlay,
   type TrailsTimeRangeState,
 } from '@/components/TrailsTimelapseOverlay';
+import { TripsPanel } from '@/components/TripsPanel';
 import {
   ACCOUNT_REMOVED_DEFAULT_MESSAGE,
   ACCOUNT_REMOVED_EVENT,
@@ -315,6 +317,9 @@ export default function HomePage() {
   const [timelapseFocusMode, setTimelapseFocusMode] = useState(false);
   const [timelapseFollowUserId, setTimelapseFollowUserId] = useState<string | null>(null);
   const [closeTrailPopoversNonce, setCloseTrailPopoversNonce] = useState(0);
+  const [trailsSubTab, setTrailsSubTab] = useState<'trails' | 'trips'>('trails');
+  const [planTripSeedPlace, setPlanTripSeedPlace] = useState<GroupPlace | null>(null);
+  const [activeReplayTrip, setActiveReplayTrip] = useState<TripDetail | null>(null);
 
   const [webVersionInfo, setWebVersionInfo] = useState<AppVersionInfo | null>(null);
   const [dismissedWebUpdateVersion, setDismissedWebUpdateVersion] = useState<string | null>(null);
@@ -2175,6 +2180,7 @@ export default function HomePage() {
     if (!session || !activeGroup || mapViewMode !== 'trails') {
       setTimelapseFocusMode(false);
       setTimelapseFrame(null);
+      setActiveReplayTrip(null);
       setTrailsLoading(false);
       return;
     }
@@ -3440,8 +3446,27 @@ export default function HomePage() {
             : locations
         }
         places={places}
-        trails={trails}
-        matchedTrails={matchedTrails}
+        trails={
+          activeReplayTrip && activeReplayTrip.pinnedTrailSnapshot && activeReplayTrip.pinnedTrailSnapshot.length > 0
+            ? activeReplayTrip.pinnedTrailSnapshot.map((pt) => ({
+                userId: pt.userId,
+                username: pt.username,
+                haloColor: pt.haloColor ?? null,
+                groupId: activeReplayTrip.groupId,
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+                speed: pt.speedMps ?? null,
+                recordedAt: pt.recordedAt,
+                privacyMode: pt.privacyMode,
+                isFuzzed: pt.privacyMode === 'FUZZED',
+              }))
+            : trails
+        }
+        matchedTrails={
+          activeReplayTrip && activeReplayTrip.pinnedTrailSnapshot && activeReplayTrip.pinnedTrailSnapshot.length > 0
+            ? []
+            : matchedTrails
+        }
         trailMode={trailDisplayMode}
         colorTrailsByActivity={colorTrailsByActivity}
         filterTrailUserId={trailSelectedMemberId}
@@ -4934,6 +4959,20 @@ export default function HomePage() {
                             {Math.round(p.radiusMeters)}m
                           </div>
                         </button>
+                        {activeGroup?.myRole !== 'SPECTATOR' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlanTripSeedPlace(p);
+                              setTrailsSubTab('trips');
+                              setMapViewMode('trails');
+                            }}
+                            title="Plan trip starting here"
+                            className="ml-1.5 rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                          >
+                            <Compass className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {canDelete && (
                           <button
                             type="button"
@@ -5250,10 +5289,132 @@ export default function HomePage() {
       )}
 
       {/* Trails Time-Range, Trip Explorer & Synchronized Timelapse Overlay */}
-      {mapViewMode === 'trails' && (
+      {mapViewMode === 'trails' && (() => {
+        const trailsSubTabSwitcher = (
+          <div className="pointer-events-auto flex w-full flex-col gap-1.5">
+            <div
+              role="tablist"
+              aria-label="Trails and Trips view"
+              className="inline-flex w-fit items-center rounded-xl border border-zinc-200/85 bg-white/95 p-1 shadow-[0_6px_20px_rgba(9,9,11,0.08)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={trailsSubTab === 'trails'}
+                onClick={() => setTrailsSubTab('trails')}
+                className={`lo-press rounded-lg px-3 py-1 text-[11px] font-semibold transition ${
+                  trailsSubTab === 'trails'
+                    ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                Trails
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={trailsSubTab === 'trips'}
+                onClick={() => setTrailsSubTab('trips')}
+                className={`lo-press rounded-lg px-3 py-1 text-[11px] font-semibold transition ${
+                  trailsSubTab === 'trips'
+                    ? 'bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                Trips
+              </button>
+            </div>
+            {trailsSubTab === 'trails' && activeReplayTrip && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200/80 bg-sky-50/95 px-2.5 py-1.5 text-[11px] text-sky-900 shadow-sm dark:border-sky-900/70 dark:bg-sky-950/90 dark:text-sky-200">
+                <span className="truncate font-medium">
+                  Replaying {activeReplayTrip.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveReplayTrip(null)}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 hover:bg-sky-200/60 dark:text-sky-200 dark:hover:bg-sky-900"
+                >
+                  Exit
+                </button>
+              </div>
+            )}
+          </div>
+        );
+
+        const replayTrailsOverride: LocationBroadcast[] | null =
+          activeReplayTrip &&
+          activeReplayTrip.pinnedTrailSnapshot &&
+          activeReplayTrip.pinnedTrailSnapshot.length > 0
+            ? activeReplayTrip.pinnedTrailSnapshot.map((pt) => ({
+                userId: pt.userId,
+                username: pt.username,
+                haloColor: pt.haloColor ?? null,
+                groupId: activeReplayTrip.groupId,
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+                speed: pt.speedMps ?? null,
+                recordedAt: pt.recordedAt,
+                privacyMode: pt.privacyMode,
+                isFuzzed: pt.privacyMode === 'FUZZED',
+              }))
+            : null;
+
+        if (trailsSubTab === 'trips' && activeGroup) {
+          return (
+            <div
+              className={`pointer-events-none fixed left-[calc(0.75rem+var(--lo-safe-left,0px))] top-[calc(4.1rem+var(--lo-safe-top,0px))] z-20 flex flex-col items-start gap-2 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:top-[calc(4.5rem+var(--lo-safe-top,0px))] ${
+                menuOpen || groupPopoverOpen ? 'opacity-0 [&_*]:!pointer-events-none' : ''
+              }`}
+            >
+              {trailsSubTabSwitcher}
+              <div className="pointer-events-auto">
+                <TripsPanel
+                  accessToken={session.accessToken}
+                  groupId={activeGroup.id}
+                  currentUserId={session.user.id}
+                  myGroupRole={activeGroup.myRole}
+                  mySystemRole={session.user.role}
+                  places={places}
+                  moments={trailsMoments.length > 0 ? trailsMoments : locationVideos}
+                  initialPlace={planTripSeedPlace}
+                  onClearInitialPlace={() => setPlanTripSeedPlace(null)}
+                  onReplayTrip={(trip) => {
+                    setActiveReplayTrip(trip);
+                    const startDay = trip.startAt.slice(0, 10);
+                    const endDay = trip.endAt.slice(0, 10);
+                    setFocusedTrip(null);
+                    setTrailTimeRange({
+                      preset: 'custom',
+                      customMode: startDay === endDay ? 'day' : 'range',
+                      customDay: startDay,
+                      customFrom: startDay,
+                      customTo: endDay,
+                    });
+                    setTrailsSubTab('trails');
+                    setFitTrailsNonce((n) => n + 1);
+                  }}
+                  onOpenLightbox={(img) =>
+                    setLightboxImage({
+                      url: img.url,
+                      filename: img.filename ?? img.alt,
+                    })
+                  }
+                  onOpenMoment={(snippet) => {
+                    const streamGroupId = resolveLocationVideoStreamGroupId(snippet, activeGroup.id);
+                    if (!streamGroupId) return;
+                    setActiveVideoModal({ snippet, groupId: streamGroupId, fromStory: false });
+                  }}
+                  onClose={() => setTrailsSubTab('trails')}
+                />
+              </div>
+            </div>
+          );
+        }
+
+        return (
         <TrailsTimelapseOverlay
-          trails={trails}
-          matchedTrails={matchedTrails}
+          trails={replayTrailsOverride ?? trails}
+          matchedTrails={replayTrailsOverride ? [] : matchedTrails}
           places={places}
           members={trailMemberOptions}
           meta={trailsMeta}
@@ -5261,6 +5422,7 @@ export default function HomePage() {
           timeRange={trailTimeRange}
           onChangeTimeRange={(next) => {
             setFocusedTrip(null);
+            setActiveReplayTrip(null);
             setTrailTimeRange(next);
           }}
           selectedMemberId={trailSelectedMemberId}
@@ -5313,6 +5475,7 @@ export default function HomePage() {
             void playSoundCue('ui_open');
           }}
           onSoundCue={(cue) => void playSoundCue(cue)}
+          topSwitcherSlot={trailsSubTabSwitcher}
           onRequestCloseOtherPanels={() => {
             setMenuOpen(false);
             setGroupPopoverOpen(false);
@@ -5323,7 +5486,8 @@ export default function HomePage() {
             }
           }}
         />
-      )}
+        );
+      })()}
 
       {/* Messenger-Style Full-Focus Group Chat */}
       {mapViewMode === 'chat' && (

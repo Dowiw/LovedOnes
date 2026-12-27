@@ -302,7 +302,7 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-async function requestAuthedJson<T>(
+export async function requestAuthedJson<T>(
   url: string,
   accessToken: string,
   init: RequestInit = {},

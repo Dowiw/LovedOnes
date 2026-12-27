@@ -358,3 +358,74 @@ export const locationVideoSnippetGroups = pgTable(
   },
   (table) => [primaryKey({ columns: [table.snippetId, table.groupId] })],
 );
+
+export const trips = pgTable('trips', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  groupId: uuid('group_id')
+    .notNull()
+    .references(() => groups.id, { onDelete: 'cascade' }),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  title: varchar('title', { length: 120 }).notNull(),
+  description: varchar('description', { length: 1000 }),
+  startAt: timestamp('start_at', { withTimezone: true }).notNull(),
+  endAt: timestamp('end_at', { withTimezone: true }).notNull(),
+  status: varchar('status', { length: 16 }).default('PLANNED').notNull(),
+  isArchived: boolean('is_archived').default(false).notNull(),
+  pinnedTrailSnapshot: jsonb('pinned_trail_snapshot'),
+  pinnedTrailBytes: bigint('pinned_trail_bytes', { mode: 'number' }).default(0).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const tripStops = pgTable('trip_stops', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  tripId: uuid('trip_id')
+    .notNull()
+    .references(() => trips.id, { onDelete: 'cascade' }),
+  placeId: uuid('place_id').references(() => groupPlaces.id, { onDelete: 'set null' }),
+  label: varchar('label', { length: 120 }).notNull(),
+  coords: geographyPoint('coords').notNull(),
+  sortOrder: integer('sort_order').default(0).notNull(),
+  plannedAt: timestamp('planned_at', { withTimezone: true }),
+  notes: varchar('notes', { length: 400 }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const tripParticipants = pgTable(
+  'trip_participants',
+  {
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    rsvpStatus: varchar('rsvp_status', { length: 16 }).default('GOING').notNull(),
+    autoSaveEnabled: boolean('auto_save_enabled').default(true).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.tripId, table.userId] })],
+);
+
+export const tripAssets = pgTable('trip_assets', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  tripId: uuid('trip_id')
+    .notNull()
+    .references(() => trips.id, { onDelete: 'cascade' }),
+  assetType: varchar('asset_type', { length: 24 }).notNull(),
+  chatAttachmentId: uuid('chat_attachment_id').references(() => messageAttachments.id, {
+    onDelete: 'set null',
+  }),
+  locationVideoId: uuid('location_video_id').references(() => locationVideoSnippets.id, {
+    onDelete: 'set null',
+  }),
+  addedBy: uuid('added_by').references(() => users.id, { onDelete: 'set null' }),
+  byteSize: bigint('byte_size', { mode: 'number' }).default(0).notNull(),
+  originalFilename: varchar('original_filename', { length: 255 }),
+  mimeType: varchar('mime_type', { length: 127 }),
+  isDeleted: boolean('is_deleted').default(false).notNull(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});

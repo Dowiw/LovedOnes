@@ -148,6 +148,12 @@ export function getEnvResourceLimitsDefaults(
     maxMediaStorageMb:
       overrides.maxMediaStorageMb ??
       clampNonNegFloat(process.env.MAX_MEDIA_STORAGE_MB, 0, 1_000_000),
+    perTripMaxStorageMb:
+      overrides.perTripMaxStorageMb ??
+      clampNonNegFloat(process.env.PER_TRIP_MAX_STORAGE_MB, 0, 1_000_000),
+    maxTripArchiveStorageMb:
+      overrides.maxTripArchiveStorageMb ??
+      clampNonNegFloat(process.env.MAX_TRIP_ARCHIVE_STORAGE_MB, 0, 1_000_000),
     autoTrimOnQuota:
       overrides.autoTrimOnQuota ?? process.env.AUTO_TRIM_ON_QUOTA !== 'false',
     updatedAt: overrides.updatedAt ?? null,
