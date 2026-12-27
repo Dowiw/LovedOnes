@@ -31,6 +31,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@material/material-color-utilities": "^0.3.0",
     "ioredis": "^5.4.1",
     "jose": "^5.9.6",
     "pino": "^9.5.0",

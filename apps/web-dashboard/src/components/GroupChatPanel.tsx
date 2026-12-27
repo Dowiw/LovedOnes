@@ -47,6 +47,104 @@ export function formatAudioTimer(durationMs?: number | null): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+function InlineChatVideoCard({
+  url,
+  durationMs,
+  className,
+}: {
+  url: string;
+  durationMs?: number | null;
+  className?: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleClick = () => {
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+    }
+    clickTimerRef.current = setTimeout(() => {
+      clickTimerRef.current = null;
+      const el = videoRef.current;
+      if (!el) return;
+      if (el.paused) {
+        void el.play().catch(() => {});
+      } else {
+        el.pause();
+      }
+    }, 240);
+  };
+
+  const handleDoubleClick = () => {
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    const el = videoRef.current;
+    if (!el) return;
+    if (typeof el.requestFullscreen === 'function') {
+      void el.requestFullscreen().catch(() => {});
+    } else if (
+      'webkitEnterFullscreen' in el &&
+      typeof (el as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen === 'function'
+    ) {
+      (el as HTMLVideoElement & { webkitEnterFullscreen: () => void }).webkitEnterFullscreen();
+    }
+  };
+
+  const showDuration = typeof durationMs === 'number' && durationMs > 0;
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={isPlaying ? 'Pause video. Double click for fullscreen.' : 'Play video. Double click for fullscreen.'}
+      onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleClick();
+        }
+      }}
+      className={`relative block cursor-pointer select-none overflow-hidden bg-zinc-900 ${className ?? ''}`}
+    >
+      <video
+        ref={videoRef}
+        preload="metadata"
+        playsInline
+        src={url}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => setIsPlaying(false)}
+        className="block h-full w-full object-cover"
+      />
+      {!isPlaying && (
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-950/60 pl-0.5 text-white backdrop-blur-sm">
+            <Play className="h-5 w-5 fill-current" />
+          </span>
+        </span>
+      )}
+      {!isPlaying && showDuration && (
+        <span className="pointer-events-none absolute bottom-2 right-2 rounded-full bg-zinc-950/65 px-2 py-0.5 font-mono text-[10px] text-white backdrop-blur-sm">
+          {formatAudioTimer(durationMs)}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export interface ChatAlertsControls {
   enabled: boolean;
   browserPermission: NotificationPermission | 'unsupported';
@@ -112,8 +210,14 @@ export function GroupChatPanel({
     };
   }, [groupId]);
 
+  const lastScrolledGroupRef = useRef<string | null>(null);
+
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const isGroupSwitch = lastScrolledGroupRef.current !== groupId;
+    lastScrolledGroupRef.current = groupId;
+    chatBottomRef.current?.scrollIntoView({
+      behavior: isGroupSwitch ? 'auto' : 'smooth',
+    });
   }, [messages.length, groupId]);
 
   const chatMessagesById = useMemo(
@@ -299,14 +403,16 @@ export function GroupChatPanel({
 
             const mine = m.senderId === sessionUser.id;
             const atts = m.attachments ?? [];
-            const standaloneAtts = atts.filter(
-              (att) =>
-                att.kind === 'image' || att.kind === 'video' || att.kind === 'audio',
+            const visualAtts = atts.filter(
+              (att) => att.kind === 'image' || att.kind === 'video',
             );
+            const audioAtts = atts.filter((att) => att.kind === 'audio');
             const bubbleAtts = atts.filter(
               (att) =>
                 att.kind !== 'image' && att.kind !== 'video' && att.kind !== 'audio',
             );
+            const showAttachedCaption =
+              visualAtts.length > 0 && bubbleAtts.length === 0 && Boolean(m.content);
             const receipt = mine
               ? resolveMessageDeliveryStatus(m, readCursors, sessionUser.id, chatMessagesById)
               : null;
@@ -319,79 +425,101 @@ export function GroupChatPanel({
                 <div className="text-[10px] text-zinc-400 dark:text-zinc-500">
                   {m.senderUsername} · {new Date(m.createdAt).toLocaleTimeString()}
                 </div>
-                {standaloneAtts.length > 0 && (
+                {visualAtts.length > 0 && (
+                  <div
+                    className={`max-w-[88%] overflow-hidden rounded-2xl border-0 ${
+                      isFocus ? 'w-[260px] sm:w-[300px]' : 'w-[220px]'
+                    }`}
+                  >
+                    <div className="flex flex-col gap-0.5">
+                      {visualAtts.map((att) => {
+                        const url = getChatAttachmentUrl(m.groupId, att.id);
+                        if (att.kind === 'image') {
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              onClick={() =>
+                                onOpenLightbox({ url, filename: att.originalFilename })
+                              }
+                              className="block w-full overflow-hidden border-0 bg-zinc-900/5 p-0 focus:outline-none"
+                            >
+                              <img
+                                src={url}
+                                alt={att.originalFilename}
+                                loading="lazy"
+                                className="block aspect-[4/3] w-full object-cover transition hover:opacity-95"
+                              />
+                            </button>
+                          );
+                        }
+                        return (
+                          <InlineChatVideoCard
+                            key={att.id}
+                            url={url}
+                            durationMs={att.durationMs}
+                            className="aspect-[4/3] w-full"
+                          />
+                        );
+                      })}
+                    </div>
+                    {showAttachedCaption && (
+                      <div
+                        className={`whitespace-pre-wrap break-words px-3 py-2 ${
+                          isFocus ? 'text-sm' : 'text-xs'
+                        } ${
+                          mine
+                            ? 'lo-chat-mine bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                            : 'bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
+                        }`}
+                      >
+                        {m.content}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {audioAtts.length > 0 && (
                   <div
                     className={`flex max-w-[88%] flex-col gap-1.5 ${
                       mine ? 'items-end' : 'items-start'
                     }`}
                   >
-                    {standaloneAtts.map((att) => {
+                    {audioAtts.map((att) => {
                       const url = getChatAttachmentUrl(m.groupId, att.id);
-                      if (att.kind === 'image') {
-                        return (
-                          <button
-                            key={att.id}
-                            type="button"
-                            onClick={() =>
-                              onOpenLightbox({ url, filename: att.originalFilename })
-                            }
-                            className="block overflow-hidden rounded-none border-0 bg-transparent p-0 focus:outline-none"
-                          >
-                            <img
-                              src={url}
-                              alt={att.originalFilename}
-                              loading="lazy"
-                              className={`block rounded-none object-cover transition hover:opacity-95 ${mediaSizingClass}`}
-                            />
-                          </button>
-                        );
-                      }
-                      if (att.kind === 'audio') {
-                        const isVoiceMemo = att.originalFilename.startsWith('voice-memo-');
-                        const timerLabel = formatAudioTimer(att.durationMs);
-                        return (
-                          <div
-                            key={att.id}
-                            className={`flex flex-col gap-0.5 ${
-                              mine ? 'items-end' : 'items-start'
-                            }`}
-                          >
-                            <div className="flex w-full items-center justify-between gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
-                              {!isVoiceMemo && (
-                                <span className="truncate font-medium">
-                                  {att.originalFilename}
-                                </span>
-                              )}
-                              {(isVoiceMemo ||
-                                (typeof att.durationMs === 'number' && att.durationMs > 0)) && (
-                                <span className={`font-mono ${isVoiceMemo ? 'ml-auto' : ''}`}>
-                                  {timerLabel}
-                                </span>
-                              )}
-                            </div>
-                            <audio
-                              controls
-                              preload="metadata"
-                              src={url}
-                              className={`block h-8 ${audioWidthClass}`}
-                            />
-                          </div>
-                        );
-                      }
+                      const isVoiceMemo = att.originalFilename.startsWith('voice-memo-');
+                      const timerLabel = formatAudioTimer(att.durationMs);
                       return (
-                        <video
+                        <div
                           key={att.id}
-                          controls
-                          preload="metadata"
-                          playsInline
-                          src={url}
-                          className={`block rounded-none bg-transparent ${mediaSizingClass}`}
-                        />
+                          className={`flex flex-col gap-0.5 ${
+                            mine ? 'items-end' : 'items-start'
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
+                            {!isVoiceMemo && (
+                              <span className="truncate font-medium">
+                                {att.originalFilename}
+                              </span>
+                            )}
+                            {(isVoiceMemo ||
+                              (typeof att.durationMs === 'number' && att.durationMs > 0)) && (
+                              <span className={`font-mono ${isVoiceMemo ? 'ml-auto' : ''}`}>
+                                {timerLabel}
+                              </span>
+                            )}
+                          </div>
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={url}
+                            className={`block h-8 ${audioWidthClass}`}
+                          />
+                        </div>
                       );
                     })}
                   </div>
                 )}
-                {(bubbleAtts.length > 0 || m.content) && (
+                {(bubbleAtts.length > 0 || (m.content && !showAttachedCaption)) && (
                   <div
                     className={`max-w-[88%] space-y-2 rounded-lg px-3 py-2 ${
                       isFocus ? 'text-sm sm:max-w-[75%] sm:px-3.5 sm:py-2.5' : 'text-xs'
@@ -445,13 +573,13 @@ export function GroupChatPanel({
                     )}
                     {receipt.status === 'sent' && (
                       <>
-                        <Check className="h-3 w-3" />
+                        <Check className="h-3 w-3" strokeWidth={1.5} />
                         <span>Sent</span>
                       </>
                     )}
                     {receipt.status === 'read' && (
                       <>
-                        <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" strokeWidth={1.5} />
                         <span>
                           Read by{' '}
                           {receipt.readers

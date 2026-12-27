@@ -1,3 +1,12 @@
+import {
+  argbFromHex,
+  Hct,
+  hexFromArgb,
+  MaterialDynamicColors,
+  SchemeMonochrome,
+  SchemeTonalSpot,
+  type DynamicScheme,
+} from '@material/material-color-utilities';
 import { z } from 'zod';
 import { hexToRgba, HexColorSchema, type TrailActivityMode } from './schemas.js';
 
@@ -310,6 +319,136 @@ export function pickContrastForeground(backgroundHex: string): '#ffffff' | '#090
   return lum > 0.36 ? '#09090b' : '#ffffff';
 }
 
+export interface M3ColorRoles {
+  primary: string;
+  onPrimary: string;
+  primaryContainer: string;
+  onPrimaryContainer: string;
+  secondary: string;
+  onSecondary: string;
+  secondaryContainer: string;
+  onSecondaryContainer: string;
+  surface: string;
+  surfaceDim: string;
+  surfaceBright: string;
+  surfaceContainerLowest: string;
+  surfaceContainerLow: string;
+  surfaceContainer: string;
+  surfaceContainerHigh: string;
+  surfaceContainerHighest: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  outline: string;
+  outlineVariant: string;
+  error: string;
+  onError: string;
+  errorContainer: string;
+  onErrorContainer: string;
+  inverseSurface: string;
+  inverseOnSurface: string;
+  /** Translucent frosted-glass floating card fill (matching web `bg-white/95` / `dark:bg-zinc-900/95`). */
+  floatingSurface: string;
+  /** Crisp border around floating capsules/sheets (accent-tinted when a custom theme is active). */
+  floatingBorder: string;
+}
+
+function extractM3SchemeHex(scheme: DynamicScheme): Omit<M3ColorRoles, 'floatingSurface' | 'floatingBorder'> {
+  return {
+    primary: hexFromArgb(MaterialDynamicColors.primary.getArgb(scheme)),
+    onPrimary: hexFromArgb(MaterialDynamicColors.onPrimary.getArgb(scheme)),
+    primaryContainer: hexFromArgb(MaterialDynamicColors.primaryContainer.getArgb(scheme)),
+    onPrimaryContainer: hexFromArgb(MaterialDynamicColors.onPrimaryContainer.getArgb(scheme)),
+    secondary: hexFromArgb(MaterialDynamicColors.secondary.getArgb(scheme)),
+    onSecondary: hexFromArgb(MaterialDynamicColors.onSecondary.getArgb(scheme)),
+    secondaryContainer: hexFromArgb(MaterialDynamicColors.secondaryContainer.getArgb(scheme)),
+    onSecondaryContainer: hexFromArgb(MaterialDynamicColors.onSecondaryContainer.getArgb(scheme)),
+    surface: hexFromArgb(MaterialDynamicColors.surface.getArgb(scheme)),
+    surfaceDim: hexFromArgb(MaterialDynamicColors.surfaceDim.getArgb(scheme)),
+    surfaceBright: hexFromArgb(MaterialDynamicColors.surfaceBright.getArgb(scheme)),
+    surfaceContainerLowest: hexFromArgb(MaterialDynamicColors.surfaceContainerLowest.getArgb(scheme)),
+    surfaceContainerLow: hexFromArgb(MaterialDynamicColors.surfaceContainerLow.getArgb(scheme)),
+    surfaceContainer: hexFromArgb(MaterialDynamicColors.surfaceContainer.getArgb(scheme)),
+    surfaceContainerHigh: hexFromArgb(MaterialDynamicColors.surfaceContainerHigh.getArgb(scheme)),
+    surfaceContainerHighest: hexFromArgb(MaterialDynamicColors.surfaceContainerHighest.getArgb(scheme)),
+    onSurface: hexFromArgb(MaterialDynamicColors.onSurface.getArgb(scheme)),
+    onSurfaceVariant: hexFromArgb(MaterialDynamicColors.onSurfaceVariant.getArgb(scheme)),
+    outline: hexFromArgb(MaterialDynamicColors.outline.getArgb(scheme)),
+    outlineVariant: hexFromArgb(MaterialDynamicColors.outlineVariant.getArgb(scheme)),
+    error: hexFromArgb(MaterialDynamicColors.error.getArgb(scheme)),
+    onError: hexFromArgb(MaterialDynamicColors.onError.getArgb(scheme)),
+    errorContainer: hexFromArgb(MaterialDynamicColors.errorContainer.getArgb(scheme)),
+    onErrorContainer: hexFromArgb(MaterialDynamicColors.onErrorContainer.getArgb(scheme)),
+    inverseSurface: hexFromArgb(MaterialDynamicColors.inverseSurface.getArgb(scheme)),
+    inverseOnSurface: hexFromArgb(MaterialDynamicColors.inverseOnSurface.getArgb(scheme)),
+  };
+}
+
+/**
+ * Generates Material Design 3 tonal color roles from the user's customization preset or custom HSL.
+ * Keeps monochrome / surfaceWash='off' neutral while preserving M3 contrast guarantees across light & dark schemes.
+ */
+export function resolveM3ColorRoles(
+  prefs: UserCustomization,
+  scheme: 'light' | 'dark',
+): M3ColorRoles {
+  const isDark = scheme === 'dark';
+  const isDefaultMonochrome =
+    prefs.themeMode === 'preset' && prefs.interfacePreset === 'default';
+
+  const neutralScheme = new SchemeMonochrome(Hct.fromInt(argbFromHex('#18181b')), isDark, 0);
+  if (isDefaultMonochrome) {
+    const base = extractM3SchemeHex(neutralScheme);
+    return {
+      ...base,
+      floatingSurface: isDark ? 'rgba(24, 24, 27, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+      floatingBorder: isDark ? 'rgba(63, 63, 70, 0.85)' : 'rgba(228, 228, 231, 0.85)',
+    };
+  }
+
+  const presetDef =
+    prefs.themeMode === 'preset'
+      ? INTERFACE_THEME_PRESETS.find((p) => p.id === prefs.interfacePreset) ??
+        INTERFACE_THEME_PRESETS[1]
+      : null;
+
+  const seedHex = presetDef
+    ? presetDef.swatchHex
+    : hslToHex(
+        prefs.customInterface.hue,
+        prefs.customInterface.saturation,
+        prefs.customInterface.lightness,
+      );
+
+  const chromaticScheme = new SchemeTonalSpot(Hct.fromInt(argbFromHex(seedHex)), isDark, 0);
+  const chromatic = extractM3SchemeHex(chromaticScheme);
+
+  if (prefs.surfaceWash === 'off') {
+    const neutral = extractM3SchemeHex(neutralScheme);
+    return {
+      ...neutral,
+      primary: chromatic.primary,
+      onPrimary: chromatic.onPrimary,
+      primaryContainer: chromatic.primaryContainer,
+      onPrimaryContainer: chromatic.onPrimaryContainer,
+      secondary: chromatic.secondary,
+      onSecondary: chromatic.onSecondary,
+      secondaryContainer: chromatic.secondaryContainer,
+      onSecondaryContainer: chromatic.onSecondaryContainer,
+      floatingSurface: isDark ? 'rgba(24, 24, 27, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+      floatingBorder: hexToRgba(chromatic.primary, isDark ? 0.42 : 0.34),
+    };
+  }
+
+  return {
+    ...chromatic,
+    floatingSurface: hexToRgba(
+      isDark ? chromatic.surfaceContainerLow : chromatic.surfaceContainerLowest,
+      0.95,
+    ),
+    floatingBorder: hexToRgba(chromatic.primary, isDark ? 0.42 : 0.34),
+  };
+}
+
 export interface ResolvedInterfaceTokens {
   isDefaultMonochrome: boolean;
   accentBg: string;
@@ -328,6 +467,7 @@ export interface ResolvedInterfaceTokens {
     control: number;
     pill: number;
   };
+  m3: M3ColorRoles;
 }
 
 export function resolveInterfaceThemeTokens(
@@ -341,6 +481,8 @@ export function resolveInterfaceThemeTokens(
       : prefs.visualStyle.cornerStyle === 'soft'
         ? { card: 18, control: 12, pill: 999 }
         : { card: 12, control: 8, pill: 999 };
+
+  const m3 = resolveM3ColorRoles(prefs, scheme);
 
   if (prefs.themeMode === 'preset' && prefs.interfacePreset === 'default') {
     return {
@@ -357,6 +499,7 @@ export function resolveInterfaceThemeTokens(
       borderColor: isDark ? '#27272a' : '#e4e4e7',
       glowColor: isDark ? '#38bdf8' : '#0ea5e9',
       cornerPx,
+      m3,
     };
   }
 
@@ -441,6 +584,7 @@ export function resolveInterfaceThemeTokens(
     borderColor: borderTint,
     glowColor: accentBg,
     cornerPx,
+    m3,
   };
 }
 

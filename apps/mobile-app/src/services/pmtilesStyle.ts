@@ -29,23 +29,23 @@ const MOBILE_MAP_PALETTES = {
     roadsMinor: '#fafaf9',
     roadsPath: '#dcdad3',
     roadsRail: '#94a3b8',
-    housenumbers: '#94a3b8',
-    housenumbersHalo: 'rgba(255, 255, 255, 0.85)',
-    foodText: '#9a5828',
-    retailText: '#356299',
-    waterText: '#4b7b94',
-    waterHalo: 'rgba(232, 245, 251, 0.92)',
-    roadMinorText: '#525866',
-    roadMajorText: '#3f444e',
-    parkText: '#456847',
-    healthLocalText: '#c23648',
-    civicText: '#475569',
-    landmarkText: '#2c5b8c',
-    healthMajorText: '#be123c',
-    neighborhoodText: '#475569',
-    cityText: '#18181b',
-    labelHalo: 'rgba(255, 255, 255, 0.94)',
-    labelHaloStrong: 'rgba(255, 255, 255, 0.96)',
+    housenumbers: '#9ca3af',
+    housenumbersHalo: 'rgba(243, 242, 237, 0.7)',
+    foodText: '#856d5c',
+    retailText: '#5f7288',
+    waterText: '#5c8196',
+    waterHalo: 'rgba(191, 224, 240, 0.72)',
+    roadMinorText: '#6b7280',
+    roadMajorText: '#525866',
+    parkText: '#5c735e',
+    healthLocalText: '#9c5c64',
+    civicText: '#64748b',
+    landmarkText: '#556f8c',
+    healthMajorText: '#a14b5b',
+    neighborhoodText: '#5a6575',
+    cityText: '#3f4654',
+    labelHalo: 'rgba(243, 242, 237, 0.74)',
+    labelHaloStrong: 'rgba(243, 242, 237, 0.82)',
   },
   dark: {
     background: '#0c141d',
@@ -62,23 +62,23 @@ const MOBILE_MAP_PALETTES = {
     roadsMinor: '#282e39',
     roadsPath: '#2e3440',
     roadsRail: '#64748b',
-    housenumbers: '#71717a',
-    housenumbersHalo: 'rgba(17, 19, 24, 0.9)',
-    foodText: '#fdba74',
-    retailText: '#93c5fd',
-    waterText: '#7dd3fc',
-    waterHalo: 'rgba(12, 28, 44, 0.92)',
-    roadMinorText: '#9ca3af',
-    roadMajorText: '#e4e4e7',
-    parkText: '#86efac',
-    healthLocalText: '#fda4af',
-    civicText: '#cbd5e1',
-    landmarkText: '#93c5fd',
-    healthMajorText: '#fb7185',
-    neighborhoodText: '#cbd5e1',
-    cityText: '#f4f4f5',
-    labelHalo: 'rgba(17, 19, 24, 0.92)',
-    labelHaloStrong: 'rgba(17, 19, 24, 0.96)',
+    housenumbers: '#52525b',
+    housenumbersHalo: 'rgba(17, 19, 24, 0.75)',
+    foodText: '#b89474',
+    retailText: '#7c96b4',
+    waterText: '#6b9ab5',
+    waterHalo: 'rgba(12, 28, 44, 0.72)',
+    roadMinorText: '#7c8491',
+    roadMajorText: '#a1a8b5',
+    parkText: '#7ca385',
+    healthLocalText: '#ba7c86',
+    civicText: '#8893a3',
+    landmarkText: '#829cb8',
+    healthMajorText: '#c2707e',
+    neighborhoodText: '#9ca3af',
+    cityText: '#cbd5e1',
+    labelHalo: 'rgba(17, 19, 24, 0.76)',
+    labelHaloStrong: 'rgba(17, 19, 24, 0.84)',
   },
 } as const;
 
@@ -93,14 +93,87 @@ export function buildPmtilesSourceUrl(serverUrl: string, localFileUri?: string |
   return `pmtiles://${cleanServer}/tiles/region.pmtiles`;
 }
 
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const v = Number.parseInt(m[1]!, 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+/**
+ * Blends a hex color toward the map canvas color by `opacity` (0..1) so lowering
+ * Map Opacity fades ONLY the native basemap layers without affecting Marker pills.
+ */
+function fadeHexColor(color: string, canvasHex: string, opacity: number): string {
+  if (opacity >= 0.999) return color;
+  const c = parseHexRgb(color);
+  const bg = parseHexRgb(canvasHex);
+  if (!c || !bg) return color;
+  const clamped = Math.max(0.2, Math.min(1, opacity));
+  const r = Math.round(bg[0] + (c[0] - bg[0]) * clamped);
+  const g = Math.round(bg[1] + (c[1] - bg[1]) * clamped);
+  const b = Math.round(bg[2] + (c[2] - bg[2]) * clamped);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+function fadeRgbaOrHex(color: string, canvasHex: string, opacity: number): string {
+  if (opacity >= 0.999) return color;
+  const clamped = Math.max(0.2, Math.min(1, opacity));
+  const rgbaMatch = color.trim().match(/^rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)$/i);
+  if (rgbaMatch) {
+    const a = Number.parseFloat(rgbaMatch[4]!);
+    return `rgba(${rgbaMatch[1]}, ${rgbaMatch[2]}, ${rgbaMatch[3]}, ${(a * clamped).toFixed(3)})`;
+  }
+  return fadeHexColor(color, canvasHex, clamped);
+}
+
 export function buildMobileMapStyle(
   serverUrl: string,
   localFileUri?: string | null,
   labelLanguage: MapLabelLanguage = 'en',
   useCompositeServerTiles = false,
   mapTheme: ResolvedMobileMapTheme = 'light',
+  mapOpacity = 1,
 ): StyleSpecification {
-  const palette = MOBILE_MAP_PALETTES[mapTheme];
+  const basePalette = MOBILE_MAP_PALETTES[mapTheme];
+  const fadeTarget = mapTheme === 'dark' ? '#09090b' : '#f4f4f5';
+  const clampedOpacity = Math.max(0.2, Math.min(1, mapOpacity));
+  const palette =
+    clampedOpacity >= 0.999
+      ? basePalette
+      : {
+          background: fadeHexColor(basePalette.background, fadeTarget, clampedOpacity),
+          earth: fadeHexColor(basePalette.earth, fadeTarget, clampedOpacity),
+          landuseUrban: fadeHexColor(basePalette.landuseUrban, fadeTarget, clampedOpacity),
+          landuseUrbanOpacity: basePalette.landuseUrbanOpacity * clampedOpacity,
+          landuseGreen: fadeHexColor(basePalette.landuseGreen, fadeTarget, clampedOpacity),
+          landuseGreenOpacity: basePalette.landuseGreenOpacity * clampedOpacity,
+          water: fadeHexColor(basePalette.water, fadeTarget, clampedOpacity),
+          buildings: fadeHexColor(basePalette.buildings, fadeTarget, clampedOpacity),
+          buildingsOutline: fadeHexColor(basePalette.buildingsOutline, fadeTarget, clampedOpacity),
+          roadsCasing: fadeHexColor(basePalette.roadsCasing, fadeTarget, clampedOpacity),
+          roadsMajor: fadeHexColor(basePalette.roadsMajor, fadeTarget, clampedOpacity),
+          roadsMinor: fadeHexColor(basePalette.roadsMinor, fadeTarget, clampedOpacity),
+          roadsPath: fadeHexColor(basePalette.roadsPath, fadeTarget, clampedOpacity),
+          roadsRail: fadeHexColor(basePalette.roadsRail, fadeTarget, clampedOpacity),
+          housenumbers: fadeHexColor(basePalette.housenumbers, fadeTarget, clampedOpacity),
+          housenumbersHalo: fadeRgbaOrHex(basePalette.housenumbersHalo, fadeTarget, clampedOpacity),
+          foodText: fadeHexColor(basePalette.foodText, fadeTarget, clampedOpacity),
+          retailText: fadeHexColor(basePalette.retailText, fadeTarget, clampedOpacity),
+          waterText: fadeHexColor(basePalette.waterText, fadeTarget, clampedOpacity),
+          waterHalo: fadeRgbaOrHex(basePalette.waterHalo, fadeTarget, clampedOpacity),
+          roadMinorText: fadeHexColor(basePalette.roadMinorText, fadeTarget, clampedOpacity),
+          roadMajorText: fadeHexColor(basePalette.roadMajorText, fadeTarget, clampedOpacity),
+          parkText: fadeHexColor(basePalette.parkText, fadeTarget, clampedOpacity),
+          healthLocalText: fadeHexColor(basePalette.healthLocalText, fadeTarget, clampedOpacity),
+          civicText: fadeHexColor(basePalette.civicText, fadeTarget, clampedOpacity),
+          landmarkText: fadeHexColor(basePalette.landmarkText, fadeTarget, clampedOpacity),
+          healthMajorText: fadeHexColor(basePalette.healthMajorText, fadeTarget, clampedOpacity),
+          neighborhoodText: fadeHexColor(basePalette.neighborhoodText, fadeTarget, clampedOpacity),
+          cityText: fadeHexColor(basePalette.cityText, fadeTarget, clampedOpacity),
+          labelHalo: fadeRgbaOrHex(basePalette.labelHalo, fadeTarget, clampedOpacity),
+          labelHaloStrong: fadeRgbaOrHex(basePalette.labelHaloStrong, fadeTarget, clampedOpacity),
+        };
   const cleanServer = serverUrl.replace(/\/$/, '');
   const pmtilesUrl = buildPmtilesSourceUrl(serverUrl, localFileUri);
   const openmaptilesSource =

@@ -19,6 +19,7 @@ import {
   View,
 } from 'react-native';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
+import { Eye, EyeOff, QrCode, X } from 'lucide-react-native';
 import type {
   OnboardingHandshakeResponse,
   QrInvitePayload,
@@ -32,10 +33,10 @@ import {
   withMinDelay,
 } from '@loved-ones/shared';
 import { ColorPickerSheet } from '../components/ColorPickerSheet';
+import { BrandMark } from '../components/BrandMark';
 import {
   BackArrowButton,
   HandshakeAnimation,
-  PinEmblem,
 } from '../components/OnboardingVisuals';
 import { pickAndCropSquareAvatar } from '../services/avatarPicker';
 import { formatUserError } from '../services/errorFormatter';
@@ -64,6 +65,7 @@ import {
   savePendingRegistration,
   saveStoredConfig,
 } from '../services/secureConfig';
+import { APP_FONTS } from '../components/ui/fonts';
 
 type OnboardingStep =
   | 'welcome'
@@ -79,7 +81,6 @@ type OnboardingStep =
 
 const LOCKED_SETUP_STEPS: ReadonlySet<OnboardingStep> = new Set([
   'connecting',
-  'create_account',
 ]);
 
 export interface QrOnboardingScreenProps {
@@ -275,9 +276,17 @@ export function QrOnboardingScreen({
       if (LOCKED_SETUP_STEPS.has(step)) {
         return true;
       }
-      if (step === 'first_time_choice' || step === 'existing_login' || step === 'waiting_admin') {
+      if (
+        step === 'first_time_choice' ||
+        step === 'existing_login' ||
+        step === 'waiting_admin' ||
+        step === 'create_account'
+      ) {
         setError(null);
         setNotice(null);
+        if (step === 'create_account') {
+          setInvite(null);
+        }
         transitionTo('welcome');
         return true;
       }
@@ -930,7 +939,7 @@ export function QrOnboardingScreen({
   }
 
   const topPad = Math.max(insets.top + 16, 48);
-  const bottomPad = 20;
+  const bottomPad = Math.max(insets.bottom + 16, 24);
   const hostLabel = formatServerHostLabel(serverUrl);
   const activePending = isPendingRecordActive(pendingReg, nowMs) ? pendingReg : null;
   const currentServerPing = serverUrl
@@ -952,7 +961,7 @@ export function QrOnboardingScreen({
           style={[styles.scannerTopBanner, { paddingTop: topPad }]}
         >
           <View style={styles.scannerPill}>
-            <Text style={[styles.scannerPillText, { fontFamily: fonts.heading }]}>
+            <Text style={[styles.scannerPillText, { fontFamily: APP_FONTS.semibold }]}>
               Scan Group QR Invite
             </Text>
           </View>
@@ -977,10 +986,10 @@ export function QrOnboardingScreen({
             },
           ]}
         >
-          <Text style={[styles.scannerTitle, { color: palette.ink, fontFamily: fonts.display }]}>
+          <Text style={[styles.scannerTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
             Point at your invite QR
           </Text>
-          <Text style={[styles.scannerHint, { color: palette.inkMuted, fontFamily: fonts.body }]}>
+          <Text style={[styles.scannerHint, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}>
             Ask your group admin to open Dashboard → Invites.
           </Text>
           <TouchableOpacity
@@ -994,7 +1003,7 @@ export function QrOnboardingScreen({
             ]}
             onPress={() => setScanning(false)}
           >
-            <Text style={[styles.secondaryBtnText, { color: palette.ink, fontFamily: fonts.heading }]}>
+            <Text style={[styles.secondaryBtnText, { color: palette.ink, fontFamily: APP_FONTS.semibold }]}>
               Enter Code Manually
             </Text>
           </TouchableOpacity>
@@ -1005,21 +1014,15 @@ export function QrOnboardingScreen({
 
   const previewHalo = haloColor ?? DEFAULT_EXACT_HALO_COLOR;
   const safeAvatarPreview = isSafeAvatarUrl(avatarUrl.trim());
+  const editorialCanvas = resolvedTheme === 'dark' ? '#09090b' : '#fafafa';
+  const editorialInputBg = resolvedTheme === 'dark' ? 'transparent' : '#ffffff';
+  const editorialInputBorder = resolvedTheme === 'dark' ? '#3f3f46' : '#d4d4d8';
 
   return (
     <KeyboardAvoidingView
-      style={[styles.flexRoot, { backgroundColor: palette.canvas }]}
+      style={[styles.flexRoot, { backgroundColor: editorialCanvas }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <View
-        pointerEvents="none"
-        style={[styles.ambientOrbTop, { backgroundColor: palette.orbBg }]}
-      />
-      <View
-        pointerEvents="none"
-        style={[styles.ambientOrbBottom, { backgroundColor: palette.orbBg }]}
-      />
-
       {step === 'welcome' && (
         <Animated.View
           style={[
@@ -1041,12 +1044,12 @@ export function QrOnboardingScreen({
               ]}
             >
               <Text
-                style={[styles.persistentToastTitle, { color: palette.errorText, fontFamily: fonts.display }]}
+                style={[styles.persistentToastTitle, { color: palette.errorText, fontFamily: APP_FONTS.bold }]}
               >
                 Account Removed from Server
               </Text>
               <Text
-                style={[styles.persistentToastBody, { color: palette.errorText, fontFamily: fonts.body }]}
+                style={[styles.persistentToastBody, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
               >
                 {persistentToast}
               </Text>
@@ -1081,7 +1084,7 @@ export function QrOnboardingScreen({
                         : requestBanner.kind === 'expired'
                           ? palette.badgeWarnText
                           : palette.errorText,
-                    fontFamily: fonts.display,
+                    fontFamily: APP_FONTS.bold,
                   },
                 ]}
               >
@@ -1097,7 +1100,7 @@ export function QrOnboardingScreen({
                         : requestBanner.kind === 'expired'
                           ? palette.badgeWarnText
                           : palette.errorText,
-                    fontFamily: fonts.body,
+                    fontFamily: APP_FONTS.regular,
                   },
                 ]}
               >
@@ -1108,38 +1111,37 @@ export function QrOnboardingScreen({
             <View style={styles.welcomeSpacer} />
           )}
 
+          <View style={styles.welcomeSpacer} />
+
           <View style={styles.heroCenter}>
             <Text
               style={[
-                styles.brandCenterTitle,
-                { color: palette.ink, fontFamily: fonts.display },
+                styles.editorialWordmark,
+                { color: palette.ink, fontFamily: APP_FONTS.bold },
               ]}
             >
               LovedOnes
             </Text>
 
-            <PinEmblem
-              palette={palette}
-              reduceMotion={reduceMotion}
-              active={step === 'welcome' && !scanning}
-            />
+            <View style={styles.crayonHeroWrap}>
+              <BrandMark width={220} height={160} scheme={resolvedTheme} />
+            </View>
 
             <Text
               style={[
                 styles.heroHeadline,
-                { color: palette.ink, fontFamily: fonts.display },
+                { color: palette.ink, fontFamily: APP_FONTS.bold },
               ]}
             >
-              Stay close to{'\n'}your people.
+              Closer, without{'\n'}the noise.
             </Text>
             <Text
               style={[
                 styles.heroBody,
-                { color: palette.inkMuted, fontFamily: fonts.body },
+                { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
               ]}
             >
-              Private live locations on your own server — calm, direct, and shared only with your
-              circle.
+              A quiet private map for the people who matter most.
             </Text>
 
             {error && (
@@ -1150,7 +1152,7 @@ export function QrOnboardingScreen({
                   { backgroundColor: palette.errorBg, borderColor: palette.errorBorder },
                 ]}
               >
-                <Text style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}>
+                <Text style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}>
                   {error}
                 </Text>
               </View>
@@ -1176,7 +1178,7 @@ export function QrOnboardingScreen({
               <Text
                 style={[
                   styles.heroPrimaryBtnText,
-                  { color: palette.ctaText, fontFamily: fonts.display },
+                  { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                 ]}
               >
                 First Time?
@@ -1206,7 +1208,7 @@ export function QrOnboardingScreen({
               <Text
                 style={[
                   styles.heroSecondaryBtnText,
-                  { color: palette.secondaryText, fontFamily: fonts.heading },
+                  { color: palette.secondaryText, fontFamily: APP_FONTS.semibold },
                 ]}
               >
                 I already have an account
@@ -1231,8 +1233,8 @@ export function QrOnboardingScreen({
               gap: 16,
             }}
           >
-            {/* Top Bar — Arrow-only back button ONLY on steps that allow going back */}
-            {!LOCKED_SETUP_STEPS.has(step) && step !== 'waiting_admin' && (
+            {/* Top Bar — Arrow-only back button on steps that allow going back */}
+            {!LOCKED_SETUP_STEPS.has(step) && step !== 'waiting_admin' && step !== 'create_account' && (
               <View style={styles.navBar}>
                 <BackArrowButton
                   palette={palette}
@@ -1278,7 +1280,7 @@ export function QrOnboardingScreen({
                       numberOfLines={1}
                       style={[
                         styles.serverChipText,
-                        { color: palette.inkSubtle, fontFamily: fonts.body },
+                        { color: palette.inkSubtle, fontFamily: APP_FONTS.regular },
                       ]}
                     >
                       {hostLabel}
@@ -1286,7 +1288,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.serverChipAction,
-                        { color: palette.ink, fontFamily: fonts.display },
+                        { color: palette.ink, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       Switch
@@ -1302,7 +1304,7 @@ export function QrOnboardingScreen({
                 <Text
                   style={[
                     styles.pageTitle,
-                    { color: palette.ink, fontFamily: fonts.display },
+                    { color: palette.ink, fontFamily: APP_FONTS.bold },
                   ]}
                 >
                   How would you{'\n'}like to join?
@@ -1310,7 +1312,7 @@ export function QrOnboardingScreen({
                 <Text
                   style={[
                     styles.pageSubtitle,
-                    { color: palette.inkMuted, fontFamily: fonts.body },
+                    { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                   ]}
                 >
                   Pick how you were invited. Once you continue into setup, you'll connect and send
@@ -1339,7 +1341,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.choiceCardTitle,
-                        { color: palette.ink, fontFamily: fonts.display },
+                        { color: palette.ink, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       Join a Group
@@ -1347,7 +1349,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.choiceCardSub,
-                        { color: palette.inkMuted, fontFamily: fonts.body },
+                        { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                       ]}
                     >
                       Scan a QR invite or enter a shared link or code.
@@ -1362,7 +1364,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.choiceBadgeText,
-                        { color: palette.ctaText, fontFamily: fonts.display },
+                        { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       QR / Code
@@ -1390,7 +1392,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.choiceCardTitle,
-                        { color: palette.ink, fontFamily: fonts.display },
+                        { color: palette.ink, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       Join a Server
@@ -1398,7 +1400,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.choiceCardSub,
-                        { color: palette.inkMuted, fontFamily: fonts.body },
+                        { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                       ]}
                     >
                       Connect directly using your private server address.
@@ -1413,7 +1415,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.choiceBadgeText,
-                        { color: palette.ink, fontFamily: fonts.display },
+                        { color: palette.ink, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       URL
@@ -1431,11 +1433,11 @@ export function QrOnboardingScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
+                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
                   Join a Group
                 </Text>
                 <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
+                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}
                 >
                   Scan your admin's QR invite or paste the invite link or code below.
                 </Text>
@@ -1450,7 +1452,7 @@ export function QrOnboardingScreen({
                   <Text
                     style={[
                       styles.primaryBtnText,
-                      { color: palette.ctaText, fontFamily: fonts.display },
+                      { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                     ]}
                   >
                     Scan QR Code
@@ -1459,7 +1461,7 @@ export function QrOnboardingScreen({
 
                 <View style={styles.dividerRow}>
                   <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
-                  <Text style={[styles.dividerText, { color: palette.inkMuted, fontFamily: fonts.body }]}>
+                  <Text style={[styles.dividerText, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}>
                     or enter code / link
                   </Text>
                   <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
@@ -1467,7 +1469,7 @@ export function QrOnboardingScreen({
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}
                   >
                     Invite Link or Code
                   </Text>
@@ -1480,7 +1482,7 @@ export function QrOnboardingScreen({
                         backgroundColor: palette.surfaceMuted,
                         borderColor: palette.border,
                         color: palette.ink,
-                        fontFamily: fonts.body,
+                        fontFamily: APP_FONTS.regular,
                       },
                     ]}
                     value={manualInput}
@@ -1496,7 +1498,7 @@ export function QrOnboardingScreen({
                 {manualNeedsServer && (
                   <View style={styles.fieldGroup}>
                     <Text
-                      style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                      style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}
                     >
                       Server Address
                     </Text>
@@ -1508,7 +1510,7 @@ export function QrOnboardingScreen({
                           backgroundColor: palette.surfaceMuted,
                           borderColor: palette.border,
                           color: palette.ink,
-                          fontFamily: fonts.body,
+                          fontFamily: APP_FONTS.regular,
                         },
                       ]}
                       value={serverUrl}
@@ -1530,7 +1532,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}
+                      style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
                     >
                       {error}
                     </Text>
@@ -1550,7 +1552,7 @@ export function QrOnboardingScreen({
                   <Text
                     style={[
                       styles.secondaryBtnText,
-                      { color: palette.ink, fontFamily: fonts.display },
+                      { color: palette.ink, fontFamily: APP_FONTS.bold },
                     ]}
                   >
                     Connect with Code
@@ -1567,18 +1569,18 @@ export function QrOnboardingScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
+                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
                   Join a Server
                 </Text>
                 <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
+                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}
                 >
                   Enter the address of the private LovedOnes server you'd like to connect to.
                 </Text>
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}
                   >
                     Server Address
                   </Text>
@@ -1590,7 +1592,7 @@ export function QrOnboardingScreen({
                         backgroundColor: palette.surfaceMuted,
                         borderColor: palette.border,
                         color: palette.ink,
-                        fontFamily: fonts.body,
+                        fontFamily: APP_FONTS.regular,
                       },
                     ]}
                     value={serverUrl}
@@ -1618,7 +1620,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.presetChipText,
-                          { color: palette.inkSubtle, fontFamily: fonts.mono },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.mono },
                         ]}
                       >
                         localhost:8080
@@ -1635,7 +1637,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.presetChipText,
-                          { color: palette.inkSubtle, fontFamily: fonts.mono },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.mono },
                         ]}
                       >
                         10.0.2.2:8080
@@ -1652,7 +1654,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}
+                      style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
                     >
                       {error}
                     </Text>
@@ -1669,7 +1671,7 @@ export function QrOnboardingScreen({
                   <Text
                     style={[
                       styles.primaryBtnText,
-                      { color: palette.ctaText, fontFamily: fonts.display },
+                      { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                     ]}
                   >
                     Connect to Server
@@ -1696,7 +1698,7 @@ export function QrOnboardingScreen({
                 <Text
                   style={[
                     styles.connectingTitle,
-                    { color: palette.ink, fontFamily: fonts.display },
+                    { color: palette.ink, fontFamily: APP_FONTS.bold },
                   ]}
                 >
                   {handshakeError ? 'Connection interrupted' : handshakeStage}
@@ -1705,7 +1707,7 @@ export function QrOnboardingScreen({
                 <Text
                   style={[
                     styles.connectingHost,
-                    { color: palette.inkMuted, fontFamily: fonts.mono },
+                    { color: palette.inkMuted, fontFamily: APP_FONTS.mono },
                   ]}
                 >
                   {hostLabel}
@@ -1716,7 +1718,7 @@ export function QrOnboardingScreen({
                   <Text
                     style={[
                       styles.connectingSub,
-                      { color: palette.inkMuted, fontFamily: fonts.body },
+                      { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                     ]}
                   >
                     Verifying server reachability and registering this device handshake once.
@@ -1735,7 +1737,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.errorText,
-                          { color: palette.errorText, fontFamily: fonts.body },
+                          { color: palette.errorText, fontFamily: APP_FONTS.regular },
                         ]}
                       >
                         {handshakeError}
@@ -1759,7 +1761,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.secondaryBtnText,
-                            { color: palette.ink, fontFamily: fonts.heading },
+                            { color: palette.ink, fontFamily: APP_FONTS.semibold },
                           ]}
                         >
                           Edit Details
@@ -1780,7 +1782,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.primaryBtnText,
-                            { color: palette.ctaText, fontFamily: fonts.display },
+                            { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           Retry
@@ -1792,7 +1794,7 @@ export function QrOnboardingScreen({
               </View>
             )}
 
-            {/* Locked Step: Create Account Request (Mandatory + Color & Photo, NO BACK) */}
+            {/* Create Account Request (with Connected-to-URL pill + Exit button) */}
             {step === 'create_account' && (
               <View
                 style={[
@@ -1800,34 +1802,65 @@ export function QrOnboardingScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <View
-                  style={[
-                    styles.verifiedPill,
-                    {
-                      backgroundColor: palette.badgeSuccessBg,
-                      borderColor: palette.badgeSuccessBorder,
-                    },
-                  ]}
-                >
+                <View style={styles.createHeaderRow}>
                   <View
-                    style={[styles.contextDot, { backgroundColor: palette.badgeSuccessDot }]}
-                  />
-                  <Text
-                    numberOfLines={1}
                     style={[
-                      styles.verifiedPillText,
-                      { color: palette.badgeSuccessText, fontFamily: fonts.heading },
+                      styles.verifiedPill,
+                      {
+                        flexShrink: 1,
+                        backgroundColor: palette.badgeSuccessBg,
+                        borderColor: palette.badgeSuccessBorder,
+                      },
                     ]}
                   >
-                    {invite ? `JOINING ${invite.groupName.toUpperCase()}` : `CONNECTED · ${hostLabel}`}
-                  </Text>
+                    <View
+                      style={[styles.contextDot, { backgroundColor: palette.badgeSuccessDot }]}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.verifiedPillText,
+                        { color: palette.badgeSuccessText, fontFamily: APP_FONTS.semibold },
+                      ]}
+                    >
+                      {invite ? `Joining ${invite.groupName}` : `Connected to ${hostLabel}`}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Exit account setup"
+                    hitSlop={10}
+                    activeOpacity={0.72}
+                    style={[
+                      styles.exitIconBtn,
+                      {
+                        backgroundColor:
+                          resolvedTheme === 'dark'
+                            ? 'rgba(244, 63, 94, 0.14)'
+                            : 'rgba(244, 63, 94, 0.08)',
+                      },
+                    ]}
+                    onPress={() => {
+                      setError(null);
+                      setNotice(null);
+                      setInvite(null);
+                      transitionTo('welcome');
+                    }}
+                  >
+                    <X
+                      size={18}
+                      color={resolvedTheme === 'dark' ? '#fb7185' : '#e11d48'}
+                      strokeWidth={2.2}
+                    />
+                  </TouchableOpacity>
                 </View>
 
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
+                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
                   Create your profile
                 </Text>
                 <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
+                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}
                 >
                   Your request will be sent to the server admin for approval.
                 </Text>
@@ -1858,7 +1891,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.avatarInitials,
-                            { color: palette.ink, fontFamily: fonts.display },
+                            { color: palette.ink, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           {getInitials(username)}
@@ -1870,7 +1903,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.fieldLabel,
-                          { color: palette.ink, fontFamily: fonts.display },
+                          { color: palette.ink, fontFamily: APP_FONTS.bold },
                         ]}
                       >
                         Profile Photo &amp; Color
@@ -1878,7 +1911,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.helperHint,
-                          { color: palette.inkMuted, fontFamily: fonts.body },
+                          { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                         ]}
                       >
                         Personalize how your pin appears on the map.
@@ -1904,7 +1937,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.photoPickBtnText,
-                            { color: palette.ink, fontFamily: fonts.display },
+                            { color: palette.ink, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           {avatarUrl ? 'Change Photo (1:1)' : 'Choose Photo (1:1 Crop)'}
@@ -1924,7 +1957,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.inlineLinkText,
-                          { color: palette.inkMuted, fontFamily: fonts.heading },
+                          { color: palette.inkMuted, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         {showPhotoUrlInput ? 'Hide URL' : 'Paste URL'}
@@ -1940,7 +1973,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.inlineLinkText,
-                            { color: palette.errorText, fontFamily: fonts.heading },
+                            { color: palette.errorText, fontFamily: APP_FONTS.semibold },
                           ]}
                         >
                           Remove
@@ -1959,7 +1992,7 @@ export function QrOnboardingScreen({
                             backgroundColor: palette.surface,
                             borderColor: palette.border,
                             color: palette.ink,
-                            fontFamily: fonts.body,
+                            fontFamily: APP_FONTS.regular,
                           },
                         ]}
                         value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
@@ -1978,7 +2011,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.fieldLabel,
-                          { color: palette.inkSubtle, fontFamily: fonts.heading },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         Accent Color
@@ -1992,7 +2025,7 @@ export function QrOnboardingScreen({
                           <Text
                             style={[
                               styles.inlineLinkText,
-                              { color: palette.inkMuted, fontFamily: fonts.heading },
+                              { color: palette.inkMuted, fontFamily: APP_FONTS.semibold },
                             ]}
                           >
                             Reset
@@ -2042,7 +2075,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.customColorText,
-                            { color: palette.ink, fontFamily: fonts.mono },
+                            { color: palette.ink, fontFamily: APP_FONTS.mono },
                           ]}
                         >
                           {haloColor ?? 'Custom'}
@@ -2054,7 +2087,7 @@ export function QrOnboardingScreen({
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}
                   >
                     Display Name
                   </Text>
@@ -2066,7 +2099,7 @@ export function QrOnboardingScreen({
                         backgroundColor: palette.surfaceMuted,
                         borderColor: palette.border,
                         color: palette.ink,
-                        fontFamily: fonts.body,
+                        fontFamily: APP_FONTS.regular,
                       },
                     ]}
                     value={username}
@@ -2083,7 +2116,7 @@ export function QrOnboardingScreen({
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}
                   >
                     Email
                   </Text>
@@ -2096,7 +2129,7 @@ export function QrOnboardingScreen({
                         backgroundColor: palette.surfaceMuted,
                         borderColor: palette.border,
                         color: palette.ink,
-                        fontFamily: fonts.body,
+                        fontFamily: APP_FONTS.regular,
                       },
                     ]}
                     value={email}
@@ -2115,7 +2148,7 @@ export function QrOnboardingScreen({
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold }]}
                   >
                     Password
                   </Text>
@@ -2128,7 +2161,7 @@ export function QrOnboardingScreen({
                     <TextInput
                       ref={passwordRef}
                       accessibilityLabel="Password"
-                      style={[styles.passwordInput, { color: palette.ink, fontFamily: fonts.body }]}
+                      style={[styles.passwordInput, { color: palette.ink, fontFamily: APP_FONTS.regular }]}
                       value={password}
                       onChangeText={setPassword}
                       secureTextEntry={!showPassword}
@@ -2148,14 +2181,11 @@ export function QrOnboardingScreen({
                       style={styles.eyeToggleBtn}
                       onPress={() => setShowPassword((v) => !v)}
                     >
-                      <Text
-                        style={[
-                          styles.eyeToggleText,
-                          { color: palette.inkSubtle, fontFamily: fonts.display },
-                        ]}
-                      >
-                        {showPassword ? 'Hide' : 'Show'}
-                      </Text>
+                      {showPassword ? (
+                        <EyeOff size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                      ) : (
+                        <Eye size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                      )}
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -2168,7 +2198,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}
+                      style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
                     >
                       {error}
                     </Text>
@@ -2192,7 +2222,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.primaryBtnText,
-                          { color: palette.ctaText, fontFamily: fonts.display },
+                          { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                         ]}
                       >
                         Sending to admin...
@@ -2202,7 +2232,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.primaryBtnText,
-                        { color: palette.ctaText, fontFamily: fonts.display },
+                        { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       Send Request to Admin
@@ -2262,7 +2292,7 @@ export function QrOnboardingScreen({
                             : pendingReg.status === 'DENIED'
                               ? palette.errorText
                               : palette.badgeWarnText,
-                        fontFamily: fonts.display,
+                        fontFamily: APP_FONTS.bold,
                       },
                     ]}
                   >
@@ -2276,7 +2306,7 @@ export function QrOnboardingScreen({
                   </Text>
                 </View>
 
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
+                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
                   {pendingReg.status === 'APPROVED'
                     ? 'You are approved!'
                     : pendingReg.status === 'DENIED'
@@ -2287,7 +2317,7 @@ export function QrOnboardingScreen({
                 </Text>
 
                 <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
+                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}
                 >
                   {pendingReg.status === 'APPROVED'
                     ? 'The server admin accepted your account. Sign in now to join your circle.'
@@ -2324,7 +2354,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.avatarInitials,
-                            { color: palette.ink, fontFamily: fonts.display },
+                            { color: palette.ink, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           {getInitials(pendingReg.username)}
@@ -2335,7 +2365,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.summaryName,
-                          { color: palette.ink, fontFamily: fonts.display },
+                          { color: palette.ink, fontFamily: APP_FONTS.bold },
                         ]}
                       >
                         {pendingReg.username}
@@ -2343,7 +2373,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.summarySub,
-                          { color: palette.inkMuted, fontFamily: fonts.body },
+                          { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                         ]}
                       >
                         {pendingReg.email}
@@ -2351,7 +2381,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.summaryMeta,
-                          { color: palette.inkSubtle, fontFamily: fonts.mono },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.mono },
                         ]}
                       >
                         {formatServerHostLabel(pendingReg.serverUrl)}
@@ -2370,7 +2400,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.countdownLabel,
-                          { color: palette.inkMuted, fontFamily: fonts.heading },
+                          { color: palette.inkMuted, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         EXPIRES IN
@@ -2378,7 +2408,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.countdownValue,
-                          { color: palette.ink, fontFamily: fonts.mono },
+                          { color: palette.ink, fontFamily: APP_FONTS.mono },
                         ]}
                       >
                         {formatCountdownRemaining(pendingReg.expiresAt, nowMs)}
@@ -2395,7 +2425,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}
+                      style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
                     >
                       {error}
                     </Text>
@@ -2420,7 +2450,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.primaryBtnText,
-                            { color: palette.ctaText, fontFamily: fonts.display },
+                            { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           Checking status...
@@ -2430,7 +2460,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.primaryBtnText,
-                          { color: palette.ctaText, fontFamily: fonts.display },
+                          { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                         ]}
                       >
                         Check Status
@@ -2461,7 +2491,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.primaryBtnText,
-                        { color: palette.ctaText, fontFamily: fonts.display },
+                        { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                       ]}
                     >
                       Sign In Now
@@ -2491,7 +2521,7 @@ export function QrOnboardingScreen({
                   <Text
                     style={[
                       styles.secondaryBtnText,
-                      { color: palette.ink, fontFamily: fonts.heading },
+                      { color: palette.ink, fontFamily: APP_FONTS.semibold },
                     ]}
                   >
                     Back to Home
@@ -2502,36 +2532,31 @@ export function QrOnboardingScreen({
 
             {/* Existing Account: Enter or Switch Server Address */}
             {step === 'existing_server' && (
-              <View
-                style={[
-                  styles.sheetCard,
-                  { backgroundColor: palette.surface, borderColor: palette.border },
-                ]}
-              >
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
-                  Connect to your server
+              <View style={styles.editorialFormWrap}>
+                <Text style={[styles.editorialTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
+                  Your server
                 </Text>
                 <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
+                  style={[styles.editorialSubtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}
                 >
-                  Enter your LovedOnes server address to sign in or try another server.
+                  Enter your LovedOnes server address to sign in.
                 </Text>
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.editorialFieldLabel, { color: palette.inkMuted, fontFamily: APP_FONTS.medium }]}
                   >
-                    Server Address
+                    SERVER ADDRESS
                   </Text>
                   <TextInput
                     accessibilityLabel="Server address"
                     style={[
-                      styles.input,
+                      styles.pillInput,
                       {
-                        backgroundColor: palette.surfaceMuted,
-                        borderColor: palette.border,
+                        backgroundColor: editorialInputBg,
+                        borderColor: editorialInputBorder,
                         color: palette.ink,
-                        fontFamily: fonts.body,
+                        fontFamily: APP_FONTS.regular,
                       },
                     ]}
                     value={serverUrl}
@@ -2559,7 +2584,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.presetChipText,
-                          { color: palette.inkSubtle, fontFamily: fonts.mono },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.mono },
                         ]}
                       >
                         localhost:8080
@@ -2576,7 +2601,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.presetChipText,
-                          { color: palette.inkSubtle, fontFamily: fonts.mono },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.mono },
                         ]}
                       >
                         10.0.2.2:8080
@@ -2593,7 +2618,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}
+                      style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
                     >
                       {error}
                     </Text>
@@ -2606,7 +2631,7 @@ export function QrOnboardingScreen({
                   activeOpacity={0.82}
                   disabled={loading}
                   style={[
-                    styles.primaryBtn,
+                    styles.pillPrimaryBtn,
                     { backgroundColor: palette.ctaBg, opacity: loading ? 0.72 : 1 },
                   ]}
                   onPress={() => void handleExistingServerContinue()}
@@ -2617,7 +2642,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.primaryBtnText,
-                          { color: palette.ctaText, fontFamily: fonts.display },
+                          { color: palette.ctaText, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         Connecting...
@@ -2627,7 +2652,7 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.primaryBtnText,
-                        { color: palette.ctaText, fontFamily: fonts.display },
+                        { color: palette.ctaText, fontFamily: APP_FONTS.semibold },
                       ]}
                     >
                       Continue
@@ -2639,37 +2664,30 @@ export function QrOnboardingScreen({
 
             {/* Existing Account: Sign In + Wrong Credentials -> Create Account Prompt */}
             {step === 'existing_login' && (
-              <View
-                style={[
-                  styles.sheetCard,
-                  { backgroundColor: palette.surface, borderColor: palette.border },
-                ]}
-              >
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
-                  Welcome back
-                </Text>
-                <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
-                >
-                  Sign in to view your live circle and places.
-                </Text>
+              <View style={styles.editorialFormWrap}>
+                <View style={styles.loginBrandHeader}>
+                  <BrandMark width={120} height={87} scheme={resolvedTheme} />
+                  <Text style={[styles.editorialTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
+                    Sign in
+                  </Text>
+                </View>
 
                 <View style={styles.fieldGroup}>
                   <Text
-                    style={[styles.fieldLabel, { color: palette.inkSubtle, fontFamily: fonts.heading }]}
+                    style={[styles.editorialFieldLabel, { color: palette.inkMuted, fontFamily: APP_FONTS.medium }]}
                   >
-                    Email or Username
+                    ACCOUNT
                   </Text>
                   <TextInput
                     ref={emailRef}
                     accessibilityLabel="Email or Username"
                     style={[
-                      styles.input,
+                      styles.pillInput,
                       {
-                        backgroundColor: palette.surfaceMuted,
-                        borderColor: palette.border,
+                        backgroundColor: editorialInputBg,
+                        borderColor: editorialInputBorder,
                         color: palette.ink,
-                        fontFamily: fonts.body,
+                        fontFamily: APP_FONTS.regular,
                       },
                     ]}
                     value={email}
@@ -2693,11 +2711,11 @@ export function QrOnboardingScreen({
                   <View style={styles.labelRow}>
                     <Text
                       style={[
-                        styles.fieldLabel,
-                        { color: palette.inkSubtle, fontFamily: fonts.heading },
+                        styles.editorialFieldLabel,
+                        { color: palette.inkMuted, fontFamily: APP_FONTS.medium },
                       ]}
                     >
-                      Password
+                      PASSWORD
                     </Text>
                     <TouchableOpacity
                       accessibilityRole="button"
@@ -2708,24 +2726,24 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.inlineLinkText,
-                          { color: palette.inkMuted, fontFamily: fonts.heading },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.medium, textDecorationLine: 'underline' },
                         ]}
                       >
-                        Forgot password?
+                        Forgot?
                       </Text>
                     </TouchableOpacity>
                   </View>
 
                   <View
                     style={[
-                      styles.passwordWrap,
-                      { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
+                      styles.pillPasswordWrap,
+                      { backgroundColor: editorialInputBg, borderColor: editorialInputBorder },
                     ]}
                   >
                     <TextInput
                       ref={passwordRef}
                       accessibilityLabel="Password"
-                      style={[styles.passwordInput, { color: palette.ink, fontFamily: fonts.body }]}
+                      style={[styles.passwordInput, { color: palette.ink, fontFamily: APP_FONTS.regular }]}
                       value={password}
                       onChangeText={(txt) => {
                         setPassword(txt);
@@ -2748,14 +2766,11 @@ export function QrOnboardingScreen({
                       style={styles.eyeToggleBtn}
                       onPress={() => setShowPassword((prev) => !prev)}
                     >
-                      <Text
-                        style={[
-                          styles.eyeToggleText,
-                          { color: palette.inkSubtle, fontFamily: fonts.display },
-                        ]}
-                      >
-                        {showPassword ? 'Hide' : 'Show'}
-                      </Text>
+                      {showPassword ? (
+                        <EyeOff size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                      ) : (
+                        <Eye size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                      )}
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -2768,7 +2783,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.noticeText, { color: palette.noticeText, fontFamily: fonts.body }]}
+                      style={[styles.noticeText, { color: palette.noticeText, fontFamily: APP_FONTS.regular }]}
                     >
                       {notice}
                     </Text>
@@ -2783,7 +2798,7 @@ export function QrOnboardingScreen({
                     ]}
                   >
                     <Text
-                      style={[styles.errorText, { color: palette.errorText, fontFamily: fonts.body }]}
+                      style={[styles.errorText, { color: palette.errorText, fontFamily: APP_FONTS.regular }]}
                     >
                       {error}
                     </Text>
@@ -2802,7 +2817,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.fallbackTitle,
-                            { color: palette.ink, fontFamily: fonts.display },
+                            { color: palette.ink, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           Request already sent to {hostLabel}
@@ -2810,7 +2825,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.fallbackBody,
-                            { color: palette.inkMuted, fontFamily: fonts.body },
+                            { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                           ]}
                         >
                           You already pinged this server (expires in{' '}
@@ -2831,7 +2846,7 @@ export function QrOnboardingScreen({
                           <Text
                             style={[
                               styles.secondaryBtnText,
-                              { color: palette.ink, fontFamily: fonts.display },
+                              { color: palette.ink, fontFamily: APP_FONTS.bold },
                             ]}
                           >
                             View Waiting Status
@@ -2843,7 +2858,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.fallbackTitle,
-                            { color: palette.ink, fontFamily: fonts.display },
+                            { color: palette.ink, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           Create an account instead?
@@ -2851,11 +2866,11 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.fallbackBody,
-                            { color: palette.inkMuted, fontFamily: fonts.body },
+                            { color: palette.inkMuted, fontFamily: APP_FONTS.regular },
                           ]}
                         >
                           We can send an account request to the admin of{' '}
-                          <Text style={{ color: palette.ink, fontWeight: '600' }}>{hostLabel}</Text>{' '}
+                          <Text style={{ color: palette.ink, fontFamily: APP_FONTS.semibold }}>{hostLabel}</Text>{' '}
                           using the details you entered.
                         </Text>
                         <TouchableOpacity
@@ -2876,7 +2891,7 @@ export function QrOnboardingScreen({
                           <Text
                             style={[
                               styles.secondaryBtnText,
-                              { color: palette.ink, fontFamily: fonts.display },
+                              { color: palette.ink, fontFamily: APP_FONTS.bold },
                             ]}
                           >
                             Create Account Instead
@@ -2893,7 +2908,7 @@ export function QrOnboardingScreen({
                   activeOpacity={0.82}
                   disabled={loading}
                   style={[
-                    styles.primaryBtn,
+                    styles.pillPrimaryBtn,
                     { backgroundColor: palette.ctaBg, opacity: loading ? 0.72 : 1 },
                   ]}
                   onPress={() => void handleSubmitLogin()}
@@ -2904,7 +2919,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.primaryBtnText,
-                          { color: palette.ctaText, fontFamily: fonts.display },
+                          { color: palette.ctaText, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         Signing in...
@@ -2914,12 +2929,38 @@ export function QrOnboardingScreen({
                     <Text
                       style={[
                         styles.primaryBtnText,
-                        { color: palette.ctaText, fontFamily: fonts.display },
+                        { color: palette.ctaText, fontFamily: APP_FONTS.semibold },
                       ]}
                     >
-                      Sign In
+                      Sign in
                     </Text>
                   )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Join with QR invite"
+                  activeOpacity={0.75}
+                  style={styles.qrInviteRowBtn}
+                  onPress={() => {
+                    setError(null);
+                    setNotice(null);
+                    setJoinOrigin('group');
+                    setInvite(null);
+                    setManualInput('');
+                    setManualNeedsServer(false);
+                    transitionTo('join_group');
+                  }}
+                >
+                  <QrCode size={15} color={palette.inkMuted} strokeWidth={1.9} />
+                  <Text
+                    style={[
+                      styles.qrInviteRowText,
+                      { color: palette.inkMuted, fontFamily: APP_FONTS.medium },
+                    ]}
+                  >
+                    Join with QR invite
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -2932,11 +2973,11 @@ export function QrOnboardingScreen({
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}
               >
-                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: fonts.display }]}>
+                <Text style={[styles.sheetTitle, { color: palette.ink, fontFamily: APP_FONTS.bold }]}>
                   Reset your password
                 </Text>
                 <Text
-                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: fonts.body }]}
+                  style={[styles.sheetSubtitle, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}
                 >
                   {checkingForgotStatus && emailRecoveryAvailable === null
                     ? 'Checking recovery availability on server...'
@@ -2950,7 +2991,7 @@ export function QrOnboardingScreen({
                 {checkingForgotStatus && emailRecoveryAvailable === null ? (
                   <View style={styles.btnLoadingRow}>
                     <ActivityIndicator color={palette.ink} size="small" />
-                    <Text style={[styles.noticeText, { color: palette.inkMuted, fontFamily: fonts.body }]}>
+                    <Text style={[styles.noticeText, { color: palette.inkMuted, fontFamily: APP_FONTS.regular }]}>
                       Checking server settings...
                     </Text>
                   </View>
@@ -2965,7 +3006,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.noticeText,
-                          { color: palette.noticeText, fontFamily: fonts.body },
+                          { color: palette.noticeText, fontFamily: APP_FONTS.regular },
                         ]}
                       >
                         SMTP email delivery is not enabled on this server. Please contact your Host
@@ -2984,7 +3025,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.secondaryBtnText,
-                          { color: palette.ink, fontFamily: fonts.display },
+                          { color: palette.ink, fontFamily: APP_FONTS.bold },
                         ]}
                       >
                         Back to Sign In
@@ -2997,7 +3038,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.fieldLabel,
-                          { color: palette.inkSubtle, fontFamily: fonts.heading },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         Account or Backup Email
@@ -3010,7 +3051,7 @@ export function QrOnboardingScreen({
                             backgroundColor: palette.surfaceMuted,
                             borderColor: palette.border,
                             color: palette.ink,
-                            fontFamily: fonts.body,
+                            fontFamily: APP_FONTS.regular,
                           },
                         ]}
                         value={forgotEmail}
@@ -3037,7 +3078,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.errorText,
-                            { color: palette.errorText, fontFamily: fonts.body },
+                            { color: palette.errorText, fontFamily: APP_FONTS.regular },
                           ]}
                         >
                           {error}
@@ -3061,7 +3102,7 @@ export function QrOnboardingScreen({
                           <Text
                             style={[
                               styles.primaryBtnText,
-                              { color: palette.ctaText, fontFamily: fonts.display },
+                              { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                             ]}
                           >
                             Sending code...
@@ -3071,7 +3112,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.primaryBtnText,
-                            { color: palette.ctaText, fontFamily: fonts.display },
+                            { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           Send Reset Code
@@ -3085,7 +3126,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.fieldLabel,
-                          { color: palette.inkSubtle, fontFamily: fonts.heading },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         6-Digit Reset Code
@@ -3099,7 +3140,7 @@ export function QrOnboardingScreen({
                             backgroundColor: palette.surfaceMuted,
                             borderColor: palette.border,
                             color: palette.ink,
-                            fontFamily: fonts.mono,
+                            fontFamily: APP_FONTS.mono,
                           },
                         ]}
                         value={forgotCode}
@@ -3117,7 +3158,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.fieldLabel,
-                          { color: palette.inkSubtle, fontFamily: fonts.heading },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         New Password
@@ -3133,7 +3174,7 @@ export function QrOnboardingScreen({
                           accessibilityLabel="New password"
                           style={[
                             styles.passwordInput,
-                            { color: palette.ink, fontFamily: fonts.body },
+                            { color: palette.ink, fontFamily: APP_FONTS.regular },
                           ]}
                           value={forgotNewPassword}
                           onChangeText={setForgotNewPassword}
@@ -3147,18 +3188,16 @@ export function QrOnboardingScreen({
                         />
                         <TouchableOpacity
                           accessibilityRole="button"
+                          accessibilityLabel={showForgotPassword ? 'Hide password' : 'Show password'}
                           hitSlop={10}
                           style={styles.eyeToggleBtn}
                           onPress={() => setShowForgotPassword((v) => !v)}
                         >
-                          <Text
-                            style={[
-                              styles.eyeToggleText,
-                              { color: palette.inkSubtle, fontFamily: fonts.display },
-                            ]}
-                          >
-                            {showForgotPassword ? 'Hide' : 'Show'}
-                          </Text>
+                          {showForgotPassword ? (
+                            <EyeOff size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                          ) : (
+                            <Eye size={18} color={palette.inkMuted} strokeWidth={1.9} />
+                          )}
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -3167,7 +3206,7 @@ export function QrOnboardingScreen({
                       <Text
                         style={[
                           styles.fieldLabel,
-                          { color: palette.inkSubtle, fontFamily: fonts.heading },
+                          { color: palette.inkSubtle, fontFamily: APP_FONTS.semibold },
                         ]}
                       >
                         Confirm New Password
@@ -3181,7 +3220,7 @@ export function QrOnboardingScreen({
                             backgroundColor: palette.surfaceMuted,
                             borderColor: palette.border,
                             color: palette.ink,
-                            fontFamily: fonts.body,
+                            fontFamily: APP_FONTS.regular,
                           },
                         ]}
                         value={forgotConfirmPassword}
@@ -3204,7 +3243,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.noticeText,
-                            { color: palette.noticeText, fontFamily: fonts.body },
+                            { color: palette.noticeText, fontFamily: APP_FONTS.regular },
                           ]}
                         >
                           {notice}
@@ -3222,7 +3261,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.errorText,
-                            { color: palette.errorText, fontFamily: fonts.body },
+                            { color: palette.errorText, fontFamily: APP_FONTS.regular },
                           ]}
                         >
                           {error}
@@ -3246,7 +3285,7 @@ export function QrOnboardingScreen({
                           <Text
                             style={[
                               styles.primaryBtnText,
-                              { color: palette.ctaText, fontFamily: fonts.display },
+                              { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                             ]}
                           >
                             Updating password...
@@ -3256,7 +3295,7 @@ export function QrOnboardingScreen({
                         <Text
                           style={[
                             styles.primaryBtnText,
-                            { color: palette.ctaText, fontFamily: fonts.display },
+                            { color: palette.ctaText, fontFamily: APP_FONTS.bold },
                           ]}
                         >
                           Reset Password
@@ -3324,20 +3363,98 @@ const styles = StyleSheet.create({
   },
   persistentToastTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   persistentToastBody: {
     fontSize: 12,
     lineHeight: 17,
+    fontFamily: APP_FONTS.regular,
   },
   heroCenter: {
     alignItems: 'center',
     paddingHorizontal: 8,
   },
+  editorialWordmark: {
+    fontSize: 40,
+    lineHeight: 46,
+    letterSpacing: -0.9,
+    textAlign: 'center',
+    marginBottom: 14,
+    fontFamily: APP_FONTS.bold,
+  },
+  crayonHeroWrap: {
+    marginBottom: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editorialFormWrap: {
+    gap: 16,
+    paddingTop: 8,
+    paddingHorizontal: 2,
+  },
+  loginBrandHeader: {
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  editorialTitle: {
+    fontSize: 28,
+    lineHeight: 34,
+    letterSpacing: -0.55,
+    fontFamily: APP_FONTS.bold,
+  },
+  editorialSubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: -10,
+    fontFamily: APP_FONTS.regular,
+  },
+  editorialFieldLabel: {
+    fontSize: 11,
+    letterSpacing: 0.9,
+    paddingHorizontal: 4,
+    fontFamily: APP_FONTS.medium,
+  },
+  pillInput: {
+    minHeight: 50,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    fontSize: 15,
+    fontFamily: APP_FONTS.regular,
+  },
+  pillPasswordWrap: {
+    minHeight: 50,
+    borderWidth: 1,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 18,
+    paddingRight: 8,
+  },
+  pillPrimaryBtn: {
+    minHeight: 52,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+    marginTop: 4,
+  },
+  qrInviteRowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 10,
+  },
+  qrInviteRowText: {
+    fontSize: 13,
+    fontFamily: APP_FONTS.medium,
+  },
   brandCenterTitle: {
     fontSize: 38,
     lineHeight: 44,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.7,
     marginBottom: 16,
   },
@@ -3357,7 +3474,7 @@ const styles = StyleSheet.create({
   },
   photoPickBtnText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   photoToggleBtn: {
     borderWidth: 1,
@@ -3384,51 +3501,47 @@ const styles = StyleSheet.create({
   },
   customColorText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   heroHeadline: {
-    marginTop: 22,
-    fontSize: 33,
-    lineHeight: 40,
-    fontWeight: '700',
-    letterSpacing: -0.6,
+    marginTop: 4,
+    fontSize: 34,
+    lineHeight: 38,
+    fontFamily: APP_FONTS.bold,
+    letterSpacing: -0.7,
     textAlign: 'center',
   },
   heroBody: {
     marginTop: 12,
-    fontSize: 15,
-    lineHeight: 22,
-    letterSpacing: 0.15,
+    fontSize: 14,
+    lineHeight: 21,
     textAlign: 'center',
-    maxWidth: 312,
+    maxWidth: 300,
+    fontFamily: APP_FONTS.regular,
   },
   heroErrorBox: {
     marginTop: 18,
     width: '100%',
   },
   welcomeDock: {
-    gap: 12,
+    gap: 10,
+    paddingBottom: 12,
   },
   heroPrimaryBtn: {
-    minHeight: 54,
-    borderRadius: 15,
+    minHeight: 52,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
-    shadowColor: '#000000',
-    shadowOpacity: 0.12,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 3,
   },
   heroPrimaryBtnText: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 15,
+    fontFamily: APP_FONTS.semibold,
     letterSpacing: 0.1,
   },
   heroSecondaryBtn: {
     minHeight: 52,
-    borderRadius: 15,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3436,7 +3549,7 @@ const styles = StyleSheet.create({
   },
   heroSecondaryBtnText: {
     fontSize: 15,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
     letterSpacing: 0.1,
   },
   sheetScroll: {
@@ -3463,10 +3576,11 @@ const styles = StyleSheet.create({
   serverChipText: {
     fontSize: 12,
     flexShrink: 1,
+    fontFamily: APP_FONTS.regular,
   },
   serverChipAction: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   choiceStage: {
     gap: 14,
@@ -3475,7 +3589,7 @@ const styles = StyleSheet.create({
   pageTitle: {
     fontSize: 30,
     lineHeight: 36,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.5,
   },
   pageSubtitle: {
@@ -3483,6 +3597,7 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     letterSpacing: 0.15,
     marginBottom: 4,
+    fontFamily: APP_FONTS.regular,
   },
   choiceCard: {
     borderWidth: 1,
@@ -3504,12 +3619,13 @@ const styles = StyleSheet.create({
   },
   choiceCardTitle: {
     fontSize: 18,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.2,
   },
   choiceCardSub: {
     fontSize: 13,
     lineHeight: 19,
+    fontFamily: APP_FONTS.regular,
   },
   choiceBadge: {
     borderRadius: 999,
@@ -3518,7 +3634,7 @@ const styles = StyleSheet.create({
   },
   choiceBadgeText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   sheetCard: {
     borderWidth: 1,
@@ -3537,25 +3653,41 @@ const styles = StyleSheet.create({
   },
   connectingTitle: {
     fontSize: 20,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.3,
     textAlign: 'center',
   },
   connectingHost: {
     fontSize: 12,
     textAlign: 'center',
+    fontFamily: APP_FONTS.regular,
   },
   connectingSub: {
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
     maxWidth: 270,
+    fontFamily: APP_FONTS.regular,
   },
   handshakeRetryRow: {
     flexDirection: 'row',
     gap: 10,
     width: '100%',
     marginTop: 6,
+  },
+  createHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  exitIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   verifiedPill: {
     flexDirection: 'row',
@@ -3565,13 +3697,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingVertical: 6,
     maxWidth: '100%',
   },
   verifiedPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.7,
+    fontSize: 12,
+    fontFamily: APP_FONTS.semibold,
+    letterSpacing: 0.1,
     flexShrink: 1,
   },
   contextDot: {
@@ -3582,7 +3714,7 @@ const styles = StyleSheet.create({
   sheetTitle: {
     fontSize: 25,
     lineHeight: 31,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.5,
   },
   sheetSubtitle: {
@@ -3590,6 +3722,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     letterSpacing: 0.1,
     marginTop: -4,
+    fontFamily: APP_FONTS.regular,
   },
   dividerRow: {
     flexDirection: 'row',
@@ -3603,6 +3736,7 @@ const styles = StyleSheet.create({
   },
   dividerText: {
     fontSize: 12,
+    fontFamily: APP_FONTS.regular,
   },
   profilePersonalizeBox: {
     borderWidth: 1,
@@ -3630,7 +3764,7 @@ const styles = StyleSheet.create({
   },
   avatarInitials: {
     fontSize: 18,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   avatarMetaCol: {
     flex: 1,
@@ -3662,6 +3796,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 10,
     fontSize: 12,
+    fontFamily: APP_FONTS.regular,
   },
   summaryBox: {
     borderWidth: 1,
@@ -3671,14 +3806,16 @@ const styles = StyleSheet.create({
   },
   summaryName: {
     fontSize: 16,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   summarySub: {
     fontSize: 13,
+    fontFamily: APP_FONTS.regular,
   },
   summaryMeta: {
     fontSize: 11,
     marginTop: 2,
+    fontFamily: APP_FONTS.regular,
   },
   countdownBanner: {
     borderWidth: 1,
@@ -3691,12 +3828,12 @@ const styles = StyleSheet.create({
   },
   countdownLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: 0.8,
   },
   countdownValue: {
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     fontVariant: ['tabular-nums'],
   },
   fallbackCard: {
@@ -3707,11 +3844,12 @@ const styles = StyleSheet.create({
   },
   fallbackTitle: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   fallbackBody: {
     fontSize: 13,
     lineHeight: 18,
+    fontFamily: APP_FONTS.regular,
   },
   quickPresetRow: {
     flexDirection: 'row',
@@ -3726,7 +3864,7 @@ const styles = StyleSheet.create({
   },
   presetChipText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   fieldGroup: {
     gap: 6,
@@ -3738,16 +3876,17 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
     letterSpacing: 0.1,
   },
   helperHint: {
     fontSize: 12,
     lineHeight: 17,
+    fontFamily: APP_FONTS.regular,
   },
   inlineLinkText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   input: {
     minHeight: 48,
@@ -3756,6 +3895,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
+    fontFamily: APP_FONTS.regular,
   },
   multilineInput: {
     minHeight: 78,
@@ -3763,7 +3903,7 @@ const styles = StyleSheet.create({
   },
   codeInput: {
     letterSpacing: 4,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
@@ -3780,6 +3920,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 12,
     fontSize: 15,
+    fontFamily: APP_FONTS.regular,
   },
   eyeToggleBtn: {
     minHeight: 36,
@@ -3790,7 +3931,7 @@ const styles = StyleSheet.create({
   },
   eyeToggleText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
   },
   primaryBtn: {
     minHeight: 50,
@@ -3802,7 +3943,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: 0.1,
   },
   btnLoadingRow: {
@@ -3820,7 +3961,7 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   fullWidthBtn: {
     width: '100%',
@@ -3840,12 +3981,12 @@ const styles = StyleSheet.create({
   noticeText: {
     fontSize: 13,
     lineHeight: 18,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.medium,
   },
   errorText: {
     fontSize: 13,
     lineHeight: 18,
-    fontWeight: '500',
+    fontFamily: APP_FONTS.medium,
   },
   scannerWrap: {
     flex: 1,
@@ -3867,7 +4008,7 @@ const styles = StyleSheet.create({
   scannerPillText: {
     color: '#ffffff',
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: APP_FONTS.semibold,
   },
   reticleContainer: {
     alignItems: 'center',
@@ -3923,7 +4064,7 @@ const styles = StyleSheet.create({
   },
   scannerTitle: {
     fontSize: 17,
-    fontWeight: '700',
+    fontFamily: APP_FONTS.bold,
     letterSpacing: -0.2,
   },
   scannerHint: {
@@ -3931,5 +4072,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 18,
     marginBottom: 4,
+    fontFamily: APP_FONTS.regular,
   },
 });

@@ -1006,7 +1006,7 @@ export function TrailsTimelapseOverlay({
                         virtualMsRef.current = m.virtualMs;
                         onOpenMoment?.(m.snippet, { fromStory: false });
                       }}
-                      title={`${m.snippet.username} · ${m.contextLabel}${m.snippet.caption ? ` — "${m.snippet.caption}"` : ''}`}
+                      title={`${m.snippet.username} · ${m.contextLabel}${m.snippet.caption ? `: "${m.snippet.caption}"` : ''}`}
                       aria-label={`Open video moment by ${m.snippet.username} (${m.contextLabel})`}
                       style={{ left: `${m.percent}%` }}
                       className={`absolute top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-transform hover:scale-125 ${

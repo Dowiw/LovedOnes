@@ -27,6 +27,7 @@ import {
   virtualToRealMs,
 } from '@loved-ones/shared';
 import type { OnboardingPalette } from '../services/onboardingTheme';
+import { APP_FONTS } from './ui/fonts';
 
 export interface MobileTrailsTimeRange {
   preset: TrailTimeRangePreset;
@@ -688,7 +689,7 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
     presetPillText: {
       color: ui.inkMuted,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     presetPillTextActive: {
       color: ui.ctaText,
@@ -708,7 +709,7 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
     filterToggleText: {
       color: ui.ink,
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
     filterToggleTextActive: {
       color: ui.ctaText,
@@ -731,7 +732,7 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       paddingHorizontal: 9,
       paddingVertical: 6,
     },
-    stepBtnText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    stepBtnText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     dateInput: {
       flex: 1,
       borderRadius: 8,
@@ -739,13 +740,13 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       borderColor: ui.border,
       backgroundColor: ui.surface,
       color: ui.ink,
-      fontFamily: mono,
+      fontFamily: APP_FONTS.mono,
       fontSize: 11,
       paddingHorizontal: 8,
       paddingVertical: 6,
       textAlign: 'center',
     },
-    arrowText: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    arrowText: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     horizList: { gap: 6, paddingVertical: 2 },
     chip: {
       borderRadius: 999,
@@ -759,7 +760,7 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       backgroundColor: ui.ctaBg,
       borderColor: ui.ctaBg,
     },
-    chipText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    chipText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     chipTextActive: { color: ui.ctaText },
     filtersCard: {
       gap: 8,
@@ -788,7 +789,7 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       backgroundColor: ui.ctaBg,
       borderColor: ui.ctaBg,
     },
-    smallPillText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    smallPillText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     smallPillTextActive: { color: ui.ctaText },
     speedPill: {
       minWidth: 40,
@@ -797,16 +798,16 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
     legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     legendDot: { width: 7, height: 7, borderRadius: 999 },
-    legendText: { color: ui.inkMuted, fontSize: 10, fontWeight: '600' },
+    legendText: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.semibold },
     statusRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    statusHeading: { color: ui.ink, fontSize: 13, fontWeight: '700' },
+    statusHeading: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
     statusRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     busyInline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    busyInlineText: { color: ui.inkMuted, fontSize: 11, fontWeight: '600' },
+    busyInlineText: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.semibold },
     loadingSkeletonList: { gap: 8 },
     loadingSkeletonCard: {
       height: 62,
@@ -824,9 +825,9 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
     resetPillText: {
       color: isDark ? '#fbbf24' : '#b45309',
       fontSize: 10,
-      fontWeight: '700',
+      fontFamily: APP_FONTS.bold,
     },
-    messageText: { color: ui.inkMuted, fontSize: 12 },
+    messageText: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.regular },
     tripList: { gap: 8 },
     tripCard: {
       borderRadius: 12,
@@ -846,31 +847,32 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       justifyContent: 'space-between',
       gap: 8,
     },
-    tripUser: { color: ui.ink, fontSize: 13, fontWeight: '700', flex: 1 },
+    tripUser: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold, flex: 1 },
     tripTextActive: { color: ui.ctaText },
     tripBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     actBadge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-    actBadgeText: { color: ui.inkMuted, fontSize: 10, fontWeight: '700' },
+    actBadgeText: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.bold },
     fuzzBadge: {
       borderRadius: 999,
       backgroundColor: 'rgba(245,158,11,0.2)',
       paddingHorizontal: 6,
       paddingVertical: 2,
     },
-    fuzzBadgeText: { color: '#f59e0b', fontSize: 9, fontWeight: '700' },
-    tripRoute: { color: ui.inkMuted, fontSize: 12, fontWeight: '500' },
+    fuzzBadgeText: { color: '#f59e0b', fontSize: 9, fontFamily: APP_FONTS.bold },
+    tripRoute: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.medium },
     tripSubActive: { color: ui.ctaText, opacity: 0.85 },
     tripMetaRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       marginTop: 2,
     },
-    tripMetaMono: { color: ui.inkMuted, fontSize: 10, fontFamily: mono },
+    tripMetaMono: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.mono },
     emptyText: {
       color: ui.inkMuted,
       fontSize: 12,
       textAlign: 'center',
       paddingVertical: 14,
+      fontFamily: APP_FONTS.regular,
     },
     playerCard: {
       borderRadius: 16,
@@ -895,7 +897,7 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    playBtnText: { color: ui.ctaText, fontSize: 12, fontWeight: '700' },
+    playBtnText: { color: ui.ctaText, fontSize: 12, fontFamily: APP_FONTS.bold },
     scrubberWrap: { flex: 1, gap: 4 },
     scrubTouchArea: { height: 22, justifyContent: 'center' },
     scrubTrack: {
@@ -950,8 +952,8 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       color: '#ffffff',
     },
     clockRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    clockEdge: { color: ui.inkMuted, fontSize: 9, fontFamily: mono },
-    clockLive: { color: ui.ink, fontSize: 10, fontFamily: mono, fontWeight: '700' },
+    clockEdge: { color: ui.inkMuted, fontSize: 9, fontFamily: APP_FONTS.mono },
+    clockLive: { color: ui.ink, fontSize: 10, fontFamily: APP_FONTS.monoSemiBold },
     playerActionsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -965,6 +967,6 @@ function createStyles(ui: OnboardingPalette, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
-    exitFocusText: { color: ui.ctaText, fontSize: 10, fontWeight: '700' },
+    exitFocusText: { color: ui.ctaText, fontSize: 10, fontFamily: APP_FONTS.bold },
   });
 }

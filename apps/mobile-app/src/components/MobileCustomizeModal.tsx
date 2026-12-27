@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   ScrollView,
   StyleSheet,
@@ -29,6 +28,7 @@ import {
   type TrailActivityMode,
   type UserCustomization,
 } from '@loved-ones/shared';
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { ColorPickerSheet } from './ColorPickerSheet';
 import {
   getOnboardingPalette,
@@ -39,6 +39,7 @@ import {
 } from '../services/onboardingTheme';
 import { useSafeAreaInsets } from '../services/safeArea';
 import type { MobileMapThemePreference } from '../services/secureConfig';
+import { APP_FONTS } from './ui/fonts';
 
 export type MobileCustomizeTab = 'interface' | 'map';
 
@@ -100,8 +101,6 @@ export function MobileCustomizeModal({
   const [pinExpanded, setPinExpanded] = useState(false);
   const [draftHalo, setDraftHalo] = useState<string | null>(haloColor);
   const [draftFuzz, setDraftFuzz] = useState<string | null>(fuzzCircleColor);
-  const [pinBusy, setPinBusy] = useState(false);
-  const [pinSaved, setPinSaved] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
 
@@ -110,7 +109,6 @@ export function MobileCustomizeModal({
       setActiveTab(initialTab);
       setDraftHalo(haloColor);
       setDraftFuzz(fuzzCircleColor);
-      setPinSaved(null);
       setPinError(null);
     }
   }, [visible, initialTab, haloColor, fuzzCircleColor]);
@@ -245,25 +243,28 @@ export function MobileCustomizeModal({
         mapAccents: { ...prev.mapAccents, fallbackTrailColor: clean },
       }));
     } else if (pickerTarget.kind === 'pin-halo') {
-      setDraftHalo(clean);
+      updateHaloAndSave(clean);
     } else if (pickerTarget.kind === 'pin-fuzz') {
-      setDraftFuzz(clean);
+      updateFuzzAndSave(clean);
     }
     setPickerTarget(null);
   }
 
-  async function handleSavePins() {
+  function persistPinAppearance(nextHalo: string | null, nextFuzz: string | null) {
     setPinError(null);
-    setPinSaved(null);
-    setPinBusy(true);
-    try {
-      await onSavePinAppearance(draftHalo, draftFuzz);
-      setPinSaved('Map pin colors saved');
-    } catch (err) {
+    void onSavePinAppearance(nextHalo, nextFuzz).catch((err) => {
       setPinError(err instanceof Error ? err.message : 'Unable to save map pin colors');
-    } finally {
-      setPinBusy(false);
-    }
+    });
+  }
+
+  function updateHaloAndSave(nextHalo: string | null) {
+    setDraftHalo(nextHalo);
+    persistPinAppearance(nextHalo, draftFuzz);
+  }
+
+  function updateFuzzAndSave(nextFuzz: string | null) {
+    setDraftFuzz(nextFuzz);
+    persistPinAppearance(draftHalo, nextFuzz);
   }
 
   return (
@@ -276,10 +277,10 @@ export function MobileCustomizeModal({
       >
         <View style={s.header}>
           <View style={{ flex: 1 }}>
-            <Text style={[s.title, { fontFamily: fonts.display }]}>
+            <Text style={[s.title, { fontFamily: APP_FONTS.bold }]}>
               Personalized Theme &amp; Activity
             </Text>
-            <Text style={s.subtitle}>Saved locally for @{username} · Instant preview</Text>
+            <Text style={s.subtitle}>@{username}</Text>
           </View>
           <TouchableOpacity style={s.doneBtn} onPress={onClose}>
             <Text style={s.doneText}>Done</Text>
@@ -481,6 +482,88 @@ export function MobileCustomizeModal({
                 )}
               </View>
 
+              {/* Map Opacity (20%–100%, default 90%, exact web parity) */}
+              <View style={s.card}>
+                <View style={s.sectionRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.sectionHeading}>Map Opacity</Text>
+                    <Text style={s.hintText}>
+                      Blend the base map softly with your theme canvas
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      s.fieldLabel,
+                      { fontVariant: ['tabular-nums'], fontSize: 13 },
+                    ]}
+                  >
+                    {Math.round(customization.visualStyle.mapOpacity)}%
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    height: 6,
+                    borderRadius: 999,
+                    backgroundColor: ui.surfaceChip,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <View
+                    style={{
+                      height: '100%',
+                      width: `${Math.max(20, Math.min(100, customization.visualStyle.mapOpacity))}%`,
+                      backgroundColor: tokens.accentBg,
+                      borderRadius: 999,
+                    }}
+                  />
+                </View>
+
+                <View style={s.stepRow}>
+                  {([-10, -5, 5, 10] as const).map((delta) => (
+                    <TouchableOpacity
+                      key={delta}
+                      style={s.stepBtn}
+                      onPress={() =>
+                        onUpdate((prev) => ({
+                          ...prev,
+                          visualStyle: {
+                            ...prev.visualStyle,
+                            mapOpacity: Math.max(
+                              20,
+                              Math.min(100, Math.round(prev.visualStyle.mapOpacity + delta)),
+                            ),
+                          },
+                        }))
+                      }
+                    >
+                      <Text style={s.stepBtnText}>{delta > 0 ? `+${delta}%` : `${delta}%`}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity
+                    style={[
+                      s.stepBtn,
+                      customization.visualStyle.mapOpacity === 90 && s.miniPillActive,
+                    ]}
+                    onPress={() =>
+                      onUpdate((prev) => ({
+                        ...prev,
+                        visualStyle: { ...prev.visualStyle, mapOpacity: 90 },
+                      }))
+                    }
+                  >
+                    <Text
+                      style={[
+                        s.stepBtnText,
+                        customization.visualStyle.mapOpacity === 90 && s.miniPillTextActive,
+                      ]}
+                    >
+                      90%
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
               {/* Progressive Disclosure: Visual Style */}
               <View style={s.card}>
                 <TouchableOpacity
@@ -494,7 +577,11 @@ export function MobileCustomizeModal({
                       {customization.visualStyle.density}
                     </Text>
                   </View>
-                  <Text style={s.expandText}>{visualStyleExpanded ? 'Hide ▲' : 'Show ▼'}</Text>
+                  {visualStyleExpanded ? (
+                    <ChevronUp size={16} color={ui.inkMuted} />
+                  ) : (
+                    <ChevronDown size={16} color={ui.inkMuted} />
+                  )}
                 </TouchableOpacity>
 
                 {visualStyleExpanded && (
@@ -775,7 +862,7 @@ export function MobileCustomizeModal({
                     <View style={s.sectionRow}>
                       <Text style={s.fieldLabel}>User Halo Color</Text>
                       {draftHalo && (
-                        <TouchableOpacity onPress={() => setDraftHalo(null)}>
+                        <TouchableOpacity onPress={() => updateHaloAndSave(null)}>
                           <Text style={s.hintText}>Reset</Text>
                         </TouchableOpacity>
                       )}
@@ -784,7 +871,7 @@ export function MobileCustomizeModal({
                       {ONBOARDING_COLOR_PRESETS.map((preset) => (
                         <TouchableOpacity
                           key={`pin-halo-${preset.hex}`}
-                          onPress={() => setDraftHalo(preset.hex)}
+                          onPress={() => updateHaloAndSave(preset.hex)}
                           style={{
                             width: 24,
                             height: 24,
@@ -812,7 +899,7 @@ export function MobileCustomizeModal({
                     <View style={s.sectionRow}>
                       <Text style={s.fieldLabel}>Fuzzed Circle Color</Text>
                       {draftFuzz && (
-                        <TouchableOpacity onPress={() => setDraftFuzz(null)}>
+                        <TouchableOpacity onPress={() => updateFuzzAndSave(null)}>
                           <Text style={s.hintText}>Reset</Text>
                         </TouchableOpacity>
                       )}
@@ -821,7 +908,7 @@ export function MobileCustomizeModal({
                       {ONBOARDING_COLOR_PRESETS.map((preset) => (
                         <TouchableOpacity
                           key={`pin-fuzz-${preset.hex}`}
-                          onPress={() => setDraftFuzz(preset.hex)}
+                          onPress={() => updateFuzzAndSave(preset.hex)}
                           style={{
                             width: 24,
                             height: 24,
@@ -847,25 +934,6 @@ export function MobileCustomizeModal({
                     </View>
 
                     {pinError ? <Text style={s.resetAllText}>{pinError}</Text> : null}
-                    {pinSaved ? (
-                      <Text style={{ color: ui.badgeSuccessText, fontSize: 11, fontWeight: '600' }}>
-                        {pinSaved}
-                      </Text>
-                    ) : null}
-
-                    <TouchableOpacity
-                      style={[
-                        s.tabBtnActive,
-                        { borderRadius: 10, paddingVertical: 9, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6 },
-                      ]}
-                      disabled={pinBusy}
-                      onPress={() => void handleSavePins()}
-                    >
-                      {pinBusy && <ActivityIndicator size="small" color={ui.ctaText} />}
-                      <Text style={s.tabBtnTextActive}>
-                        {pinBusy ? 'Saving Pin Colors...' : 'Save Pin Colors'}
-                      </Text>
-                    </TouchableOpacity>
                   </View>
                 )}
               </View>
@@ -905,15 +973,15 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingBottom: 12,
       gap: 12,
     },
-    title: { color: ui.ink, fontSize: 19, fontWeight: '700' },
-    subtitle: { color: ui.inkMuted, fontSize: 12, marginTop: 2 },
+    title: { color: ui.ink, fontSize: 19, fontFamily: APP_FONTS.bold },
+    subtitle: { color: ui.inkMuted, fontSize: 12, marginTop: 2, fontFamily: APP_FONTS.regular },
     doneBtn: {
       backgroundColor: ui.ctaBg,
       borderRadius: 999,
       paddingHorizontal: 16,
       paddingVertical: 8,
     },
-    doneText: { color: ui.ctaText, fontSize: 12, fontWeight: '700' },
+    doneText: { color: ui.ctaText, fontSize: 12, fontFamily: APP_FONTS.bold },
     tabSegment: {
       flexDirection: 'row',
       marginHorizontal: 16,
@@ -926,7 +994,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
     },
     tabBtn: { flex: 1, borderRadius: 8, paddingVertical: 8, alignItems: 'center' },
     tabBtnActive: { backgroundColor: ui.ctaBg },
-    tabBtnText: { color: ui.inkMuted, fontSize: 12, fontWeight: '700' },
+    tabBtnText: { color: ui.inkMuted, fontSize: 12, fontFamily: APP_FONTS.bold },
     tabBtnTextActive: { color: ui.ctaText },
     scrollContent: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
     previewCard: {
@@ -936,7 +1004,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
     },
     previewRow: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
     previewPill: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-    previewPillText: { fontSize: 11, fontWeight: '700' },
+    previewPillText: { fontSize: 11, fontFamily: APP_FONTS.bold },
     card: {
       backgroundColor: ui.surface,
       borderRadius: 14,
@@ -946,10 +1014,10 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       gap: 10,
     },
     sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    sectionHeading: { color: ui.ink, fontSize: 13, fontWeight: '700' },
-    fieldLabel: { color: ui.ink, fontSize: 12, fontWeight: '600' },
-    hintText: { color: ui.inkMuted, fontSize: 11 },
-    expandText: { color: ui.inkMuted, fontSize: 11, fontWeight: '700' },
+    sectionHeading: { color: ui.ink, fontSize: 13, fontFamily: APP_FONTS.bold },
+    fieldLabel: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold },
+    hintText: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.regular },
+    expandText: { color: ui.inkMuted, fontSize: 11, fontFamily: APP_FONTS.bold },
     miniPill: {
       borderRadius: 999,
       borderWidth: 1,
@@ -959,7 +1027,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingVertical: 4,
     },
     miniPillActive: { backgroundColor: ui.ctaBg, borderColor: ui.ctaBg },
-    miniPillText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    miniPillText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     miniPillTextActive: { color: ui.ctaText },
     swatchGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     swatchBtn: {
@@ -979,8 +1047,8 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       backgroundColor: hexToRgba(ui.ctaBg, scheme === 'dark' ? 0.16 : 0.08),
     },
     swatchDot: { width: 14, height: 14, borderRadius: 999 },
-    swatchLabel: { color: ui.ink, fontSize: 12, fontWeight: '600', flex: 1 },
-    swatchLabelActive: { fontWeight: '700' },
+    swatchLabel: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.semibold, flex: 1 },
+    swatchLabelActive: { fontFamily: APP_FONTS.bold },
     customBox: {
       borderRadius: 10,
       borderWidth: 1,
@@ -1000,7 +1068,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingHorizontal: 10,
       paddingVertical: 5,
     },
-    wheelBtnText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    wheelBtnText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     miniDot: { width: 10, height: 10, borderRadius: 999 },
     stepRow: { flexDirection: 'row', gap: 6 },
     stepBtn: {
@@ -1012,7 +1080,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       borderColor: ui.border,
       paddingVertical: 6,
     },
-    stepBtnText: { color: ui.ink, fontSize: 11, fontWeight: '700' },
+    stepBtnText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.bold },
     washRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1031,7 +1099,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
     },
     segSmallBtn: { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
     segSmallBtnActive: { backgroundColor: ui.ctaBg },
-    segSmallText: { color: ui.inkMuted, fontSize: 10, fontWeight: '700', textTransform: 'capitalize' },
+    segSmallText: { color: ui.inkMuted, fontSize: 10, fontFamily: APP_FONTS.bold, textTransform: 'capitalize' },
     segSmallTextActive: { color: ui.ctaText },
     disclosureBody: { gap: 10, paddingTop: 6, borderTopWidth: 1, borderTopColor: ui.border },
     disclosureRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -1050,7 +1118,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       borderColor: ui.ctaBg,
       backgroundColor: hexToRgba(ui.ctaBg, scheme === 'dark' ? 0.16 : 0.08),
     },
-    groupTitle: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+    groupTitle: { color: ui.ink, fontSize: 12, fontFamily: APP_FONTS.bold },
     dotsRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     activityDot: { width: 11, height: 11, borderRadius: 999 },
     activityChipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1066,7 +1134,7 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingHorizontal: 9,
       paddingVertical: 8,
     },
-    activityEditLabel: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    activityEditLabel: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     colorChipPreview: {
       width: 24,
       height: 24,
@@ -1091,8 +1159,8 @@ function createStyles(ui: OnboardingPalette, scheme: 'light' | 'dark') {
       paddingHorizontal: 12,
       paddingVertical: 7,
     },
-    resetTabText: { color: ui.ink, fontSize: 11, fontWeight: '600' },
+    resetTabText: { color: ui.ink, fontSize: 11, fontFamily: APP_FONTS.semibold },
     resetAllBtn: { paddingHorizontal: 8, paddingVertical: 7 },
-    resetAllText: { color: ui.errorText, fontSize: 11, fontWeight: '600' },
+    resetAllText: { color: ui.errorText, fontSize: 11, fontFamily: APP_FONTS.semibold },
   });
 }

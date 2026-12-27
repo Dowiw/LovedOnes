@@ -194,7 +194,7 @@ export function DevPerspectiveBar() {
         <button
           type="button"
           onClick={toggleMode}
-          title="Prod preview active — click or press Alt+Shift+D to return to Developer Mode"
+          title="Prod preview active. Click or press Alt+Shift+D to return to Developer Mode"
           aria-label="Return to Developer Mode"
           className="pointer-events-auto flex h-5 items-center gap-1 rounded-b-lg border border-t-0 border-zinc-300/70 bg-white/80 px-2.5 text-[10px] font-semibold tracking-wide text-zinc-700 opacity-50 shadow-sm backdrop-blur transition hover:opacity-100 focus:opacity-100 dark:border-zinc-700/80 dark:bg-zinc-900/85 dark:text-zinc-200"
         >

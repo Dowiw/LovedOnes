@@ -27,6 +27,11 @@ import {
   type GroupItem,
 } from '@/lib/api';
 
+import {
+  enqueueWebOfflineMoment,
+  isTransientWebMomentError,
+} from '@/lib/offlineMomentQueue';
+
 interface ShareLocationVideoModalProps {
   open: boolean;
   accessToken: string;
@@ -38,6 +43,7 @@ interface ShareLocationVideoModalProps {
   onStartPickOnMap: () => void;
   onClose: () => void;
   onCreated: (snippet: LocationVideoSnippet) => void;
+  onQueued?: (pendingCount: number) => void;
 }
 
 export function ShareLocationVideoModal({
@@ -51,6 +57,7 @@ export function ShareLocationVideoModal({
   onStartPickOnMap,
   onClose,
   onCreated,
+  onQueued,
 }: ShareLocationVideoModalProps) {
   const shareableGroups = useMemo(
     () => groups.filter((g) => g.myRole !== 'SPECTATOR'),
@@ -189,10 +196,13 @@ export function ShareLocationVideoModal({
   const setPickedVideo = (blob: Blob, name: string, knownDurationMs?: number) => {
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     const url = URL.createObjectURL(blob);
+    const isPhoto = blob.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(name);
     setVideoBlob(blob);
     setVideoFilename(name);
     setVideoPreviewUrl(url);
-    if (typeof knownDurationMs === 'number' && knownDurationMs > 0) {
+    if (isPhoto) {
+      setDurationMs(0);
+    } else if (typeof knownDurationMs === 'number' && knownDurationMs > 0) {
       setDurationMs(Math.min(60_000, Math.round(knownDurationMs)));
     } else {
       const probe = document.createElement('video');
@@ -321,6 +331,11 @@ export function ShareLocationVideoModal({
     }
 
     setUploading(true);
+    const isPhoto =
+      videoBlob.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(videoFilename);
+    const recordedAt = new Date().toISOString();
+    const resolvedDuration = isPhoto ? 0 : durationMs;
+
     try {
       saveWebCachedVideoShareGroups({
         mode: isAllSelected ? 'all' : selectionMode,
@@ -334,8 +349,8 @@ export function ShareLocationVideoModal({
         placeId: resolvedLocation.placeId,
         locationLabel: locationLabel.trim() || null,
         caption: caption.trim() || null,
-        durationMs,
-        recordedAt: new Date().toISOString(),
+        durationMs: resolvedDuration,
+        recordedAt,
         groupIds: selectedGroupIds,
       });
       setVideoBlob(null);
@@ -346,7 +361,38 @@ export function ShareLocationVideoModal({
       onCreated(snippet);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload video moment');
+      if (isTransientWebMomentError(err)) {
+        try {
+          const { pendingCount } = await enqueueWebOfflineMoment({
+            blob: videoBlob,
+            filename: videoFilename,
+            mimeType: videoBlob.type || (isPhoto ? 'image/jpeg' : 'video/mp4'),
+            kind: isPhoto ? 'photo' : 'video',
+            durationMs: resolvedDuration,
+            latitude: resolvedLocation.latitude,
+            longitude: resolvedLocation.longitude,
+            placeId: resolvedLocation.placeId,
+            locationLabel: locationLabel.trim() || null,
+            caption: caption.trim() || null,
+            groupIds: selectedGroupIds,
+            recordedAt,
+          });
+          setVideoBlob(null);
+          if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+          setVideoPreviewUrl(null);
+          setCaption('');
+          setLocationLabel('');
+          onQueued?.(pendingCount);
+          onClose();
+          return;
+        } catch (queueErr) {
+          setError(
+            queueErr instanceof Error ? queueErr.message : 'Unable to save moment offline',
+          );
+          return;
+        }
+      }
+      setError(err instanceof Error ? err.message : 'Failed to upload moment');
     } finally {
       setUploading(false);
     }
@@ -432,12 +478,21 @@ export function ShareLocationVideoModal({
               </div>
             ) : videoPreviewUrl ? (
               <div className="space-y-2">
-                <video
-                  src={videoPreviewUrl}
-                  controls
-                  playsInline
-                  className="max-h-56 w-full rounded-xl border border-zinc-200 bg-black dark:border-zinc-800"
-                />
+                {videoBlob?.type.startsWith('image/') ||
+                /\.(jpe?g|png|webp|gif)$/i.test(videoFilename) ? (
+                  <img
+                    src={videoPreviewUrl}
+                    alt="Selected moment preview"
+                    className="max-h-56 w-full rounded-xl border border-zinc-200 bg-black object-contain dark:border-zinc-800"
+                  />
+                ) : (
+                  <video
+                    src={videoPreviewUrl}
+                    controls
+                    playsInline
+                    className="max-h-56 w-full rounded-xl border border-zinc-200 bg-black dark:border-zinc-800"
+                  />
+                )}
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -448,7 +503,7 @@ export function ShareLocationVideoModal({
                     }}
                     className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                   >
-                    Replace video
+                    Replace media
                   </button>
                 </div>
               </div>
@@ -464,10 +519,10 @@ export function ShareLocationVideoModal({
                 </button>
                 <label className="lo-press flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 py-5 text-xs font-semibold text-zinc-700 hover:border-zinc-400 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200 dark:hover:bg-zinc-800">
                   <Upload className="h-5 w-5" />
-                  Choose Video File
+                  Choose Photo or Video
                   <input
                     type="file"
-                    accept="video/mp4,video/quicktime,video/webm"
+                    accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -730,64 +785,76 @@ export function LocationVideoPlayerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex h-dvh w-full flex-col bg-zinc-950/95 pb-[var(--lo-safe-bottom,0px)] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="lo-float-in w-full max-w-xl overflow-hidden rounded-none border border-zinc-200/80 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+        className="flex items-center justify-between gap-3 px-4 py-3 text-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2.5 dark:border-zinc-800">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-950 dark:text-zinc-50">
-              <span>{snippet.username}</span>
-              <span className="font-mono text-[10px] font-normal text-zinc-500 dark:text-zinc-400">
-                {new Date(snippet.recordedAt).toLocaleString()}
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-50">
+            <span>{snippet.username}</span>
+            <span className="font-mono text-[10px] font-normal text-zinc-400">
+              {new Date(snippet.recordedAt).toLocaleString()}
+            </span>
+            {fromStory && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <Film className="h-2.5 w-2.5" />
+                Story Mode
               </span>
-              {fromStory && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  <Film className="h-2.5 w-2.5" />
-                  Story Mode
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-              <MapPin className="h-3 w-3 shrink-0" />
-              <span className="truncate">{contextText}</span>
-              {snippet.isFuzzed && (
-                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
-                  Fuzzed
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            {canDelete && (
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void handleDelete()}
-                title="Delete moment"
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-              >
-                {deleting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="h-4 w-4" />
-                )}
-              </button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <MapPin className="h-3 w-3 shrink-0" />
+            <span className="truncate">{contextText}</span>
+            {snippet.isFuzzed && (
+              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                Fuzzed
+              </span>
+            )}
           </div>
         </div>
+        <div className="flex items-center gap-1.5">
+          {canDelete && (
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleDelete()}
+              title="Delete moment"
+              className="rounded-full p-2 text-zinc-300 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-50"
+            >
+              {deleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close moment"
+            className="rounded-full bg-rose-500/20 p-2 text-rose-400 hover:bg-rose-500/30 hover:text-rose-300"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
 
-        <div className="bg-black">
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center bg-black"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {snippet.mimeType.startsWith('image/') ? (
+          <img
+            key={`${snippet.id}-${snippet.byteSize}`}
+            src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
+            alt={snippet.caption || `${snippet.username}'s moment`}
+            onError={() => setError('Unable to load this photo moment in your browser.')}
+            className="h-full w-full object-contain"
+          />
+        ) : (
           <video
             key={`${snippet.id}-${snippet.byteSize}`}
             src={`${getLocationVideoStreamUrl(groupId, snippet.id)}?v=${snippet.byteSize}`}
@@ -795,26 +862,25 @@ export function LocationVideoPlayerModal({
             autoPlay
             playsInline
             onError={() => setError('Unable to play this video clip in your browser.')}
-            className="max-h-[65dvh] w-full object-contain"
+            className="h-full w-full object-contain"
           />
-        </div>
-
-        {(snippet.caption || fromStory || error) && (
-          <div className="space-y-1.5 px-4 py-3 text-xs">
-            {snippet.caption && (
-              <p className="text-zinc-800 dark:text-zinc-100">{snippet.caption}</p>
-            )}
-            {fromStory && (
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                Close this card to resume Timelapse playback.
-              </p>
-            )}
-            {error && (
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">{error}</p>
-            )}
-          </div>
         )}
       </div>
+
+      {(snippet.caption || fromStory || error) && (
+        <div
+          className="space-y-1 px-4 py-3 text-xs text-zinc-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {snippet.caption && <p className="text-zinc-50">{snippet.caption}</p>}
+          {fromStory && (
+            <p className="text-[11px] text-zinc-400">
+              Close this view to resume Timelapse playback.
+            </p>
+          )}
+          {error && <p className="text-[11px] text-rose-400">{error}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -838,11 +904,11 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-zinc-950/85 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex h-dvh w-full flex-col bg-zinc-950/95 pb-[var(--lo-safe-bottom,0px)] pl-[var(--lo-safe-left,0px)] pr-[var(--lo-safe-right,0px)] pt-[var(--lo-safe-top,0px)] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="mb-3 flex w-full max-w-4xl items-center justify-between text-xs text-white"
+        className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-white"
         onClick={(e) => e.stopPropagation()}
       >
         <span className="truncate font-medium">{image.filename}</span>
@@ -850,7 +916,7 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
           <a
             href={image.url}
             download={image.filename}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold text-white hover:bg-white/25"
+            className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 font-semibold text-white hover:bg-white/25"
           >
             <Download className="h-3.5 w-3.5" />
             Download
@@ -858,18 +924,23 @@ export function ImageLightboxModal({ image, onClose }: ImageLightboxModalProps) 
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25"
+            aria-label="Close photo"
+            className="rounded-full bg-rose-500/20 p-2 text-rose-400 hover:bg-rose-500/30 hover:text-rose-300"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       </div>
-      <img
-        src={image.url}
-        alt={image.filename}
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center bg-black"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[82dvh] max-w-full rounded-none object-contain shadow-2xl"
-      />
+      >
+        <img
+          src={image.url}
+          alt={image.filename}
+          className="h-full w-full object-contain"
+        />
+      </div>
     </div>
   );
 }

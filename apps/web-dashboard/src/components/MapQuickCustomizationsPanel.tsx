@@ -98,7 +98,7 @@ export function CustomizationsSubView({
             type="button"
             onClick={onClose}
             aria-label="Close customizations"
-            className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="rounded-md p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
           >
             <X className="h-3.5 w-3.5" />
           </button>

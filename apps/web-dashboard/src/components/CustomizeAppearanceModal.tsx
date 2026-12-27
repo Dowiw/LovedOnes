@@ -28,7 +28,6 @@ import {
   isSafeHexColor,
   resolveActivityColors,
   resolveInterfaceThemeTokens,
-  withMinDelay,
   type ActivityPaletteGroupId,
   type ChatBubbleStyleOption,
   type CornerStyleOption,
@@ -98,8 +97,6 @@ export function CustomizeAppearanceModal({
   const [fuzzCircleColor, setFuzzCircleColor] = useState<string | null>(
     session.user.fuzzCircleColor ?? null,
   );
-  const [pinBusy, setPinBusy] = useState(false);
-  const [pinSaved, setPinSaved] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
   const [draftCustomHsl, setDraftCustomHsl] = useState<{
     hue: number;
@@ -130,7 +127,6 @@ export function CustomizeAppearanceModal({
       setActiveTab(initialTab);
       setHaloColor(session.user.haloColor ?? null);
       setFuzzCircleColor(session.user.fuzzCircleColor ?? null);
-      setPinSaved(null);
       setPinError(null);
     } else {
       if (hslCommitTimerRef.current !== null) {
@@ -149,35 +145,56 @@ export function CustomizeAppearanceModal({
     customization.customInterface.lightness,
   ]);
 
+  const pinSaveTimerRef = useRef<number | null>(null);
+  const pinRequestSeqRef = useRef(0);
+
   useEffect(() => {
     return () => {
       if (hslCommitTimerRef.current !== null) {
         window.clearTimeout(hslCommitTimerRef.current);
       }
+      if (pinSaveTimerRef.current !== null) {
+        window.clearTimeout(pinSaveTimerRef.current);
+      }
     };
   }, []);
 
-  async function handleSavePinAppearance() {
+  function persistPinAppearance(
+    nextHalo: string | null,
+    nextFuzz: string | null,
+    immediate = false,
+  ) {
+    if (pinSaveTimerRef.current !== null) {
+      window.clearTimeout(pinSaveTimerRef.current);
+      pinSaveTimerRef.current = null;
+    }
     setPinError(null);
-    setPinSaved(null);
-    setPinBusy(true);
-    try {
-      const next = await withMinDelay(
-        apiUpdateProfile(session.accessToken, {
-          username: session.user.username,
-          email: session.user.email,
-          avatarUrl: session.user.avatarUrl ?? null,
-          haloColor,
-          fuzzCircleColor,
-        }),
-      );
-      saveSession(next);
-      onSessionUpdated(next);
-      setPinSaved('Map pin colors saved');
-    } catch (err) {
-      setPinError(err instanceof Error ? err.message : 'Failed to save map pin colors');
-    } finally {
-      setPinBusy(false);
+    const run = () => {
+      const seq = ++pinRequestSeqRef.current;
+      void apiUpdateProfile(session.accessToken, {
+        username: session.user.username,
+        email: session.user.email,
+        avatarUrl: session.user.avatarUrl ?? null,
+        haloColor: nextHalo,
+        fuzzCircleColor: nextFuzz,
+      })
+        .then((next) => {
+          if (seq !== pinRequestSeqRef.current) return;
+          saveSession(next);
+          onSessionUpdated(next);
+        })
+        .catch((err) => {
+          if (seq !== pinRequestSeqRef.current) return;
+          setPinError(err instanceof Error ? err.message : 'Failed to save map pin colors');
+        });
+    };
+    if (immediate) {
+      run();
+    } else {
+      pinSaveTimerRef.current = window.setTimeout(() => {
+        pinSaveTimerRef.current = null;
+        run();
+      }, 250);
     }
   }
 
@@ -1078,7 +1095,10 @@ export function CustomizeAppearanceModal({
                       {haloColor && (
                         <button
                           type="button"
-                          onClick={() => setHaloColor(null)}
+                          onClick={() => {
+                            setHaloColor(null);
+                            persistPinAppearance(null, fuzzCircleColor, true);
+                          }}
                           className="text-[10px] text-zinc-500 underline hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                         >
                           Reset
@@ -1093,7 +1113,10 @@ export function CustomizeAppearanceModal({
                             key={`pin-halo-${preset.hex}`}
                             type="button"
                             title={preset.label}
-                            onClick={() => setHaloColor(preset.hex)}
+                            onClick={() => {
+                              setHaloColor(preset.hex);
+                              persistPinAppearance(preset.hex, fuzzCircleColor, true);
+                            }}
                             className={`h-6 w-6 rounded-full border-2 transition ${
                               selected
                                 ? 'scale-110 border-zinc-950 ring-2 ring-zinc-900/20 dark:border-zinc-100 dark:ring-zinc-100/25'
@@ -1108,7 +1131,11 @@ export function CustomizeAppearanceModal({
                           type="color"
                           aria-label="Custom halo color"
                           value={isSafeHexColor(haloColor) ? haloColor : DEFAULT_EXACT_HALO_COLOR}
-                          onChange={(e) => setHaloColor(e.target.value.toLowerCase())}
+                          onChange={(e) => {
+                            const next = e.target.value.toLowerCase();
+                            setHaloColor(next);
+                            persistPinAppearance(next, fuzzCircleColor, false);
+                          }}
                           className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
                         />
                         Custom
@@ -1122,7 +1149,10 @@ export function CustomizeAppearanceModal({
                       {fuzzCircleColor && (
                         <button
                           type="button"
-                          onClick={() => setFuzzCircleColor(null)}
+                          onClick={() => {
+                            setFuzzCircleColor(null);
+                            persistPinAppearance(haloColor, null, true);
+                          }}
                           className="text-[10px] text-zinc-500 underline hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                         >
                           Reset
@@ -1137,7 +1167,10 @@ export function CustomizeAppearanceModal({
                             key={`pin-fuzz-${preset.hex}`}
                             type="button"
                             title={preset.label}
-                            onClick={() => setFuzzCircleColor(preset.hex)}
+                            onClick={() => {
+                              setFuzzCircleColor(preset.hex);
+                              persistPinAppearance(haloColor, preset.hex, true);
+                            }}
                             className={`h-6 w-6 rounded-full border-2 transition ${
                               selected
                                 ? 'scale-110 border-zinc-950 ring-2 ring-zinc-900/20 dark:border-zinc-100 dark:ring-zinc-100/25'
@@ -1156,7 +1189,11 @@ export function CustomizeAppearanceModal({
                               ? fuzzCircleColor
                               : DEFAULT_FUZZ_CIRCLE_COLOR
                           }
-                          onChange={(e) => setFuzzCircleColor(e.target.value.toLowerCase())}
+                          onChange={(e) => {
+                            const next = e.target.value.toLowerCase();
+                            setFuzzCircleColor(next);
+                            persistPinAppearance(haloColor, next, false);
+                          }}
                           className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
                         />
                         Custom
@@ -1167,22 +1204,6 @@ export function CustomizeAppearanceModal({
                   {pinError && (
                     <p className="text-[11px] text-rose-600 dark:text-rose-400">{pinError}</p>
                   )}
-                  {pinSaved && (
-                    <p className="flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                      <Check className="h-3 w-3" />
-                      {pinSaved}
-                    </p>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={pinBusy}
-                    onClick={() => void handleSavePinAppearance()}
-                    className="lo-press flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-950 py-1.5 text-[11px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
-                  >
-                    {pinBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-                    <span>{pinBusy ? 'Saving Pin Colors...' : 'Save Pin Colors'}</span>
-                  </button>
                 </div>
               )}
             </div>

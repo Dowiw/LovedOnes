@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, useColorScheme, View } from 'react-native';
+import { useFonts } from 'expo-font';
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+} from '@expo-google-fonts/plus-jakarta-sans';
+import {
+  JetBrainsMono_400Regular,
+  JetBrainsMono_500Medium,
+  JetBrainsMono_600SemiBold,
+} from '@expo-google-fonts/jetbrains-mono';
 import { StatusBar } from 'expo-status-bar';
 import './src/services/backgroundLocation';
 import { MobileMapScreen } from './src/screens/MobileMapScreen';
@@ -102,6 +114,15 @@ function AppRootContent({
 }
 
 export default function App() {
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    JetBrainsMono_400Regular,
+    JetBrainsMono_500Medium,
+    JetBrainsMono_600SemiBold,
+  });
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<MobileStoredConfig | null>(null);
   const [themePreference, setThemePreference] = useState<MobileMapThemePreference>('system');
@@ -145,7 +166,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AppRootContent
-        loading={loading}
+        loading={loading || (!fontsLoaded && !fontError)}
         config={config}
         themePreference={themePreference}
         pendingInviteUrl={pendingInviteUrl}

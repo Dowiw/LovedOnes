@@ -1203,7 +1203,7 @@ export default function AdminDashboardPage() {
                       {updateStatus.branch ?? 'HEAD'}@{updateStatus.currentCommit}
                     </span>
                     {updateStatus.currentCommitMessage
-                      ? ` — ${updateStatus.currentCommitMessage}`
+                      ? ` · ${updateStatus.currentCommitMessage}`
                       : ''}
                   </>
                 ) : updateStatus?.disabledReason ? (
@@ -1444,7 +1444,7 @@ export default function AdminDashboardPage() {
             <div className="mt-3 flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-700 dark:text-zinc-300" />
               <span>
-                Updated containers are swapping cleanly — reconnecting automatically in a few
+                Updated containers are swapping cleanly. Reconnecting automatically in a few
                 seconds...
               </span>
             </div>

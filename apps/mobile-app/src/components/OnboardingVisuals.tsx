@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ArrowLeft } from 'lucide-react-native';
 import type { OnboardingPalette } from '../services/onboardingTheme';
 
 interface BackArrowButtonProps {
@@ -15,7 +16,7 @@ interface BackArrowButtonProps {
 }
 
 /**
- * Minimalist geometric arrow-only back button (no text label).
+ * Minimalist arrow-only back button using Lucide ArrowLeft.
  */
 export function BackArrowButton({
   palette,
@@ -26,18 +27,15 @@ export function BackArrowButton({
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      activeOpacity={0.72}
+      activeOpacity={0.68}
       hitSlop={10}
       style={[
         styles.arrowBtn,
-        { backgroundColor: palette.surface, borderColor: palette.border },
+        { backgroundColor: 'transparent', borderColor: 'transparent' },
       ]}
       onPress={onPress}
     >
-      <View style={styles.arrowGlyph}>
-        <View style={[styles.arrowHead, { borderColor: palette.ink }]} />
-        <View style={[styles.arrowShaft, { backgroundColor: palette.ink }]} />
-      </View>
+      <ArrowLeft size={22} color={palette.ink} strokeWidth={2} />
     </TouchableOpacity>
   );
 }
