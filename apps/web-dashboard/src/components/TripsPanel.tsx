@@ -63,6 +63,10 @@ export interface TripsPanelProps {
   moments: LocationVideoSnippet[];
   initialPlace?: GroupPlace | null;
   onClearInitialPlace?: () => void;
+  pickedStopCoords?: { latitude: number; longitude: number; nonce: number } | null;
+  resumeEditorNonce?: number;
+  onStartPickStop?: () => void;
+  onClearPickedStop?: () => void;
   onReplayTrip: (trip: TripDetail) => void;
   onOpenLightbox?: (img: { url: string; alt: string; filename?: string }) => void;
   onOpenMoment?: (snippet: LocationVideoSnippet) => void;
@@ -126,6 +130,10 @@ export function TripsPanel({
   moments,
   initialPlace,
   onClearInitialPlace,
+  pickedStopCoords,
+  resumeEditorNonce = 0,
+  onStartPickStop,
+  onClearPickedStop,
   onReplayTrip,
   onOpenLightbox,
   onOpenMoment,
@@ -234,6 +242,28 @@ export function TripsPanel({
       onClearInitialPlace?.();
     }
   }, [initialPlace, isSpectator, openNewTripEditor, onClearInitialPlace]);
+
+  useEffect(() => {
+    if (!pickedStopCoords) return;
+    setFormStops((prev) => [
+      ...prev,
+      {
+        label: `Stop ${prev.length + 1}`,
+        latitude: Number(pickedStopCoords.latitude.toFixed(6)),
+        longitude: Number(pickedStopCoords.longitude.toFixed(6)),
+        sortOrder: prev.length,
+      },
+    ]);
+    setFormError(null);
+    setEditorOpen(true);
+    onClearPickedStop?.();
+  }, [pickedStopCoords, onClearPickedStop]);
+
+  useEffect(() => {
+    if (resumeEditorNonce > 0) {
+      setEditorOpen(true);
+    }
+  }, [resumeEditorNonce]);
 
   function openEditTripEditor(detail: TripDetail) {
     setEditingTrip(detail);
@@ -1094,9 +1124,24 @@ export function TripsPanel({
 
                   {/* Stops picker */}
                   <div className="space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
-                    <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-                      Stops ({formStops.length})
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                        Stops ({formStops.length})
+                      </span>
+                      {onStartPickStop && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditorOpen(false);
+                            onStartPickStop();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[10px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        >
+                          <MapPin className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          Pick on map
+                        </button>
+                      )}
+                    </div>
                     {places.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {places.map((p) => {
@@ -1159,21 +1204,40 @@ export function TripsPanel({
                     </div>
 
                     {formStops.length > 0 && (
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         {formStops.map((s, idx) => (
                           <div
-                            key={`${s.label}-${idx}`}
-                            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] dark:bg-zinc-900"
+                            key={`${idx}-${s.latitude}-${s.longitude}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2 py-1.5 text-[11px] dark:bg-zinc-900"
                           >
-                            <span className="truncate">
-                              {idx + 1}. {s.label}
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[9px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
+                              {idx + 1}
+                            </span>
+                            <input
+                              type="text"
+                              value={s.label}
+                              maxLength={120}
+                              onChange={(e) => {
+                                const nextLabel = e.target.value;
+                                setFormStops((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, label: nextLabel } : item,
+                                  ),
+                                );
+                              }}
+                              aria-label={`Stop ${idx + 1} name`}
+                              className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 text-[11px] font-medium text-zinc-900 focus:border-zinc-300 focus:bg-white focus:outline-none dark:text-zinc-100 dark:focus:border-zinc-700 dark:focus:bg-zinc-950"
+                            />
+                            <span className="hidden shrink-0 font-mono text-[9px] text-zinc-400 sm:inline">
+                              {s.latitude.toFixed(4)}, {s.longitude.toFixed(4)}
                             </span>
                             <button
                               type="button"
                               onClick={() =>
                                 setFormStops((prev) => prev.filter((_, i) => i !== idx))
                               }
-                              className="text-rose-500 hover:text-rose-600"
+                              aria-label={`Remove stop ${s.label}`}
+                              className="shrink-0 text-rose-500 hover:text-rose-600"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>

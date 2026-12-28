@@ -320,6 +320,13 @@ export default function HomePage() {
   const [trailsSubTab, setTrailsSubTab] = useState<'trails' | 'trips'>('trails');
   const [planTripSeedPlace, setPlanTripSeedPlace] = useState<GroupPlace | null>(null);
   const [activeReplayTrip, setActiveReplayTrip] = useState<TripDetail | null>(null);
+  const [pickingTripStop, setPickingTripStop] = useState(false);
+  const [pickedTripStopCoords, setPickedTripStopCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    nonce: number;
+  } | null>(null);
+  const [resumeTripEditorNonce, setResumeTripEditorNonce] = useState(0);
 
   const [webVersionInfo, setWebVersionInfo] = useState<AppVersionInfo | null>(null);
   const [dismissedWebUpdateVersion, setDismissedWebUpdateVersion] = useState<string | null>(null);
@@ -2181,6 +2188,7 @@ export default function HomePage() {
       setTimelapseFocusMode(false);
       setTimelapseFrame(null);
       setActiveReplayTrip(null);
+      setPickingTripStop(false);
       setTrailsLoading(false);
       return;
     }
@@ -3493,7 +3501,7 @@ export default function HomePage() {
         resetNorthNonce={resetNorthNonce}
         draftPlace={draftPlace}
         pickingPlace={isPickingPlace}
-        pickingVideoCoords={pickingVideoCoords}
+        pickingVideoCoords={pickingVideoCoords || pickingTripStop}
         activeGroupId={activeGroup?.id ?? null}
         locationVideos={mapViewMode === 'trails' ? trailsMoments : locationVideos}
         activeMomentSnippetId={activeMomentSnippet?.id ?? null}
@@ -3519,6 +3527,11 @@ export default function HomePage() {
         onBearingChange={setMapBearing}
         onViewportChange={handleMapViewportChange}
         onMapSelectCoords={(lat, lon) => {
+          if (pickingTripStop) {
+            setPickedTripStopCoords({ latitude: lat, longitude: lon, nonce: Date.now() });
+            setPickingTripStop(false);
+            return;
+          }
           if (pickingVideoCoords) {
             setPickedVideoCoords({ latitude: lat, longitude: lon });
             setPickingVideoCoords(false);
@@ -3530,6 +3543,25 @@ export default function HomePage() {
           setPlaceLon(String(lon));
         }}
       />
+
+      {pickingTripStop && (
+        <div className="pointer-events-none fixed left-1/2 top-[calc(4.5rem+var(--lo-safe-top,0px))] z-30 -translate-x-1/2">
+          <div className="lo-float-in pointer-events-auto flex items-center gap-2 rounded-full border border-zinc-200/90 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-zinc-900 shadow-lg backdrop-blur-xl dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-100">
+            <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Click map to add a trip stop</span>
+            <button
+              type="button"
+              onClick={() => {
+                setPickingTripStop(false);
+                setResumeTripEditorNonce((n) => n + 1);
+              }}
+              className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {pickingVideoCoords && (
         <div className="pointer-events-none fixed left-1/2 top-[calc(4.5rem+var(--lo-safe-top,0px))] z-30 -translate-x-1/2">
@@ -5363,7 +5395,7 @@ export default function HomePage() {
           return (
             <div
               className={`pointer-events-none fixed left-[calc(0.75rem+var(--lo-safe-left,0px))] top-[calc(4.1rem+var(--lo-safe-top,0px))] z-20 flex flex-col items-start gap-2 sm:left-[calc(1rem+var(--lo-safe-left,0px))] sm:top-[calc(4.5rem+var(--lo-safe-top,0px))] ${
-                menuOpen || groupPopoverOpen ? 'opacity-0 [&_*]:!pointer-events-none' : ''
+                menuOpen || groupPopoverOpen || pickingTripStop ? 'opacity-0 [&_*]:!pointer-events-none' : ''
               }`}
             >
               {trailsSubTabSwitcher}
@@ -5378,6 +5410,10 @@ export default function HomePage() {
                   moments={trailsMoments.length > 0 ? trailsMoments : locationVideos}
                   initialPlace={planTripSeedPlace}
                   onClearInitialPlace={() => setPlanTripSeedPlace(null)}
+                  pickedStopCoords={pickedTripStopCoords}
+                  resumeEditorNonce={resumeTripEditorNonce}
+                  onStartPickStop={() => setPickingTripStop(true)}
+                  onClearPickedStop={() => setPickedTripStopCoords(null)}
                   onReplayTrip={(trip) => {
                     setActiveReplayTrip(trip);
                     const startDay = trip.startAt.slice(0, 10);
