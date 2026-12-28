@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   Camera,
@@ -997,308 +998,352 @@ export function TripsPanel({
         )}
       </div>
 
-      {/* Create / Edit Trip Modal */}
-      {editorOpen && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
-            <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3 dark:border-zinc-800">
-              <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                {editingTrip ? 'Edit Trip' : 'Plan a Trip'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditorOpen(false)}
-                className="rounded-lg p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleSaveTrip(e)} className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
-              {formError && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-300">
-                  {formError}
-                </div>
-              )}
-              <label className="block space-y-1">
-                <span className="font-medium text-zinc-700 dark:text-zinc-300">Trip Title</span>
-                <input
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="Weekend in Lisbon"
-                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="font-medium text-zinc-700 dark:text-zinc-300">Description (optional)</span>
-                <textarea
-                  rows={2}
-                  maxLength={1000}
-                  value={formDescription}
-                  onChange={(e) => setFormDescription(e.target.value)}
-                  placeholder="Notes, meetup info, or itinerary highlights"
-                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                />
-              </label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="block space-y-1">
-                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Starts</span>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={formStart}
-                    onChange={(e) => setFormStart(e.target.value)}
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Ends</span>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={formEnd}
-                    onChange={(e) => setFormEnd(e.target.value)}
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                  />
-                </label>
-              </div>
-
-              {!editingTrip && (
-                <label className="flex items-center gap-2 text-[11px] text-zinc-700 dark:text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={formAutoSave}
-                    onChange={(e) => setFormAutoSave(e.target.checked)}
-                    className="rounded border-zinc-300 dark:border-zinc-700"
-                  />
-                  Auto-save my new Moments and chat media during this trip
-                </label>
-              )}
-
-              {/* Stops picker */}
-              <div className="space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
-                <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-                  Stops ({formStops.length})
-                </span>
-                {places.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {places.map((p) => {
-                      const added = formStops.some((s) => s.placeId === p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          disabled={added}
-                          onClick={() => addPlaceStop(p)}
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium transition ${
-                            added
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
-                          }`}
-                        >
-                          {added ? <Check className="h-2.5 w-2.5" /> : <Plus className="h-2.5 w-2.5" />}
-                          {p.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Custom stop"
-                    value={customStopLabel}
-                    onChange={(e) => setCustomStopLabel(e.target.value)}
-                    className="col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-zinc-700 dark:bg-zinc-900"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="Lat"
-                    value={customStopLat}
-                    onChange={(e) => setCustomStopLat(e.target.value)}
-                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 font-mono text-[11px] dark:border-zinc-700 dark:bg-zinc-900"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="Lon"
-                    value={customStopLon}
-                    onChange={(e) => setCustomStopLon(e.target.value)}
-                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 font-mono text-[11px] dark:border-zinc-700 dark:bg-zinc-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={addCustomStop}
-                    className="rounded-lg border border-zinc-200 bg-zinc-100 px-2 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-                  >
-                    Add Stop
-                  </button>
-                </div>
-
-                {formStops.length > 0 && (
-                  <div className="space-y-1">
-                    {formStops.map((s, idx) => (
-                      <div
-                        key={`${s.label}-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] dark:bg-zinc-900"
-                      >
-                        <span className="truncate">
-                          {idx + 1}. {s.label}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setFormStops((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-rose-500 hover:text-rose-600"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
+      {/* Create / Edit Trip Modal (portaled to document.body so backdrop-blur/overflow-hidden never traps fixed positioning) */}
+      {editorOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setEditorOpen(false);
+            }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          >
+            <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
+              <div className="flex shrink-0 items-center justify-between border-b border-zinc-100 px-4 py-3 dark:border-zinc-800">
+                <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                  {editingTrip ? 'Edit Trip' : 'Plan a Trip'}
+                </h3>
                 <button
                   type="button"
                   onClick={() => setEditorOpen(false)}
-                  className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                  aria-label="Close trip editor"
+                  className="rounded-lg p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={busyAction === 'save-trip'}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
-                >
-                  {busyAction === 'save-trip' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {editingTrip ? 'Save Changes' : 'Create Trip'}
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Save to Trip Media Picker Modal */}
-      {pickerOpen && tripDetail && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
-            <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3 dark:border-zinc-800">
-              <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                Save to {tripDetail.title}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                className="rounded-lg p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+              <form
+                onSubmit={(e) => void handleSaveTrip(e)}
+                className="flex min-h-0 flex-1 flex-col text-xs"
               >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
-              {pickerLoading ? (
-                <div className="flex items-center justify-center gap-2 py-8 text-zinc-500">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading group media...
-                </div>
-              ) : (
-                <>
-                  <section className="space-y-2">
-                    <h4 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                      <Camera className="h-3.5 w-3.5" />
-                      Moments ({moments.length})
-                    </h4>
-                    {moments.length === 0 ? (
-                      <p className="text-[11px] text-zinc-400">No Moments in this group yet.</p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {moments.map((m) => {
-                          const pinned = pinnedMomentIds.has(m.id);
-                          return (
-                            <div
-                              key={m.id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900"
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                                  {m.caption || `Moment by ${m.username}`}
-                                </div>
-                                <div className="font-mono text-[10px] text-zinc-500">
-                                  {m.username} · {formatBytes(m.byteSize)}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={pinned || busyAction === `pin-${m.id}`}
-                                onClick={() => void handlePinAsset('location_video', m.id)}
-                                className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
-                                  pinned
-                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                    : 'bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950'
-                                }`}
-                              >
-                                {pinned ? 'Saved' : busyAction === `pin-${m.id}` ? 'Saving...' : 'Save'}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
+                <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                  {formError && (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-300">
+                      {formError}
+                    </div>
+                  )}
+                  <label className="block space-y-1">
+                    <span className="font-medium text-zinc-700 dark:text-zinc-300">Trip Title</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={formTitle}
+                      onChange={(e) => setFormTitle(e.target.value)}
+                      placeholder="Weekend in Lisbon"
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                      Description (optional)
+                    </span>
+                    <textarea
+                      rows={2}
+                      maxLength={1000}
+                      value={formDescription}
+                      onChange={(e) => setFormDescription(e.target.value)}
+                      placeholder="Notes, meetup info, or itinerary highlights"
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                    />
+                  </label>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label className="block space-y-1">
+                      <span className="font-medium text-zinc-700 dark:text-zinc-300">Starts</span>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={formStart}
+                        onChange={(e) => setFormStart(e.target.value)}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium text-zinc-700 dark:text-zinc-300">Ends</span>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={formEnd}
+                        onChange={(e) => setFormEnd(e.target.value)}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                  </div>
 
-                  <section className="space-y-2">
-                    <h4 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                      <Paperclip className="h-3.5 w-3.5" />
-                      Chat Attachments ({attachments.length})
-                    </h4>
-                    {attachments.length === 0 ? (
-                      <p className="text-[11px] text-zinc-400">No chat media in this group yet.</p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {attachments.map((att) => {
-                          const pinned = pinnedAttachmentIds.has(att.id);
+                  {!editingTrip && (
+                    <label className="flex items-center gap-2 text-[11px] text-zinc-700 dark:text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={formAutoSave}
+                        onChange={(e) => setFormAutoSave(e.target.checked)}
+                        className="rounded border-zinc-300 dark:border-zinc-700"
+                      />
+                      Auto-save my new Moments and chat media during this trip
+                    </label>
+                  )}
+
+                  {/* Stops picker */}
+                  <div className="space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+                    <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                      Stops ({formStops.length})
+                    </span>
+                    {places.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {places.map((p) => {
+                          const added = formStops.some((s) => s.placeId === p.id);
                           return (
-                            <div
-                              key={att.id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900"
+                            <button
+                              key={p.id}
+                              type="button"
+                              disabled={added}
+                              onClick={() => addPlaceStop(p)}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium transition ${
+                                added
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
+                              }`}
                             >
-                              <div className="min-w-0">
-                                <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                                  {att.originalFilename}
-                                </div>
-                                <div className="font-mono text-[10px] text-zinc-500">
-                                  {att.kind} · {formatBytes(att.byteSize)}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={pinned || busyAction === `pin-${att.id}`}
-                                onClick={() => void handlePinAsset('chat_attachment', att.id)}
-                                className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
-                                  pinned
-                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                    : 'bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950'
-                                }`}
-                              >
-                                {pinned ? 'Saved' : busyAction === `pin-${att.id}` ? 'Saving...' : 'Save'}
-                              </button>
-                            </div>
+                              {added ? (
+                                <Check className="h-2.5 w-2.5" />
+                              ) : (
+                                <Plus className="h-2.5 w-2.5" />
+                              )}
+                              {p.name}
+                            </button>
                           );
                         })}
                       </div>
                     )}
-                  </section>
-                </>
-              )}
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Custom stop"
+                        value={customStopLabel}
+                        onChange={(e) => setCustomStopLabel(e.target.value)}
+                        className="col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-zinc-700 dark:bg-zinc-900"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="Lat"
+                        value={customStopLat}
+                        onChange={(e) => setCustomStopLat(e.target.value)}
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 font-mono text-[11px] dark:border-zinc-700 dark:bg-zinc-900"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="Lon"
+                        value={customStopLon}
+                        onChange={(e) => setCustomStopLon(e.target.value)}
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 font-mono text-[11px] dark:border-zinc-700 dark:bg-zinc-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={addCustomStop}
+                        className="rounded-lg border border-zinc-200 bg-zinc-100 px-2 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                      >
+                        Add Stop
+                      </button>
+                    </div>
+
+                    {formStops.length > 0 && (
+                      <div className="space-y-1">
+                        {formStops.map((s, idx) => (
+                          <div
+                            key={`${s.label}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] dark:bg-zinc-900"
+                          >
+                            <span className="truncate">
+                              {idx + 1}. {s.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormStops((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="text-rose-500 hover:text-rose-600"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 justify-end gap-2 border-t border-zinc-100 px-4 py-3 dark:border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() => setEditorOpen(false)}
+                    className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busyAction === 'save-trip'}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
+                  >
+                    {busyAction === 'save-trip' && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {editingTrip ? 'Save Changes' : 'Create Trip'}
+                  </button>
+                </div>
+              </form>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
+
+      {/* Save to Trip Media Picker Modal (portaled to document.body) */}
+      {pickerOpen &&
+        tripDetail &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPickerOpen(false);
+            }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          >
+            <div className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
+              <div className="flex shrink-0 items-center justify-between border-b border-zinc-100 px-4 py-3 dark:border-zinc-800">
+                <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                  Save to {tripDetail.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  aria-label="Close media picker"
+                  className="rounded-lg p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+                {pickerLoading ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-zinc-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading group media...
+                  </div>
+                ) : (
+                  <>
+                    <section className="space-y-2">
+                      <h4 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                        <Camera className="h-3.5 w-3.5" />
+                        Moments ({moments.length})
+                      </h4>
+                      {moments.length === 0 ? (
+                        <p className="text-[11px] text-zinc-400">No Moments in this group yet.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {moments.map((m) => {
+                            const pinned = pinnedMomentIds.has(m.id);
+                            return (
+                              <div
+                                key={m.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                                    {m.caption || `Moment by ${m.username}`}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-zinc-500">
+                                    {m.username} · {formatBytes(m.byteSize)}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={pinned || busyAction === `pin-${m.id}`}
+                                  onClick={() => void handlePinAsset('location_video', m.id)}
+                                  className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
+                                    pinned
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : 'bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950'
+                                  }`}
+                                >
+                                  {pinned
+                                    ? 'Saved'
+                                    : busyAction === `pin-${m.id}`
+                                      ? 'Saving...'
+                                      : 'Save'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="space-y-2">
+                      <h4 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                        <Paperclip className="h-3.5 w-3.5" />
+                        Chat Attachments ({attachments.length})
+                      </h4>
+                      {attachments.length === 0 ? (
+                        <p className="text-[11px] text-zinc-400">
+                          No chat media in this group yet.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {attachments.map((att) => {
+                            const pinned = pinnedAttachmentIds.has(att.id);
+                            return (
+                              <div
+                                key={att.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                                    {att.originalFilename}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-zinc-500">
+                                    {att.kind} · {formatBytes(att.byteSize)}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={pinned || busyAction === `pin-${att.id}`}
+                                  onClick={() => void handlePinAsset('chat_attachment', att.id)}
+                                  className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
+                                    pinned
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : 'bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950'
+                                  }`}
+                                >
+                                  {pinned
+                                    ? 'Saved'
+                                    : busyAction === `pin-${att.id}`
+                                      ? 'Saving...'
+                                      : 'Save'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
