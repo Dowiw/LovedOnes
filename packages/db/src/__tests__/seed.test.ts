@@ -327,6 +327,12 @@ describe('seed-core unit tests', () => {
       q.sql.includes('DELETE FROM groups WHERE id = ANY($1::uuid[])'),
     );
     expect(resetGroupDelete?.params[0]).toContain(DEMO_GROUP_IDS.global);
+    const resetTripDelete = queries.find((q) =>
+      q.sql.includes('DELETE FROM trips WHERE id = ANY($1::uuid[])'),
+    );
+    expect(resetTripDelete).toBeDefined();
+    expect(summary.counts.trips).toBe(3);
+    expect(outputText).toContain('3 Trips');
     const userUpserts = queries.filter((q) => q.sql.includes('INSERT INTO users'));
     expect(userUpserts.every((q) => q.params[0] !== existingAdmin.id)).toBe(true);
 
