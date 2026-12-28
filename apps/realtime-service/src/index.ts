@@ -23,11 +23,14 @@ import {
 } from '@loved-ones/db';
 import {
   AccountRemovedEventSchema,
+  computeOverlandBatteryConfig,
   DEFAULT_MAX_ATTACHMENT_BYTES,
   DEFAULT_MAX_VIDEO_SNIPPET_BYTES,
+  extractOverlandBatteryState,
   JwtUserPayload,
   MemberPrivacyUpdatedSchema,
   MemberProfileUpdatedSchema,
+  type OverlandBatteryTier,
   parseHttpByteRange,
   ResourceLimitsSettings,
   stripImageExifMetadata,
@@ -924,6 +927,10 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     },
   );
 
+  const overlandBatteryFallback = new Map<string, OverlandBatteryTier>();
+  const overlandBatteryGuardEnabled = process.env.OVERLAND_BATTERY_GUARD !== 'false';
+  const OVERLAND_BATTERY_TIER_PREFIX = 'overland:battery_tier:';
+
   app.post(
     '/api/realtime/overland',
     { preHandler: [requireIngestionAuth] },
@@ -931,6 +938,50 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       const user = request.authUser!;
       const { inserted, result } = await realtime.ingestOverland(user, request.body);
       request.telemetryEventWeight = Math.max(1, inserted);
+
+      let configSet: ReturnType<typeof computeOverlandBatteryConfig>['set'];
+      if (overlandBatteryGuardEnabled) {
+        const { batteryLevel, batteryState } = extractOverlandBatteryState(request.body);
+        if (batteryLevel !== null || batteryState === 'charging' || batteryState === 'full') {
+          let previousTier: OverlandBatteryTier = overlandBatteryFallback.get(user.id) ?? 'normal';
+          try {
+            const cached = await redis.get(`${OVERLAND_BATTERY_TIER_PREFIX}${user.id}`);
+            if (cached === 'normal' || cached === 'low' || cached === 'critical') {
+              previousTier = cached;
+            }
+          } catch {
+            // Fall back to in-memory tier map if Redis is transiently unavailable
+          }
+          const decision = computeOverlandBatteryConfig({
+            batteryLevel,
+            batteryState,
+            previousTier,
+          });
+          if (decision.set) {
+            configSet = decision.set;
+            overlandBatteryFallback.set(user.id, decision.nextTier);
+            void redis
+              .set(`${OVERLAND_BATTERY_TIER_PREFIX}${user.id}`, decision.nextTier, 'EX', 7 * 86_400)
+              .catch(() => {});
+            loggerHandle.logger.info(
+              {
+                action: 'location.overland_battery_config',
+                userId: user.id,
+                username: user.username,
+                previousTier,
+                nextTier: decision.nextTier,
+                batteryLevel,
+                batteryState,
+                sendInterval: configSet.send_interval,
+                desiredAccuracy: configSet.main?.desired_accuracy,
+                trackingMode: configSet.main?.tracking_mode,
+              },
+              `Sent Overland battery-saver config (${previousTier} -> ${decision.nextTier}) for ${user.username}`,
+            );
+          }
+        }
+      }
+
       loggerHandle.logger.info(
         {
           action: 'location.ingested_overland',
@@ -941,7 +992,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         },
         `${user.username} (${user.email}) shared ${inserted} location point(s) via Overland`,
       );
-      return { result, inserted };
+      return configSet ? { result, inserted, set: configSet } : { result, inserted };
     },
   );
 
