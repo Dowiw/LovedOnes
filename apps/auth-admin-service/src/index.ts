@@ -28,15 +28,22 @@ import {
   setServerSetting,
 } from '@loved-ones/db';
 import {
+  type AdminTrackerTokenItem,
+  AdminPushOverlandPresetSchema,
+  armOverlandPendingSet,
   DEFAULT_APP_VERSION,
   evaluateClientVersion,
+  getOverlandStatusView,
   isSafeLoginBackgroundUrl,
+  loadOverlandUserState,
   MOBILE_DEFAULT_DOWNLOAD_URL,
+  saveOverlandUserState,
   type DevAccountSummary,
   type DevShareLinkSummary,
   UpdateFeaturePoliciesSchema,
   UpdateLoginAppearanceSchema,
   UpdateLogRetentionSchema,
+  UpdateOverlandSettingsSchema,
   UpdateResourceLimitsSchema,
 } from '@loved-ones/shared';
 import {
@@ -69,6 +76,7 @@ import {
   REMOVED_USER_PREFIX,
   saveResourceLimitsSettings,
   startServiceHeartbeat,
+  TRACKER_JTI_USER_PREFIX,
 } from '@loved-ones/shared/telemetry';
 import {
   PostgresAuthGroupStore,
@@ -935,13 +943,17 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
     '/api/auth/tracker-token',
     { preHandler: [requireAuth] },
     async (request: AuthenticatedRequest) => {
+      const userId = request.authUser!.id;
       const [status, policies] = await Promise.all([
-        authGroup.getTrackerTokenStatus(request.authUser!.id),
+        authGroup.getTrackerTokenStatus(userId),
         getFeaturePolicies(pool),
       ]);
+      const overland = await getOverlandStatusView(redis, userId, status.jti);
       return {
-        ...status,
+        active: status.active,
+        ttlSeconds: status.ttlSeconds,
         enabled: policies.trackerTokensEnabled,
+        overland,
       };
     },
   );
@@ -960,6 +972,24 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         request.body,
         request.headers.origin,
       );
+      const status = await authGroup.getTrackerTokenStatus(actor.id);
+      const existingState = await loadOverlandUserState(redis, actor.id);
+      const nextState = {
+        ...existingState,
+        savedPreset: 'balanced' as const,
+        batterySaverActive: false,
+      };
+      await saveOverlandUserState(redis, actor.id, nextState);
+      if (status.jti) {
+        await armOverlandPendingSet(redis, {
+          jti: status.jti,
+          preset: 'balanced',
+          reason: 'initial_default',
+          ttlSeconds: status.ttlSeconds || created.expiresInDays * 86_400,
+          queuedByUserId: actor.id,
+        });
+      }
+      const overland = await getOverlandStatusView(redis, actor.id, status.jti);
       loggerHandle.logger.info(
         {
           action: 'tracker.token_created',
@@ -967,10 +997,74 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
           username: actor.username,
           email: actor.email,
           expiresInDays: created.expiresInDays,
+          armedPreset: 'balanced',
         },
-        `${actor.username} generated an HTTP tracker token (${created.expiresInDays}d TTL)`,
+        `${actor.username} generated an HTTP tracker token (${created.expiresInDays}d TTL, Balanced Overland preset armed)`,
       );
-      return reply.code(201).send(created);
+      return reply.code(201).send({ ...created, overland });
+    },
+  );
+
+  app.put(
+    '/api/auth/tracker-token/overland-settings',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const actor = request.authUser!;
+      const parsed = UpdateOverlandSettingsSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        throw new DomainError(400, 'Invalid Overland settings payload', parsed.error.flatten());
+      }
+      const status = await authGroup.getTrackerTokenStatus(actor.id);
+      const currentState = await loadOverlandUserState(redis, actor.id);
+      const nextPreset = parsed.data.preset ?? currentState.savedPreset;
+      const nextAuto = parsed.data.autoBatterySaver ?? currentState.autoBatterySaver;
+      const presetChanged = parsed.data.preset !== undefined;
+
+      await saveOverlandUserState(redis, actor.id, {
+        ...currentState,
+        savedPreset: nextPreset,
+        autoBatterySaver: nextAuto,
+        ...(presetChanged ? { batterySaverActive: false } : {}),
+      });
+
+      if (presetChanged && status.active && status.jti) {
+        await armOverlandPendingSet(redis, {
+          jti: status.jti,
+          preset: nextPreset,
+          reason: 'user_preset',
+          ttlSeconds: status.ttlSeconds,
+          queuedByUserId: actor.id,
+        });
+        loggerHandle.logger.info(
+          {
+            action: 'tracker.overland_preset_queued',
+            userId: actor.id,
+            username: actor.username,
+            preset: nextPreset,
+            reason: 'user_preset',
+            autoBatterySaver: nextAuto,
+          },
+          `${actor.username} queued Overland preset "${nextPreset}" for next check-in`,
+        );
+      } else {
+        loggerHandle.logger.info(
+          {
+            action: 'tracker.overland_settings_updated',
+            userId: actor.id,
+            username: actor.username,
+            preset: nextPreset,
+            autoBatterySaver: nextAuto,
+          },
+          `${actor.username} updated Overland auto battery saver (${nextAuto ? 'on' : 'off'})`,
+        );
+      }
+
+      const overland = await getOverlandStatusView(redis, actor.id, status.jti);
+      return {
+        active: status.active,
+        ttlSeconds: status.ttlSeconds,
+        overland,
+      };
     },
   );
 
@@ -980,6 +1074,11 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
     async (request: AuthenticatedRequest) => {
       const actor = request.authUser!;
       const res = await authGroup.revokeTrackerToken(actor.id);
+      const currentState = await loadOverlandUserState(redis, actor.id);
+      await saveOverlandUserState(redis, actor.id, {
+        ...currentState,
+        batterySaverActive: false,
+      });
       loggerHandle.logger.info(
         {
           action: 'tracker.token_revoked',
@@ -1659,6 +1758,153 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
         `${actor.username} updated Host Admin feature policies (shareLinks=${next.shareLinksEnabled ? 'on' : 'off'}, trackerTokens=${next.trackerTokensEnabled ? 'on' : 'off'}, tileDownload=${next.tileDownloadPolicy}, soundLibrary=${next.soundLibraryEnabled ? 'on' : 'off'})`,
       );
       return { policies: next };
+    },
+  );
+
+  app.get(
+    '/api/admin/tracker-tokens',
+    { preHandler: [requireHostAdmin] },
+    async () => {
+      const keys: string[] = [];
+      let cursor = '0';
+      do {
+        const [nextCursor, batch] = await redis.scan(
+          cursor,
+          'MATCH',
+          `${TRACKER_JTI_USER_PREFIX}*`,
+          'COUNT',
+          200,
+        );
+        cursor = nextCursor;
+        keys.push(...batch);
+      } while (cursor !== '0');
+
+      const entries: Array<{ userId: string; jti: string; ttlSeconds: number }> = [];
+      for (const key of keys) {
+        const userId = key.slice(TRACKER_JTI_USER_PREFIX.length);
+        const [jti, ttl] = await Promise.all([redis.get(key), redis.ttl(key)]);
+        if (jti && ttl > 0) {
+          entries.push({ userId, jti, ttlSeconds: ttl });
+        }
+      }
+
+      if (entries.length === 0) {
+        return { tokens: [] as AdminTrackerTokenItem[] };
+      }
+
+      const userIds = entries.map((e) => e.userId);
+      const usersRes = await pool.query<{ id: string; username: string; email: string }>(
+        'SELECT id, username, email FROM users WHERE id = ANY($1::uuid[])',
+        [userIds],
+      );
+      const userMap = new Map(usersRes.rows.map((u) => [u.id, u]));
+
+      const nowMs = Date.now();
+      const tokens: AdminTrackerTokenItem[] = [];
+      for (const entry of entries) {
+        const account = userMap.get(entry.userId);
+        if (!account) continue;
+        const overland = await getOverlandStatusView(redis, entry.userId, entry.jti);
+        tokens.push({
+          userId: account.id,
+          username: account.username,
+          email: account.email,
+          ttlSeconds: entry.ttlSeconds,
+          expiresAt: new Date(nowMs + entry.ttlSeconds * 1000).toISOString(),
+          overland,
+        });
+      }
+      tokens.sort((a, b) => a.username.localeCompare(b.username));
+      return { tokens };
+    },
+  );
+
+  app.delete(
+    '/api/admin/tracker-tokens/:userId',
+    { preHandler: [requireHostAdmin] },
+    async (request: AuthenticatedRequest) => {
+      const actor = request.authUser!;
+      const { userId } = request.params as { userId: string };
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+        throw new DomainError(400, 'Invalid userId');
+      }
+      await authGroup.revokeTrackerToken(userId);
+      const currentState = await loadOverlandUserState(redis, userId);
+      await saveOverlandUserState(redis, userId, {
+        ...currentState,
+        batterySaverActive: false,
+      });
+      const targetRes = await pool.query<{ username: string; email: string }>(
+        'SELECT username, email FROM users WHERE id = $1',
+        [userId],
+      );
+      const target = targetRes.rows[0];
+      loggerHandle.logger.info(
+        {
+          action: 'admin.tracker_token_revoked',
+          userId: actor.id,
+          username: actor.username,
+          targetUserId: userId,
+          targetUsername: target?.username ?? null,
+        },
+        `${actor.username} revoked tracker token for ${target?.username ?? userId}`,
+      );
+      return { revoked: true, userId };
+    },
+  );
+
+  app.post(
+    '/api/admin/tracker-tokens/:userId/overland-preset',
+    { preHandler: [requireHostAdmin] },
+    async (request: AuthenticatedRequest) => {
+      const actor = request.authUser!;
+      const { userId } = request.params as { userId: string };
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+        throw new DomainError(400, 'Invalid userId');
+      }
+      const parsed = AdminPushOverlandPresetSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        throw new DomainError(400, 'Invalid Overland preset payload', parsed.error.flatten());
+      }
+      const status = await authGroup.getTrackerTokenStatus(userId);
+      if (!status.active || !status.jti) {
+        throw new DomainError(404, 'No active tracker token found for this user');
+      }
+      const currentState = await loadOverlandUserState(redis, userId);
+      const nextAuto = parsed.data.autoBatterySaver ?? currentState.autoBatterySaver;
+      await saveOverlandUserState(redis, userId, {
+        ...currentState,
+        savedPreset: parsed.data.preset,
+        autoBatterySaver: nextAuto,
+        batterySaverActive: false,
+      });
+      await armOverlandPendingSet(redis, {
+        jti: status.jti,
+        preset: parsed.data.preset,
+        reason: 'admin_push',
+        ttlSeconds: status.ttlSeconds,
+        queuedByUserId: actor.id,
+      });
+      const overland = await getOverlandStatusView(redis, userId, status.jti);
+      const targetRes = await pool.query<{ username: string }>(
+        'SELECT username FROM users WHERE id = $1',
+        [userId],
+      );
+      const targetUsername = targetRes.rows[0]?.username ?? userId;
+      loggerHandle.logger.info(
+        {
+          action: 'admin.overland_preset_pushed',
+          userId: actor.id,
+          username: actor.username,
+          targetUserId: userId,
+          targetUsername,
+          preset: parsed.data.preset,
+          reason: 'admin_push',
+          autoBatterySaver: nextAuto,
+        },
+        `${actor.username} queued Overland preset "${parsed.data.preset}" for ${targetUsername}`,
+      );
+      return { queued: true, userId, overland };
     },
   );
 

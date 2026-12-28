@@ -53,6 +53,7 @@ import {
   AdminNoticesBanner,
   ResourceAllocationPanels,
 } from '@/components/AdminResourcePanels';
+import { AdminTrackerTokensPanel } from '@/components/AdminTrackerTokensPanel';
 import { LiveLogTerminal } from '@/components/LiveLogTerminal';
 import { LoadingInlineBadge, LoadingListSkeleton } from '@/components/LoadingSkeletons';
 import { NavBar } from '@/components/NavBar';
@@ -1150,6 +1151,8 @@ export default function AdminDashboardPage() {
             </div>
           )}
         </section>
+
+        <AdminTrackerTokensPanel accessToken={session.accessToken} />
 
         <section className="rounded-xl border border-zinc-200/80 bg-white/95 p-5 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
           <div className="flex flex-wrap items-start justify-between gap-4">

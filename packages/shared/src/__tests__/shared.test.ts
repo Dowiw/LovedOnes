@@ -49,8 +49,6 @@ import {
   LoginSchema,
   type MapRegion,
   normalizeCityBbox,
-  computeOverlandBatteryConfig,
-  extractOverlandBatteryState,
   normalizeOverlandToPoints,
   normalizeOwnTracksToPoints,
   normalizePrivacyMode,
@@ -1698,72 +1696,6 @@ describe('@loved-ones/shared', () => {
       activity: 'walking',
       batteryLevel: 54,
       recordedAt: '2026-12-28T10:15:00.000Z',
-    });
-
-    // Overland v1.4 server-response battery guard (hysteresis, safe keys, no lockouts)
-    expect(
-      extractOverlandBatteryState({
-        current: {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [13.4, 52.5] },
-          properties: { battery_level: 0.12, battery_state: 'unplugged' },
-        },
-        locations: [],
-      }),
-    ).toEqual({ batteryLevel: 12, batteryState: 'unplugged' });
-
-    // Healthy battery on first connect emits no config override
-    expect(
-      computeOverlandBatteryConfig({
-        batteryLevel: 80,
-        batteryState: 'unplugged',
-        previousTier: 'normal',
-      }),
-    ).toEqual({ nextTier: 'normal' });
-
-    // Dropping below 25% transitions to low-battery config
-    const toLow = computeOverlandBatteryConfig({
-      batteryLevel: 22,
-      batteryState: 'unplugged',
-      previousTier: 'normal',
-    });
-    expect(toLow.nextTier).toBe('low');
-    expect(toLow.set).toEqual({
-      send_interval: '5m',
-      main: { desired_accuracy: '100m', tracking_mode: 'standard', pause_automatically: true },
-    });
-
-    // Hysteresis keeps low until >= 30%
-    expect(
-      computeOverlandBatteryConfig({
-        batteryLevel: 27,
-        batteryState: 'unplugged',
-        previousTier: 'low',
-      }),
-    ).toEqual({ nextTier: 'low' });
-
-    // Dropping below 15% switches to significant location changes (never "off")
-    const toCritical = computeOverlandBatteryConfig({
-      batteryLevel: 10,
-      batteryState: 'unplugged',
-      previousTier: 'low',
-    });
-    expect(toCritical.nextTier).toBe('critical');
-    expect(toCritical.set).toEqual({
-      send_interval: '10m',
-      main: { desired_accuracy: '1km', tracking_mode: 'significant', pause_automatically: true },
-    });
-
-    // Plugging in recovers back to standard normal tracking
-    const toCharging = computeOverlandBatteryConfig({
-      batteryLevel: 12,
-      batteryState: 'charging',
-      previousTier: 'critical',
-    });
-    expect(toCharging.nextTier).toBe('normal');
-    expect(toCharging.set).toEqual({
-      send_interval: '1m',
-      main: { desired_accuracy: '10m', tracking_mode: 'standard', pause_automatically: true },
     });
 
     expect(

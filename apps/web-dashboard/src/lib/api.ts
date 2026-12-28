@@ -1,5 +1,7 @@
 import {
   resolveCachedVideoShareGroups,
+  type AdminPushOverlandPresetInput,
+  type AdminTrackerTokenItem,
   type AppVersionInfo,
   type CachedVideoShareGroupsPreference,
   type ChatMessage,
@@ -19,6 +21,7 @@ import {
   type MapRegion,
   type MatchedUserTrail,
   type MessageAttachment,
+  type OverlandStatusView,
   type PlaceTransitionEvent,
   type PrivacyMode,
   type PublicLocationShareSnapshot,
@@ -36,6 +39,7 @@ import {
   type TileDownloadRequestItem,
   type UpdateFeaturePoliciesInput,
   type UpdateLogRetentionInput,
+  type UpdateOverlandSettingsInput,
   type UpdateResourceLimitsInput,
 } from '@loved-ones/shared';
 
@@ -103,11 +107,15 @@ export interface TrackerTokenResponse {
   serverUrl: string;
   owntracksUrl: string;
   overlandUrl: string;
+  overlandSetupUrl: string;
+  overland?: OverlandStatusView;
 }
 
 export interface TrackerTokenStatusResponse {
   active: boolean;
   ttlSeconds: number;
+  enabled?: boolean;
+  overland?: OverlandStatusView;
 }
 
 const SESSION_STORAGE_KEY = 'lovedones_session_v1';
@@ -803,6 +811,60 @@ export async function apiRevokeTrackerToken(
     `${authBase}/api/auth/tracker-token`,
     accessToken,
     { method: 'DELETE' },
+  );
+}
+
+export async function apiUpdateOverlandSettings(
+  accessToken: string,
+  payload: UpdateOverlandSettingsInput,
+): Promise<{ active: boolean; ttlSeconds: number; overland: OverlandStatusView }> {
+  const { authBase } = getServiceBaseUrls();
+  return requestAuthedJson<{ active: boolean; ttlSeconds: number; overland: OverlandStatusView }>(
+    `${authBase}/api/auth/tracker-token/overland-settings`,
+    accessToken,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function apiAdminListTrackerTokens(
+  accessToken: string,
+): Promise<AdminTrackerTokenItem[]> {
+  const { authBase } = getServiceBaseUrls();
+  const res = await requestAuthedJson<{ tokens: AdminTrackerTokenItem[] }>(
+    `${authBase}/api/admin/tracker-tokens`,
+    accessToken,
+  );
+  return res.tokens ?? [];
+}
+
+export async function apiAdminRevokeTrackerToken(
+  accessToken: string,
+  userId: string,
+): Promise<{ revoked: boolean; userId: string }> {
+  const { authBase } = getServiceBaseUrls();
+  return requestAuthedJson<{ revoked: boolean; userId: string }>(
+    `${authBase}/api/admin/tracker-tokens/${encodeURIComponent(userId)}`,
+    accessToken,
+    { method: 'DELETE' },
+  );
+}
+
+export async function apiAdminPushOverlandPreset(
+  accessToken: string,
+  userId: string,
+  payload: AdminPushOverlandPresetInput,
+): Promise<{ queued: boolean; userId: string; overland: OverlandStatusView }> {
+  const { authBase } = getServiceBaseUrls();
+  return requestAuthedJson<{ queued: boolean; userId: string; overland: OverlandStatusView }>(
+    `${authBase}/api/admin/tracker-tokens/${encodeURIComponent(userId)}/overland-preset`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
   );
 }
 

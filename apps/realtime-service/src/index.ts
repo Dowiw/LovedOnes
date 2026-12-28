@@ -23,16 +23,19 @@ import {
 } from '@loved-ones/db';
 import {
   AccountRemovedEventSchema,
-  computeOverlandBatteryConfig,
+  consumeOverlandPendingSet,
   DEFAULT_MAX_ATTACHMENT_BYTES,
   DEFAULT_MAX_VIDEO_SNIPPET_BYTES,
-  extractOverlandBatteryState,
+  evaluateOverlandAutoBatterySaver,
+  extractOverlandBatteryTelemetry,
   JwtUserPayload,
+  loadOverlandUserState,
   MemberPrivacyUpdatedSchema,
   MemberProfileUpdatedSchema,
-  type OverlandBatteryTier,
+  type OverlandRemoteSetPayload,
   parseHttpByteRange,
   ResourceLimitsSettings,
+  saveOverlandUserState,
   stripImageExifMetadata,
   validateMediaUpload,
 } from '@loved-ones/shared';
@@ -927,10 +930,6 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     },
   );
 
-  const overlandBatteryFallback = new Map<string, OverlandBatteryTier>();
-  const overlandBatteryGuardEnabled = process.env.OVERLAND_BATTERY_GUARD !== 'false';
-  const OVERLAND_BATTERY_TIER_PREFIX = 'overland:battery_tier:';
-
   app.post(
     '/api/realtime/overland',
     { preHandler: [requireIngestionAuth] },
@@ -939,47 +938,87 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       const { inserted, result } = await realtime.ingestOverland(user, request.body);
       request.telemetryEventWeight = Math.max(1, inserted);
 
-      let configSet: ReturnType<typeof computeOverlandBatteryConfig>['set'];
-      if (overlandBatteryGuardEnabled) {
-        const { batteryLevel, batteryState } = extractOverlandBatteryState(request.body);
-        if (batteryLevel !== null || batteryState === 'charging' || batteryState === 'full') {
-          let previousTier: OverlandBatteryTier = overlandBatteryFallback.get(user.id) ?? 'normal';
-          try {
-            const cached = await redis.get(`${OVERLAND_BATTERY_TIER_PREFIX}${user.id}`);
-            if (cached === 'normal' || cached === 'low' || cached === 'critical') {
-              previousTier = cached;
-            }
-          } catch {
-            // Fall back to in-memory tier map if Redis is transiently unavailable
-          }
-          const decision = computeOverlandBatteryConfig({
+      let configSet: OverlandRemoteSetPayload | undefined;
+      try {
+        const nowIso = new Date().toISOString();
+        const { batteryLevel, batteryState } = extractOverlandBatteryTelemetry(request.body);
+        const activeJti =
+          user.jti ??
+          (await redis.get(`${TRACKER_JTI_USER_PREFIX}${user.id}`).catch(() => null));
+        const currentState = await loadOverlandUserState(redis, user.id);
+
+        const pending = await consumeOverlandPendingSet(redis, activeJti);
+        if (pending) {
+          configSet = pending.set;
+          await saveOverlandUserState(redis, user.id, {
+            ...currentState,
+            savedPreset:
+              pending.reason === 'auto_battery_saver'
+                ? currentState.savedPreset
+                : pending.preset,
+            batterySaverActive: pending.reason === 'auto_battery_saver',
+            lastAppliedPreset: pending.preset,
+            lastAppliedReason: pending.reason,
+            lastAppliedAt: nowIso,
+            ...(batteryLevel !== null ? { lastBatteryLevel: batteryLevel } : {}),
+            ...(batteryState !== 'unknown' ? { lastBatteryState: batteryState } : {}),
+            lastUploadAt: nowIso,
+          });
+          loggerHandle.logger.info(
+            {
+              action: 'tracker.overland_preset_applied',
+              userId: user.id,
+              username: user.username,
+              preset: pending.preset,
+              reason: pending.reason,
+              sendInterval: pending.set.send_interval,
+              trackingMode: pending.set.main.tracking_mode,
+              desiredAccuracy: pending.set.main.desired_accuracy,
+            },
+            `Applied one-shot Overland preset "${pending.preset}" (${pending.reason}) for ${user.username}`,
+          );
+        } else {
+          const batteryDecision = evaluateOverlandAutoBatterySaver({
+            state: currentState,
             batteryLevel,
             batteryState,
-            previousTier,
           });
-          if (decision.set) {
-            configSet = decision.set;
-            overlandBatteryFallback.set(user.id, decision.nextTier);
-            void redis
-              .set(`${OVERLAND_BATTERY_TIER_PREFIX}${user.id}`, decision.nextTier, 'EX', 7 * 86_400)
-              .catch(() => {});
+          if (batteryDecision.action !== 'none' && batteryDecision.set && batteryDecision.preset && batteryDecision.reason) {
+            configSet = batteryDecision.set;
+            await saveOverlandUserState(redis, user.id, {
+              ...currentState,
+              batterySaverActive: batteryDecision.nextBatterySaverActive,
+              lastAppliedPreset: batteryDecision.preset,
+              lastAppliedReason: batteryDecision.reason,
+              lastAppliedAt: nowIso,
+              ...(batteryLevel !== null ? { lastBatteryLevel: batteryLevel } : {}),
+              ...(batteryState !== 'unknown' ? { lastBatteryState: batteryState } : {}),
+              lastUploadAt: nowIso,
+            });
             loggerHandle.logger.info(
               {
-                action: 'location.overland_battery_config',
+                action: 'tracker.overland_auto_battery_saver',
                 userId: user.id,
                 username: user.username,
-                previousTier,
-                nextTier: decision.nextTier,
+                transition: batteryDecision.action,
+                preset: batteryDecision.preset,
                 batteryLevel,
                 batteryState,
-                sendInterval: configSet.send_interval,
-                desiredAccuracy: configSet.main?.desired_accuracy,
-                trackingMode: configSet.main?.tracking_mode,
+                batterySaverActive: batteryDecision.nextBatterySaverActive,
               },
-              `Sent Overland battery-saver config (${previousTier} -> ${decision.nextTier}) for ${user.username}`,
+              `${batteryDecision.action === 'trigger_battery_saver' ? 'Triggered' : 'Restored from'} Overland Auto Battery Saver (${batteryDecision.preset}) for ${user.username}`,
             );
+          } else {
+            await saveOverlandUserState(redis, user.id, {
+              ...currentState,
+              ...(batteryLevel !== null ? { lastBatteryLevel: batteryLevel } : {}),
+              ...(batteryState !== 'unknown' ? { lastBatteryState: batteryState } : {}),
+              lastUploadAt: nowIso,
+            });
           }
         }
+      } catch {
+        // Never fail Overland GPS ingestion if Redis preset state is transiently unavailable
       }
 
       loggerHandle.logger.info(

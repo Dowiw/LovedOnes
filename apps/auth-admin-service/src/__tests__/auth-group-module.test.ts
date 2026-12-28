@@ -594,6 +594,14 @@ describe('AuthGroupModule domain interface', () => {
     expect(created.overlandUrl).toBe(
       `https://track.example.com/api/realtime/overland?token=${created.token}`,
     );
+    const setupParsed = new URL(created.overlandSetupUrl);
+    expect(setupParsed.protocol).toBe('overland:');
+    expect(setupParsed.searchParams.get('url')).toBe(
+      'https://track.example.com/api/realtime/overland',
+    );
+    expect(setupParsed.searchParams.get('token')).toBe(created.token);
+    expect(setupParsed.searchParams.get('device_id')).toBe(reg.user.username);
+    expect(setupParsed.searchParams.get('unique_id')).toBe('yes');
 
     const verified = await tokenService.verifyIngestionToken(created.token);
     expect(verified.type).toBe('tracker');
