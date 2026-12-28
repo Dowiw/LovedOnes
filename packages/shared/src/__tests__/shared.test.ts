@@ -1621,6 +1621,83 @@ describe('@loved-ones/shared', () => {
     expect(overlandPoints[1].activity).toBe('running');
     expect(overlandPoints[1].heading).toBe(0);
 
+    // Overland iOS v1.4 compatibility: completed trip records, null/LineString geometries,
+    // top-level `current` live location, `trip_mode` fallback, ms timestamps, and loose numbers
+    const overlandV14 = normalizeOverlandToPoints({
+      locations: [
+        {
+          type: 'Feature',
+          geometry: null,
+          properties: {
+            type: 'trip',
+            mode: 'car',
+            icon: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+            sf_symbol: 'car.fill',
+            steps: 0,
+            timestamp: '2026-12-28T10:00:00.000Z',
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: [[13.4, 52.5], [13.41, 52.51]] },
+          properties: { timestamp: '2026-12-28T10:01:00.000Z' },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [13.405, 52.52] },
+          properties: {
+            type: 'trip',
+            mode: 'walk',
+            duration: 900,
+            timestamp: '2026-12-28T10:02:00.000Z',
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [13.42, 52.53] },
+          properties: {
+            timestamp: 1798452000000,
+            motion: [],
+            trip_mode: 'bike',
+            battery_level: '0.55',
+            horizontal_accuracy: '8.5',
+            altitude: 42,
+          },
+        },
+      ],
+      current: {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [13.43, 52.54] },
+        properties: {
+          timestamp: '2026-12-28T10:15:00.000Z',
+          trip_mode: 'walk',
+          motion: ['unknown'],
+          battery_level: 0.54,
+        },
+      },
+      trip: {
+        mode: 'walk',
+        start: '2026-12-28T10:00:00.000Z',
+      },
+    });
+    expect(overlandV14).toHaveLength(2);
+    expect(overlandV14[0]).toMatchObject({
+      latitude: 52.53,
+      longitude: 13.42,
+      activity: 'cycling',
+      batteryLevel: 55,
+      accuracy: 8.5,
+      altitude: 42,
+      recordedAt: new Date(1798452000000).toISOString(),
+    });
+    expect(overlandV14[1]).toMatchObject({
+      latitude: 52.54,
+      longitude: 13.43,
+      activity: 'walking',
+      batteryLevel: 54,
+      recordedAt: '2026-12-28T10:15:00.000Z',
+    });
+
     expect(
       resolveSegmentActivityMode({ activity: 'automotive', maxSpeedMps: 15, roadKind: 'highway' }),
     ).toBe('driving');

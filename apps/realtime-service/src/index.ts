@@ -201,6 +201,19 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
     }
   };
 
+  // Accept application/geo+json (used by some GeoJSON tracker clients / proxies)
+  app.addContentTypeParser(
+    'application/geo+json',
+    { parseAs: 'string' },
+    (_req, body, done) => {
+      try {
+        done(null, body ? JSON.parse(String(body)) : {});
+      } catch (err) {
+        done(err as Error, undefined);
+      }
+    },
+  );
+
   await app.register(multipart, {
     limits: {
       fileSize: 500 * 1024 * 1024,
