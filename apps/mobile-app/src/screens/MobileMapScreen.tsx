@@ -404,6 +404,13 @@ export function MobileMapScreen({
   const [trailsSubTab, setTrailsSubTab] = useState<'trails' | 'trips'>('trails');
   const [planTripSeedPlace, setPlanTripSeedPlace] = useState<GroupPlace | null>(null);
   const [activeReplayTrip, setActiveReplayTrip] = useState<TripDetail | null>(null);
+  const [pickingTripStop, setPickingTripStop] = useState(false);
+  const [pickedTripStopCoords, setPickedTripStopCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    nonce: number;
+  } | null>(null);
+  const [resumeTripEditorNonce, setResumeTripEditorNonce] = useState(0);
   const [chatFilter, setChatFilter] = useState<'all' | 'media'>('all');
 
   // Location check-in requests for Inspector Alerts tab
@@ -3236,6 +3243,7 @@ export function MobileMapScreen({
   useEffect(() => {
     if (mapViewMode !== 'trails') {
       setActiveReplayTrip(null);
+      setPickingTripStop(false);
     }
   }, [mapViewMode, activeGroupId]);
 
@@ -4658,6 +4666,14 @@ export function MobileMapScreen({
           if (openClusterId && Date.now() - lastClusterPressAtRef.current > 320) {
             setOpenClusterId(null);
           }
+          if (pickingTripStop) {
+            const [lng, lat] = ev.nativeEvent.lngLat;
+            setPickedTripStopCoords({ latitude: lat, longitude: lng, nonce: Date.now() });
+            setPickingTripStop(false);
+            setTrailsSubTab('trips');
+            setTrailsPanelOpen(true);
+            return;
+          }
           if (pickingVideoCoords) {
             const [lng, lat] = ev.nativeEvent.lngLat;
             setPickedVideoCoords({ latitude: lat, longitude: lng });
@@ -5462,7 +5478,12 @@ export function MobileMapScreen({
           }
           feedbackMessage={hubStatusMsg}
           onCancelPicking={() => {
-            if (pickingVideoCoords) {
+            if (pickingTripStop) {
+              setPickingTripStop(false);
+              setTrailsSubTab('trips');
+              setTrailsPanelOpen(true);
+              setResumeTripEditorNonce((n) => n + 1);
+            } else if (pickingVideoCoords) {
               setPickingVideoCoords(false);
               setShareVideoModalOpen(true);
             } else {
@@ -5836,9 +5857,76 @@ export function MobileMapScreen({
         </View>
       )}
 
+      {/* Trip Stop Picking Banner */}
+      {pickingTripStop ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            top: insets.top + 68,
+            left: 16,
+            right: 16,
+            alignItems: 'center',
+            zIndex: 40,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: mobileTokens.floatingBorder,
+              backgroundColor: mobileTokens.floatingBg,
+              boxShadow: mobileTokens.isDark
+                ? '0 8px 24px rgba(0,0,0,0.45)'
+                : '0 8px 24px rgba(9,9,11,0.14)',
+            }}
+          >
+            <Compass size={14} color="#059669" />
+            <Text
+              style={{
+                fontSize: 12,
+                fontFamily: APP_FONTS.semibold,
+                color: mobileTokens.palette.ink,
+              }}
+            >
+              Tap map to add a trip stop
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setPickingTripStop(false);
+                setTrailsSubTab('trips');
+                setTrailsPanelOpen(true);
+                setResumeTripEditorNonce((n) => n + 1);
+              }}
+              style={{
+                backgroundColor: mobileTokens.trackBg,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: 999,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontFamily: APP_FONTS.semibold,
+                  color: mobileTokens.palette.ink,
+                }}
+              >
+                Cancel
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
       {/* Trails Floating Panel Toggle & Overlay (when in Trails mode) */}
       <AnimatedPresence
-        visible={!timelapseFocusMode && mapViewMode === 'trails'}
+        visible={!timelapseFocusMode && mapViewMode === 'trails' && !pickingTripStop}
         variant="sheet"
         reducedMotion={mobileTokens.reducedMotion}
         pointerEvents="box-none"
@@ -5918,6 +6006,10 @@ export function MobileMapScreen({
                     moments={trailsMoments.length > 0 ? trailsMoments : locationVideos}
                     initialPlace={planTripSeedPlace}
                     onClearInitialPlace={() => setPlanTripSeedPlace(null)}
+                    pickedStopCoords={pickedTripStopCoords}
+                    resumeEditorNonce={resumeTripEditorNonce}
+                    onStartPickStop={() => setPickingTripStop(true)}
+                    onClearPickedStop={() => setPickedTripStopCoords(null)}
                     onReplayTrip={(trip) => {
                       setActiveReplayTrip(trip);
                       setFocusedTrip(null);

@@ -76,6 +76,10 @@ export interface MobileTripsPanelProps {
   moments: LocationVideoSnippet[];
   initialPlace?: GroupPlace | null;
   onClearInitialPlace?: () => void;
+  pickedStopCoords?: { latitude: number; longitude: number; nonce: number } | null;
+  resumeEditorNonce?: number;
+  onStartPickStop?: () => void;
+  onClearPickedStop?: () => void;
   onReplayTrip: (trip: TripDetail) => void;
   onOpenAttachmentImage: (att: { id: string; originalFilename: string }) => void;
   onOpenMoment: (snippet: LocationVideoSnippet) => void;
@@ -135,6 +139,10 @@ export function MobileTripsPanel({
   moments,
   initialPlace,
   onClearInitialPlace,
+  pickedStopCoords,
+  resumeEditorNonce = 0,
+  onStartPickStop,
+  onClearPickedStop,
   onReplayTrip,
   onOpenAttachmentImage,
   onOpenMoment,
@@ -246,6 +254,28 @@ export function MobileTripsPanel({
       onClearInitialPlace?.();
     }
   }, [initialPlace, isSpectator, openNewTripEditor, onClearInitialPlace]);
+
+  useEffect(() => {
+    if (!pickedStopCoords) return;
+    setFormStops((prev) => [
+      ...prev,
+      {
+        label: `Stop ${prev.length + 1}`,
+        latitude: Number(pickedStopCoords.latitude.toFixed(6)),
+        longitude: Number(pickedStopCoords.longitude.toFixed(6)),
+        sortOrder: prev.length,
+      },
+    ]);
+    setFormError(null);
+    setEditorOpen(true);
+    onClearPickedStop?.();
+  }, [pickedStopCoords, onClearPickedStop]);
+
+  useEffect(() => {
+    if (resumeEditorNonce > 0) {
+      setEditorOpen(true);
+    }
+  }, [resumeEditorNonce]);
 
   function openEditTripEditor(detail: TripDetail) {
     setEditingTrip(detail);
@@ -1117,7 +1147,21 @@ export function MobileTripsPanel({
 
               {/* Stops Picker */}
               <View style={s.stopsEditorSection}>
-                <Text style={s.fieldLabel}>Stops ({formStops.length})</Text>
+                <View style={s.rowBetween}>
+                  <Text style={s.fieldLabel}>Stops ({formStops.length})</Text>
+                  {onStartPickStop ? (
+                    <TouchableOpacity
+                      style={s.secondaryBtn}
+                      onPress={() => {
+                        setEditorOpen(false);
+                        onStartPickStop();
+                      }}
+                    >
+                      <MapPin size={12} color="#059669" />
+                      <Text style={s.secondaryBtnText}>Pick on map</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
                 {places.length > 0 && (
                   <View style={s.placeChipsWrap}>
                     {places.map((p) => {
@@ -1178,10 +1222,23 @@ export function MobileTripsPanel({
                 {formStops.length > 0 && (
                   <View style={s.stopsStack}>
                     {formStops.map((st, idx) => (
-                      <View key={`${st.label}-${idx}`} style={s.stopRowRemovable}>
-                        <Text style={s.stopLabel} numberOfLines={1}>
-                          {idx + 1}. {st.label}
-                        </Text>
+                      <View key={`${idx}-${st.latitude}-${st.longitude}`} style={s.stopRowRemovable}>
+                        <View style={s.stopBadge}>
+                          <Text style={s.stopBadgeText}>{idx + 1}</Text>
+                        </View>
+                        <TextInput
+                          value={st.label}
+                          maxLength={120}
+                          onChangeText={(nextLabel) =>
+                            setFormStops((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, label: nextLabel } : item,
+                              ),
+                            )
+                          }
+                          accessibilityLabel={`Stop ${idx + 1} name`}
+                          style={s.stopInlineInput}
+                        />
                         <TouchableOpacity
                           onPress={() =>
                             setFormStops((prev) => prev.filter((_, i) => i !== idx))
@@ -1936,9 +1993,18 @@ function createStyles(tokens: MobileUiTokens) {
       justifyContent: 'space-between',
       gap: 8,
       backgroundColor: tokens.trackBg,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
       borderRadius: 8,
+    },
+    stopInlineInput: {
+      flex: 1,
+      minWidth: 0,
+      fontSize: 12,
+      fontFamily: APP_FONTS.medium,
+      color: palette.ink,
+      paddingVertical: 2,
+      paddingHorizontal: 4,
     },
     pickerRow: {
       flexDirection: 'row',
