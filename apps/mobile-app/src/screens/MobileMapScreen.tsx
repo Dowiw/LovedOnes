@@ -47,6 +47,7 @@ import {
   Camera as CameraIcon,
   Check,
   CheckCheck,
+  Compass,
   Mic,
   PanelRight,
   Paperclip,
@@ -119,6 +120,7 @@ import {
   type TrailsResponseMeta,
   type TrailTripSort,
   type TrailTripSummary,
+  type TripDetail,
   type UserCustomization,
 } from '@loved-ones/shared';
 import { ColorPickerSheet } from '../components/ColorPickerSheet';
@@ -158,12 +160,15 @@ import { FloatingIconButton, FloatingSurface } from '../components/ui/floating-s
 import { APP_FONTS } from '../components/ui/fonts';
 import { buildMobileUiTokens } from '../components/ui/m3-tokens';
 import { AnimatedPresence } from '../components/ui/motion';
+import { SegmentedControl } from '../components/ui/segmented-control';
 import {
   formatDateAndClock,
   MobileTimelapseBar,
   MobileTrailsTabContent,
   type MobileTrailsTimeRange,
 } from '../components/MobileTrailsControls';
+import { MobileTripsPanel } from '../components/MobileTripsPanel';
+import { tripSnapshotToLocationBroadcasts } from '../services/tripsApi';
 import { MobileChatVideoCard } from '../components/MobileChatVideoCard';
 import {
   formatMobileBytes,
@@ -396,6 +401,16 @@ export function MobileMapScreen({
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<MobileInspectorTab>('people');
   const [trailsPanelOpen, setTrailsPanelOpen] = useState(false);
+  const [trailsSubTab, setTrailsSubTab] = useState<'trails' | 'trips'>('trails');
+  const [planTripSeedPlace, setPlanTripSeedPlace] = useState<GroupPlace | null>(null);
+  const [activeReplayTrip, setActiveReplayTrip] = useState<TripDetail | null>(null);
+  const [pickingTripStop, setPickingTripStop] = useState(false);
+  const [pickedTripStopCoords, setPickedTripStopCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    nonce: number;
+  } | null>(null);
+  const [resumeTripEditorNonce, setResumeTripEditorNonce] = useState(0);
   const [chatFilter, setChatFilter] = useState<'all' | 'media'>('all');
 
   // Location check-in requests for Inspector Alerts tab
@@ -3225,29 +3240,50 @@ export function MobileMapScreen({
     [places],
   );
 
+  useEffect(() => {
+    if (mapViewMode !== 'trails') {
+      setActiveReplayTrip(null);
+      setPickingTripStop(false);
+    }
+  }, [mapViewMode, activeGroupId]);
+
+  const effectiveTrailPoints = useMemo(() => {
+    if (activeReplayTrip?.pinnedTrailSnapshot && activeReplayTrip.pinnedTrailSnapshot.length > 0) {
+      return tripSnapshotToLocationBroadcasts(activeReplayTrip);
+    }
+    return memberTrailPoints;
+  }, [activeReplayTrip, memberTrailPoints]);
+
+  const effectiveMatchedTrails = useMemo(() => {
+    if (activeReplayTrip?.pinnedTrailSnapshot && activeReplayTrip.pinnedTrailSnapshot.length > 0) {
+      return [];
+    }
+    return memberMatchedTrails;
+  }, [activeReplayTrip, memberMatchedTrails]);
+
   const compactedTrail = useMemo(() => {
-    if (!activeTrailUserId || memberTrailPoints.length === 0) return null;
-    const filtered = memberTrailPoints.filter((t) => t.userId === activeTrailUserId);
+    if (!activeTrailUserId || effectiveTrailPoints.length === 0) return null;
+    const filtered = effectiveTrailPoints.filter((t) => t.userId === activeTrailUserId);
     const compacted = averageNearbyTrailPings(filtered);
     return compacted[0] ?? null;
-  }, [activeTrailUserId, memberTrailPoints]);
+  }, [activeTrailUserId, effectiveTrailPoints]);
 
   const trailMemberOptions = useMemo(() => {
     const byId = new globalThis.Map<string, string>();
     for (const loc of locations) byId.set(loc.userId, loc.username);
-    for (const pt of memberTrailPoints) {
+    for (const pt of effectiveTrailPoints) {
       if (!byId.has(pt.userId)) byId.set(pt.userId, pt.username);
     }
     return Array.from(byId.entries())
       .map(([userId, username]) => ({ userId, username }))
       .sort((a, b) => a.username.localeCompare(b.username));
-  }, [locations, memberTrailPoints]);
+  }, [locations, effectiveTrailPoints]);
 
   const mobileTrailTrips = useMemo(() => {
     if (drawerMode !== 'trails') return [];
     const built = buildTrailTrips({
-      trails: memberTrailPoints,
-      matchedTrails: memberMatchedTrails,
+      trails: effectiveTrailPoints,
+      matchedTrails: effectiveMatchedTrails,
       mode: trailDisplayMode,
       filterUserId: activeTrailUserId,
       places,
@@ -3256,8 +3292,8 @@ export function MobileMapScreen({
     return sortTrailTrips(built, trailSortBy);
   }, [
     drawerMode,
-    memberTrailPoints,
-    memberMatchedTrails,
+    effectiveTrailPoints,
+    effectiveMatchedTrails,
     trailDisplayMode,
     activeTrailUserId,
     places,
@@ -3270,8 +3306,8 @@ export function MobileMapScreen({
       drawerMode !== 'trails'
         ? buildTimelapseTimeline({ trails: [] })
         : buildTimelapseTimeline({
-            trails: memberTrailPoints,
-            matchedTrails: memberMatchedTrails,
+            trails: effectiveTrailPoints,
+            matchedTrails: effectiveMatchedTrails,
             mode: trailDisplayMode,
             filterUserId: activeTrailUserId,
             focusTrip: focusedTrip
@@ -3285,8 +3321,8 @@ export function MobileMapScreen({
           }),
     [
       drawerMode,
-      memberTrailPoints,
-      memberMatchedTrails,
+      effectiveTrailPoints,
+      effectiveMatchedTrails,
       trailDisplayMode,
       activeTrailUserId,
       focusedTrip,
@@ -3426,7 +3462,7 @@ export function MobileMapScreen({
 
   const memberTrailGeoJson = useMemo(() => {
     const showTrailsOnMap = drawerMode === 'trails' || Boolean(activeTrailUserId);
-    if (!showTrailsOnMap || memberTrailPoints.length === 0) {
+    if (!showTrailsOnMap || effectiveTrailPoints.length === 0) {
       return {
         type: 'FeatureCollection' as const,
         features: [],
@@ -3460,8 +3496,8 @@ export function MobileMapScreen({
       };
     }
     const { features } = buildTrailGeoJsonFeatures({
-      trails: memberTrailPoints,
-      matchedTrails: memberMatchedTrails,
+      trails: effectiveTrailPoints,
+      matchedTrails: effectiveMatchedTrails,
       mode: trailDisplayMode,
       filterUserId: activeTrailUserId,
       places,
@@ -3473,8 +3509,8 @@ export function MobileMapScreen({
   }, [
     drawerMode,
     activeTrailUserId,
-    memberTrailPoints,
-    memberMatchedTrails,
+    effectiveTrailPoints,
+    effectiveMatchedTrails,
     trailDisplayMode,
     places,
     mobileTimelapseFrame,
@@ -4630,6 +4666,14 @@ export function MobileMapScreen({
           if (openClusterId && Date.now() - lastClusterPressAtRef.current > 320) {
             setOpenClusterId(null);
           }
+          if (pickingTripStop) {
+            const [lng, lat] = ev.nativeEvent.lngLat;
+            setPickedTripStopCoords({ latitude: lat, longitude: lng, nonce: Date.now() });
+            setPickingTripStop(false);
+            setTrailsSubTab('trips');
+            setTrailsPanelOpen(true);
+            return;
+          }
           if (pickingVideoCoords) {
             const [lng, lat] = ev.nativeEvent.lngLat;
             setPickedVideoCoords({ latitude: lat, longitude: lng });
@@ -5434,7 +5478,12 @@ export function MobileMapScreen({
           }
           feedbackMessage={hubStatusMsg}
           onCancelPicking={() => {
-            if (pickingVideoCoords) {
+            if (pickingTripStop) {
+              setPickingTripStop(false);
+              setTrailsSubTab('trips');
+              setTrailsPanelOpen(true);
+              setResumeTripEditorNonce((n) => n + 1);
+            } else if (pickingVideoCoords) {
               setPickingVideoCoords(false);
               setShareVideoModalOpen(true);
             } else {
@@ -5782,7 +5831,7 @@ export function MobileMapScreen({
               let minLat = Infinity;
               let maxLon = -Infinity;
               let maxLat = -Infinity;
-              for (const p of memberTrailPoints) {
+              for (const p of effectiveTrailPoints) {
                 if (activeTrailUserId && p.userId !== activeTrailUserId) continue;
                 if (p.longitude < minLon) minLon = p.longitude;
                 if (p.longitude > maxLon) maxLon = p.longitude;
@@ -5808,9 +5857,76 @@ export function MobileMapScreen({
         </View>
       )}
 
+      {/* Trip Stop Picking Banner */}
+      {pickingTripStop ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            top: insets.top + 68,
+            left: 16,
+            right: 16,
+            alignItems: 'center',
+            zIndex: 40,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: mobileTokens.floatingBorder,
+              backgroundColor: mobileTokens.floatingBg,
+              boxShadow: mobileTokens.isDark
+                ? '0 8px 24px rgba(0,0,0,0.45)'
+                : '0 8px 24px rgba(9,9,11,0.14)',
+            }}
+          >
+            <Compass size={14} color="#059669" />
+            <Text
+              style={{
+                fontSize: 12,
+                fontFamily: APP_FONTS.semibold,
+                color: mobileTokens.palette.ink,
+              }}
+            >
+              Tap map to add a trip stop
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setPickingTripStop(false);
+                setTrailsSubTab('trips');
+                setTrailsPanelOpen(true);
+                setResumeTripEditorNonce((n) => n + 1);
+              }}
+              style={{
+                backgroundColor: mobileTokens.trackBg,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: 999,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontFamily: APP_FONTS.semibold,
+                  color: mobileTokens.palette.ink,
+                }}
+              >
+                Cancel
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
       {/* Trails Floating Panel Toggle & Overlay (when in Trails mode) */}
       <AnimatedPresence
-        visible={!timelapseFocusMode && mapViewMode === 'trails'}
+        visible={!timelapseFocusMode && mapViewMode === 'trails' && !pickingTripStop}
         variant="sheet"
         reducedMotion={mobileTokens.reducedMotion}
         pointerEvents="box-none"
@@ -5828,7 +5944,13 @@ export function MobileMapScreen({
             <FloatingSurface
               tokens={mobileTokens}
               elevated
-              style={{ width: '100%', maxHeight: Math.min(340, Math.round(windowHeight * 0.42)) }}
+              style={{
+                width: '100%',
+                maxHeight:
+                  trailsSubTab === 'trips'
+                    ? Math.min(460, Math.round(windowHeight * 0.56))
+                    : Math.min(340, Math.round(windowHeight * 0.42)),
+              }}
             >
               <View
                 style={{
@@ -5836,23 +5958,22 @@ export function MobileMapScreen({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   paddingHorizontal: 12,
-                  paddingVertical: 9,
+                  paddingVertical: 8,
                   borderBottomWidth: 1,
                   borderBottomColor: mobileTokens.divider,
+                  gap: 8,
                 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <RouteIcon size={14} color={mobileTokens.palette.ink} />
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontFamily: APP_FONTS.bold,
-                      color: mobileTokens.palette.ink,
-                    }}
-                  >
-                    Trails &amp; Trips
-                  </Text>
-                </View>
+                <SegmentedControl
+                  tokens={mobileTokens}
+                  compact
+                  options={[
+                    { value: 'trails', label: 'Trails' },
+                    { value: 'trips', label: 'Trips' },
+                  ]}
+                  value={trailsSubTab}
+                  onChange={setTrailsSubTab}
+                />
                 <TouchableOpacity
                   onPress={() => setTrailsPanelOpen(false)}
                   accessibilityLabel="Collapse trails panel"
@@ -5862,10 +5983,161 @@ export function MobileMapScreen({
                 </TouchableOpacity>
               </View>
               <ScrollView
-                style={{ maxHeight: Math.min(286, Math.round(windowHeight * 0.35)) }}
+                style={{
+                  maxHeight:
+                    trailsSubTab === 'trips'
+                      ? Math.min(404, Math.round(windowHeight * 0.49))
+                      : Math.min(286, Math.round(windowHeight * 0.35)),
+                }}
                 contentContainerStyle={{ padding: 12 }}
                 keyboardShouldPersistTaps="handled"
               >
+                {trailsSubTab === 'trips' && activeGroup ? (
+                  <MobileTripsPanel
+                    tokens={mobileTokens}
+                    serverUrl={serverUrl}
+                    accessToken={accessToken}
+                    authedFetch={authedFetch}
+                    groupId={activeGroup.id}
+                    currentUserId={myUserId ?? ''}
+                    myGroupRole={activeGroup.myRole ?? 'MEMBER'}
+                    mySystemRole={userProfile?.role ?? 'USER'}
+                    places={places}
+                    moments={trailsMoments.length > 0 ? trailsMoments : locationVideos}
+                    initialPlace={planTripSeedPlace}
+                    onClearInitialPlace={() => setPlanTripSeedPlace(null)}
+                    pickedStopCoords={pickedTripStopCoords}
+                    resumeEditorNonce={resumeTripEditorNonce}
+                    onStartPickStop={() => setPickingTripStop(true)}
+                    onClearPickedStop={() => setPickedTripStopCoords(null)}
+                    onReplayTrip={(trip) => {
+                      setActiveReplayTrip(trip);
+                      setFocusedTrip(null);
+                      const startDay = trip.startAt.slice(0, 10);
+                      const endDay = trip.endAt.slice(0, 10);
+                      const nextRange: MobileTrailsTimeRange = {
+                        preset: 'custom',
+                        customMode: startDay === endDay ? 'day' : 'range',
+                        customDay: startDay,
+                        customFrom: startDay,
+                        customTo: endDay,
+                      };
+                      setTrailTimeRange(nextRange);
+                      setTrailsSubTab('trails');
+                      if (!trip.pinnedTrailSnapshot || trip.pinnedTrailSnapshot.length === 0) {
+                        void fetchGroupTrails(nextRange, activeTrailUserId, { fitOnLoad: true });
+                      } else {
+                        const pts = trip.pinnedTrailSnapshot;
+                        let minLon = Infinity;
+                        let minLat = Infinity;
+                        let maxLon = -Infinity;
+                        let maxLat = -Infinity;
+                        for (const pt of pts) {
+                          if (pt.longitude < minLon) minLon = pt.longitude;
+                          if (pt.longitude > maxLon) maxLon = pt.longitude;
+                          if (pt.latitude < minLat) minLat = pt.latitude;
+                          if (pt.latitude > maxLat) maxLat = pt.latitude;
+                        }
+                        if (Number.isFinite(minLon)) {
+                          programmaticCameraMoveUntilRef.current = Date.now() + 800;
+                          cameraRef.current?.fitBounds([minLon, minLat, maxLon, maxLat], {
+                            padding: { top: 80, right: 40, bottom: 260, left: 40 },
+                            duration: 550,
+                          });
+                        }
+                      }
+                    }}
+                    onOpenAttachmentImage={(att) =>
+                      setLightboxAttachment({
+                        id: att.id,
+                        messageId: null,
+                        groupId: activeGroup.id,
+                        uploaderId: myUserId ?? '',
+                        kind: 'image',
+                        originalFilename: att.originalFilename,
+                        mimeType: 'image/jpeg',
+                        byteSize: 0,
+                        sha256: '',
+                        createdAt: new Date().toISOString(),
+                      })
+                    }
+                    onOpenMoment={(snippet) =>
+                      setActiveVideoModal({ snippet, fromStory: false })
+                    }
+                    onOpenChatVideo={(asset) => {
+                      if (!asset.chatAttachmentId) return;
+                      setActiveVideoModal({
+                        snippet: {
+                          id: asset.chatAttachmentId,
+                          userId: asset.addedBy ?? myUserId ?? '',
+                          username: asset.addedByUsername ?? 'Member',
+                          latitude: 0,
+                          longitude: 0,
+                          placeId: null,
+                          placeName: null,
+                          locationLabel: asset.originalFilename ?? 'Trip video',
+                          caption: asset.originalFilename ?? null,
+                          mimeType: asset.mimeType ?? 'video/mp4',
+                          byteSize: asset.byteSize,
+                          durationMs: asset.durationMs ?? 0,
+                          recordedAt: asset.recordedAt ?? asset.createdAt,
+                          createdAt: asset.createdAt,
+                          groupIds: [activeGroup.id],
+                          isFuzzed: false,
+                        },
+                        fromStory: false,
+                      });
+                    }}
+                  />
+                ) : (
+                <>
+                  {activeReplayTrip ? (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        marginBottom: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 9,
+                        borderWidth: 1,
+                        borderColor: mobileTokens.isDark
+                          ? 'rgba(14, 165, 233, 0.35)'
+                          : '#bae6fd',
+                        backgroundColor: mobileTokens.isDark
+                          ? 'rgba(12, 74, 110, 0.5)'
+                          : '#f0f9ff',
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          flex: 1,
+                          fontSize: 11,
+                          fontFamily: APP_FONTS.semibold,
+                          color: mobileTokens.isDark ? '#bae6fd' : '#0c4a6e',
+                        }}
+                      >
+                        Replaying {activeReplayTrip.title}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => setActiveReplayTrip(null)}
+                        style={{ paddingHorizontal: 6, paddingVertical: 2 }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontFamily: APP_FONTS.bold,
+                            color: mobileTokens.isDark ? '#7dd3fc' : '#0369a1',
+                          }}
+                        >
+                          Exit
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
                 <MobileTrailsTabContent
                   ui={ui}
                   isDark={resolvedMapTheme === 'dark'}
@@ -5881,6 +6153,7 @@ export function MobileMapScreen({
                   onChangeTimeRange={(nextRange) => {
                     setTrailTimeRange(nextRange);
                     setFocusedTrip(null);
+                    setActiveReplayTrip(null);
                     void fetchGroupTrails(nextRange, activeTrailUserId, { fitOnLoad: false });
                   }}
                   trailDisplayMode={trailDisplayMode}
@@ -5927,6 +6200,8 @@ export function MobileMapScreen({
                     setCustomizeModalOpen(true);
                   }}
                 />
+                </>
+                )}
               </ScrollView>
             </FloatingSurface>
           ) : (
@@ -5962,7 +6237,7 @@ export function MobileMapScreen({
                   color: mobileTokens.palette.ink,
                 }}
               >
-                Trails &amp; Trips
+                {activeReplayTrip ? `Replaying ${activeReplayTrip.title}` : 'Trails & Trips'}
               </Text>
             </TouchableOpacity>
           )}
@@ -6473,6 +6748,24 @@ export function MobileMapScreen({
                             {Math.round(p.radiusMeters)}m
                           </Text>
                         </TouchableOpacity>
+
+                        {activeGroup?.myRole !== 'SPECTATOR' && (
+                          <TouchableOpacity
+                            style={[styles.shareOpenBtn, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
+                            onPress={() => {
+                              setInspectorOpen(false);
+                              setPlanTripSeedPlace(p);
+                              setTrailsSubTab('trips');
+                              setDrawerMode('trails');
+                              setMapViewMode('trails');
+                              lastNonChatModeRef.current = 'trails';
+                              setTrailsPanelOpen(true);
+                            }}
+                          >
+                            <Compass size={11} color={ui.ink} />
+                            <Text style={styles.shareOpenBtnText}>Plan Trip</Text>
+                          </TouchableOpacity>
+                        )}
 
                         <TouchableOpacity
                           style={styles.shareOpenBtn}
