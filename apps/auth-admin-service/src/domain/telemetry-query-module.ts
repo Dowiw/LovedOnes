@@ -8,6 +8,7 @@ import {
   ResourceLimitsSettings,
   ServiceNodeTelemetry,
   SystemTelemetry,
+  TripStorageSummary,
 } from '@loved-ones/shared';
 import {
   getEnvResourceLimitsDefaults,
@@ -32,6 +33,10 @@ export interface TelemetryQueryModuleOptions {
   getResourceLimits?: () => Promise<ResourceLimitsSettings>;
   getMapStorageSummary?: () => Promise<MapStorageSummary>;
   getMediaStorageSummary?: () => Promise<MediaStorageSummary>;
+  getTripStorageSummary?: (limits: {
+    perTripMaxStorageMb: number;
+    maxTripArchiveStorageMb: number;
+  }) => Promise<TripStorageSummary>;
   now?: () => Date;
 }
 
@@ -48,6 +53,10 @@ export class TelemetryQueryModule {
   private readonly getResourceLimits?: () => Promise<ResourceLimitsSettings>;
   private readonly getMapStorageSummary?: () => Promise<MapStorageSummary>;
   private readonly getMediaStorageSummary?: () => Promise<MediaStorageSummary>;
+  private readonly getTripStorageSummary?: (limits: {
+    perTripMaxStorageMb: number;
+    maxTripArchiveStorageMb: number;
+  }) => Promise<TripStorageSummary>;
   private readonly now: () => Date;
 
   constructor(options: TelemetryQueryModuleOptions) {
@@ -58,6 +67,7 @@ export class TelemetryQueryModule {
     this.getResourceLimits = options.getResourceLimits;
     this.getMapStorageSummary = options.getMapStorageSummary;
     this.getMediaStorageSummary = options.getMediaStorageSummary;
+    this.getTripStorageSummary = options.getTripStorageSummary;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -134,6 +144,12 @@ export class TelemetryQueryModule {
     const totalLocationPoints = users.reduce((acc, u) => acc + u.locationPoints, 0);
     const totalActiveSockets = users.reduce((acc, u) => acc + u.activeSockets, 0);
     const effectiveLimits = resourceLimits ?? getEnvResourceLimitsDefaults();
+    const tripStorage = this.getTripStorageSummary
+      ? await this.getTripStorageSummary({
+          perTripMaxStorageMb: effectiveLimits.perTripMaxStorageMb,
+          maxTripArchiveStorageMb: effectiveLimits.maxTripArchiveStorageMb,
+        }).catch(() => null)
+      : null;
     const enrichedMediaStorage = mediaStorage
       ? {
           ...mediaStorage,
@@ -157,6 +173,7 @@ export class TelemetryQueryModule {
       ...(dbTelemetry.breakdown ? { databaseBreakdown: dbTelemetry.breakdown } : {}),
       ...(mapStorage ? { mapStorage } : {}),
       ...(enrichedMediaStorage ? { mediaStorage: enrichedMediaStorage } : {}),
+      ...(tripStorage ? { tripStorage } : {}),
       ...(redisStats ? { redis: redisStats } : {}),
       nodes,
       resourceLimits: effectiveLimits,

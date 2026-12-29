@@ -94,6 +94,7 @@ interface TrailsTimelapseOverlayProps {
   onOpenMoment?: (snippet: LocationVideoSnippet, opts?: { fromStory?: boolean }) => void;
   onActiveMomentChange?: (snippet: LocationVideoSnippet | null) => void;
   onSoundCue?: (cue: 'media_play' | 'media_pause' | 'media_seek') => void;
+  topSwitcherSlot?: React.ReactNode;
 }
 
 function formatShortDistance(meters: number, approx: boolean): string {
@@ -237,6 +238,7 @@ export function TrailsTimelapseOverlay({
   onOpenMoment,
   onActiveMomentChange,
   onSoundCue,
+  topSwitcherSlot,
 }: TrailsTimelapseOverlayProps) {
   const [controlsExpanded, setControlsExpanded] = useState(false);
   const [tripsOpen, setTripsOpen] = useState(false);
@@ -484,6 +486,7 @@ export function TrailsTimelapseOverlay({
         }`}
         aria-hidden={topBarHidden}
       >
+        {topSwitcherSlot}
         {/* Compact Summary Pill */}
         <div className="lo-float-in pointer-events-auto flex w-full flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200/85 bg-white/95 p-1.5 shadow-[0_8px_28px_rgba(9,9,11,0.1)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95">
           <button

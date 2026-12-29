@@ -290,6 +290,7 @@ export interface SeedSummary {
     checkInRequests: number;
     registrationRequests: number;
     mapDownloadRequests: number;
+    trips: number;
     mediaBytesWritten: number;
   };
   redisSeeded: boolean;
@@ -370,6 +371,29 @@ export const DEMO_PLACE_EVENT_IDS = {
   e4: seedUuid('pevt:clara-enter-lookout'),
   e5: seedUuid('pevt:felix-enter-global'),
   e6: seedUuid('pevt:hana-enter-global'),
+} as const;
+
+export const DEMO_TRIP_IDS = {
+  activeFamily: seedUuid('trip:family-city-day'),
+  upcomingWeekend: seedUuid('trip:weekend-summit-run'),
+  archivedFamily: seedUuid('trip:family-spring-archive'),
+} as const;
+
+export const DEMO_TRIP_STOP_IDS = {
+  activeHome: seedUuid('tripstop:active-home'),
+  activeCafe: seedUuid('tripstop:active-cafe'),
+  activeOffice: seedUuid('tripstop:active-office'),
+  upcomingLookout: seedUuid('tripstop:upcoming-lookout'),
+  upcomingCafe: seedUuid('tripstop:upcoming-cafe'),
+  archivedHome: seedUuid('tripstop:archived-home'),
+  archivedLookout: seedUuid('tripstop:archived-lookout'),
+} as const;
+
+export const DEMO_TRIP_ASSET_IDS = {
+  activePhoto: seedUuid('tripasset:active-photo-trail'),
+  activeMoment: seedUuid('tripasset:active-moment-walk'),
+  activeDeleted: seedUuid('tripasset:active-deleted-placeholder'),
+  archivedMoment: seedUuid('tripasset:archived-moment-bike'),
 } as const;
 
 export const DEMO_STORAGE_KEYS = [
@@ -976,6 +1000,9 @@ export async function resetSeededFixtures(
 
   await pool.query('DELETE FROM location_share_links WHERE token = $1', [SEEDED_SHARE_LINK_TOKEN]);
   await pool.query('DELETE FROM group_invites WHERE token = $1', [SEEDED_INVITE_TOKEN]);
+  await pool.query('DELETE FROM trips WHERE id = ANY($1::uuid[])', [
+    Object.values(DEMO_TRIP_IDS),
+  ]);
   await pool.query('DELETE FROM location_video_snippets WHERE id = ANY($1::uuid[])', [
     Object.values(DEMO_SNIPPET_IDS),
   ]);
@@ -2022,6 +2049,318 @@ export async function seedDatabase(options: {
       }
     }
 
+    // Group Trips (ACTIVE, PLANNED, and ARCHIVED with snapshot + tombstoned media placeholder)
+    const archivedSnapshotPoints = [
+      {
+        userId: DEMO_ACCOUNT_IDS.alice,
+        username: 'alice',
+        latitude: homePt.lat,
+        longitude: homePt.lon,
+        recordedAt: new Date(nowMs - 10 * 86_400_000).toISOString(),
+        privacyMode: 'EXACT' as const,
+        speedMps: 1.2,
+        haloColor: '#10b981',
+      },
+      {
+        userId: DEMO_ACCOUNT_IDS.alice,
+        username: 'alice',
+        latitude: (homePt.lat + cafePt.lat) / 2,
+        longitude: (homePt.lon + cafePt.lon) / 2,
+        recordedAt: new Date(nowMs - 10 * 86_400_000 + 25 * 60_000).toISOString(),
+        privacyMode: 'EXACT' as const,
+        speedMps: 1.4,
+        haloColor: '#10b981',
+      },
+      {
+        userId: DEMO_ACCOUNT_IDS.alice,
+        username: 'alice',
+        latitude: cafePt.lat,
+        longitude: cafePt.lon,
+        recordedAt: new Date(nowMs - 10 * 86_400_000 + 50 * 60_000).toISOString(),
+        privacyMode: 'EXACT' as const,
+        speedMps: 0.2,
+        haloColor: '#10b981',
+      },
+      {
+        userId: DEMO_ACCOUNT_IDS.alice,
+        username: 'alice',
+        latitude: lookoutPt.lat,
+        longitude: lookoutPt.lon,
+        recordedAt: new Date(nowMs - 10 * 86_400_000 + 110 * 60_000).toISOString(),
+        privacyMode: 'EXACT' as const,
+        speedMps: 0.1,
+        haloColor: '#10b981',
+      },
+    ];
+    const archivedSnapshotJson = JSON.stringify(archivedSnapshotPoints);
+    const archivedSnapshotBytes = Buffer.byteLength(archivedSnapshotJson, 'utf8');
+
+    const demoTripSpecs = [
+      {
+        id: DEMO_TRIP_IDS.activeFamily,
+        groupId: DEMO_GROUP_IDS.family,
+        createdBy: DEMO_ACCOUNT_IDS.alice,
+        title: 'City Day Out',
+        description: 'Coffee meetup, afternoon walk, and downtown dinner with the family.',
+        startAt: new Date(nowMs - 4 * 3600_000),
+        endAt: new Date(nowMs + 20 * 3600_000),
+        status: 'ACTIVE',
+        isArchived: false,
+        snapshotJson: null as string | null,
+        snapshotBytes: 0,
+      },
+      {
+        id: DEMO_TRIP_IDS.upcomingWeekend,
+        groupId: DEMO_GROUP_IDS.weekend,
+        createdBy: DEMO_ACCOUNT_IDS.ben,
+        title: 'Ridge Lookout Ride',
+        description: 'Planned weekend loop starting from Morning Café up to Trailhead Lookout.',
+        startAt: new Date(nowMs + 2 * 86_400_000),
+        endAt: new Date(nowMs + 4 * 86_400_000),
+        status: 'PLANNED',
+        isArchived: false,
+        snapshotJson: null as string | null,
+        snapshotBytes: 0,
+      },
+      {
+        id: DEMO_TRIP_IDS.archivedFamily,
+        groupId: DEMO_GROUP_IDS.family,
+        createdBy: DEMO_ACCOUNT_IDS.alice,
+        title: 'Spring Lookout Archive',
+        description: 'Completed trip with a pinned trail snapshot ready for timelapse replay.',
+        startAt: new Date(nowMs - 10 * 86_400_000 - 3600_000),
+        endAt: new Date(nowMs - 9 * 86_400_000),
+        status: 'ARCHIVED',
+        isArchived: true,
+        snapshotJson: archivedSnapshotJson,
+        snapshotBytes: archivedSnapshotBytes,
+      },
+    ];
+
+    for (const trip of demoTripSpecs) {
+      await pool.query(
+        `INSERT INTO trips
+           (id, group_id, created_by, title, description, start_at, end_at, status, is_archived, pinned_trail_snapshot, pinned_trail_bytes)
+         VALUES
+           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
+         ON CONFLICT (id) DO UPDATE SET
+           title = EXCLUDED.title,
+           description = EXCLUDED.description,
+           start_at = EXCLUDED.start_at,
+           end_at = EXCLUDED.end_at,
+           status = EXCLUDED.status,
+           is_archived = EXCLUDED.is_archived,
+           pinned_trail_snapshot = EXCLUDED.pinned_trail_snapshot,
+           pinned_trail_bytes = EXCLUDED.pinned_trail_bytes,
+           updated_at = NOW()`,
+        [
+          trip.id,
+          trip.groupId,
+          trip.createdBy,
+          trip.title,
+          trip.description,
+          trip.startAt,
+          trip.endAt,
+          trip.status,
+          trip.isArchived,
+          trip.snapshotJson,
+          trip.snapshotBytes,
+        ],
+      );
+    }
+
+    const demoTripStopSpecs = [
+      {
+        id: DEMO_TRIP_STOP_IDS.activeHome,
+        tripId: DEMO_TRIP_IDS.activeFamily,
+        placeId: DEMO_PLACE_IDS.home,
+        label: 'Home Base',
+        pt: homePt,
+        sortOrder: 0,
+        notes: 'Meet out front before heading out.',
+      },
+      {
+        id: DEMO_TRIP_STOP_IDS.activeCafe,
+        tripId: DEMO_TRIP_IDS.activeFamily,
+        placeId: DEMO_PLACE_IDS.cafe,
+        label: 'Morning Café',
+        pt: cafePt,
+        sortOrder: 1,
+        notes: 'Quick espresso and pastries.',
+      },
+      {
+        id: DEMO_TRIP_STOP_IDS.activeOffice,
+        tripId: DEMO_TRIP_IDS.activeFamily,
+        placeId: DEMO_PLACE_IDS.office,
+        label: 'Downtown Office',
+        pt: officePt,
+        sortOrder: 2,
+        notes: 'Drop off bags and pick up ben.',
+      },
+      {
+        id: DEMO_TRIP_STOP_IDS.upcomingCafe,
+        tripId: DEMO_TRIP_IDS.upcomingWeekend,
+        placeId: DEMO_PLACE_IDS.cafe,
+        label: 'Morning Café',
+        pt: cafePt,
+        sortOrder: 0,
+        notes: 'Rollout point at 9:00 AM.',
+      },
+      {
+        id: DEMO_TRIP_STOP_IDS.upcomingLookout,
+        tripId: DEMO_TRIP_IDS.upcomingWeekend,
+        placeId: DEMO_PLACE_IDS.lookout,
+        label: 'Trailhead Lookout',
+        pt: lookoutPt,
+        sortOrder: 1,
+        notes: 'Lunch stop at the ridge.',
+      },
+      {
+        id: DEMO_TRIP_STOP_IDS.archivedHome,
+        tripId: DEMO_TRIP_IDS.archivedFamily,
+        placeId: DEMO_PLACE_IDS.home,
+        label: 'Home Base',
+        pt: homePt,
+        sortOrder: 0,
+        notes: 'Start of the spring loop.',
+      },
+      {
+        id: DEMO_TRIP_STOP_IDS.archivedLookout,
+        tripId: DEMO_TRIP_IDS.archivedFamily,
+        placeId: DEMO_PLACE_IDS.lookout,
+        label: 'Trailhead Lookout',
+        pt: lookoutPt,
+        sortOrder: 1,
+        notes: 'Summit viewpoint finish.',
+      },
+    ];
+
+    for (const stop of demoTripStopSpecs) {
+      await pool.query(
+        `INSERT INTO trip_stops (id, trip_id, place_id, label, coords, sort_order, notes)
+         VALUES ($1, $2, $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326)::geography, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET
+           label = EXCLUDED.label,
+           coords = EXCLUDED.coords,
+           sort_order = EXCLUDED.sort_order,
+           notes = EXCLUDED.notes`,
+        [
+          stop.id,
+          stop.tripId,
+          stop.placeId,
+          stop.label,
+          stop.pt.lon,
+          stop.pt.lat,
+          stop.sortOrder,
+          stop.notes,
+        ],
+      );
+    }
+
+    const demoTripParticipants = [
+      { tripId: DEMO_TRIP_IDS.activeFamily, userId: DEMO_ACCOUNT_IDS.alice, rsvp: 'GOING', autoSave: true },
+      { tripId: DEMO_TRIP_IDS.activeFamily, userId: DEMO_ACCOUNT_IDS.ben, rsvp: 'GOING', autoSave: true },
+      { tripId: DEMO_TRIP_IDS.activeFamily, userId: DEMO_ACCOUNT_IDS.clara, rsvp: 'GOING', autoSave: true },
+      // Spectator RSVP demo
+      { tripId: DEMO_TRIP_IDS.activeFamily, userId: DEMO_ACCOUNT_IDS.david, rsvp: 'MAYBE', autoSave: false },
+      { tripId: DEMO_TRIP_IDS.upcomingWeekend, userId: DEMO_ACCOUNT_IDS.ben, rsvp: 'GOING', autoSave: true },
+      { tripId: DEMO_TRIP_IDS.upcomingWeekend, userId: DEMO_ACCOUNT_IDS.clara, rsvp: 'MAYBE', autoSave: true },
+      { tripId: DEMO_TRIP_IDS.archivedFamily, userId: DEMO_ACCOUNT_IDS.alice, rsvp: 'GOING', autoSave: true },
+    ];
+    for (const tp of demoTripParticipants) {
+      await pool.query(
+        `INSERT INTO trip_participants (trip_id, user_id, rsvp_status, auto_save_enabled)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (trip_id, user_id) DO UPDATE SET
+           rsvp_status = EXCLUDED.rsvp_status,
+           auto_save_enabled = EXCLUDED.auto_save_enabled,
+           updated_at = NOW()`,
+        [tp.tripId, tp.userId, tp.rsvp, tp.autoSave],
+      );
+    }
+
+    const demoTripAssets = [
+      {
+        id: DEMO_TRIP_ASSET_IDS.activePhoto,
+        tripId: DEMO_TRIP_IDS.activeFamily,
+        assetType: 'chat_attachment',
+        chatAttachmentId: DEMO_ATTACHMENT_IDS.photoTrail,
+        locationVideoId: null as string | null,
+        addedBy: DEMO_ACCOUNT_IDS.alice,
+        byteSize: assets.photoTrail.byteSize,
+        originalFilename: assets.photoTrail.originalFilename,
+        mimeType: assets.photoTrail.mimeType,
+        isDeleted: false,
+        deletedAt: null as Date | null,
+      },
+      {
+        id: DEMO_TRIP_ASSET_IDS.activeMoment,
+        tripId: DEMO_TRIP_IDS.activeFamily,
+        assetType: 'location_video',
+        chatAttachmentId: null as string | null,
+        locationVideoId: DEMO_SNIPPET_IDS.walk,
+        addedBy: DEMO_ACCOUNT_IDS.alice,
+        byteSize: assets.videoWalk.byteSize,
+        originalFilename: assets.videoWalk.originalFilename,
+        mimeType: assets.videoWalk.mimeType,
+        isDeleted: false,
+        deletedAt: null as Date | null,
+      },
+      // Tombstoned placeholder demo ("This message has been deleted")
+      {
+        id: DEMO_TRIP_ASSET_IDS.activeDeleted,
+        tripId: DEMO_TRIP_IDS.activeFamily,
+        assetType: 'chat_attachment',
+        chatAttachmentId: null as string | null,
+        locationVideoId: null as string | null,
+        addedBy: DEMO_ACCOUNT_IDS.ben,
+        byteSize: 0,
+        originalFilename: 'removed-photo.jpg',
+        mimeType: 'image/jpeg',
+        isDeleted: true,
+        deletedAt: new Date(nowMs - 45 * 60_000),
+      },
+      {
+        id: DEMO_TRIP_ASSET_IDS.archivedMoment,
+        tripId: DEMO_TRIP_IDS.archivedFamily,
+        assetType: 'location_video',
+        chatAttachmentId: null as string | null,
+        locationVideoId: DEMO_SNIPPET_IDS.bike,
+        addedBy: DEMO_ACCOUNT_IDS.ben,
+        byteSize: assets.videoBike.byteSize,
+        originalFilename: assets.videoBike.originalFilename,
+        mimeType: assets.videoBike.mimeType,
+        isDeleted: false,
+        deletedAt: null as Date | null,
+      },
+    ];
+    for (const ta of demoTripAssets) {
+      await pool.query(
+        `INSERT INTO trip_assets
+           (id, trip_id, asset_type, chat_attachment_id, location_video_id, added_by, byte_size, original_filename, mime_type, is_deleted, deleted_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (id) DO UPDATE SET
+           byte_size = EXCLUDED.byte_size,
+           original_filename = EXCLUDED.original_filename,
+           mime_type = EXCLUDED.mime_type,
+           is_deleted = EXCLUDED.is_deleted,
+           deleted_at = EXCLUDED.deleted_at`,
+        [
+          ta.id,
+          ta.tripId,
+          ta.assetType,
+          ta.chatAttachmentId,
+          ta.locationVideoId,
+          ta.addedBy,
+          ta.byteSize,
+          ta.originalFilename,
+          ta.mimeType,
+          ta.isDeleted,
+          ta.deletedAt,
+        ],
+      );
+    }
+
     // CheckInRequests
     const checkInSpecs = [
       {
@@ -2267,6 +2606,7 @@ export async function seedDatabase(options: {
         checkInRequests: 2,
         registrationRequests: 2,
         mapDownloadRequests: 2,
+        trips: demoTripSpecs.length,
         mediaBytesWritten,
       },
       redisSeeded,
@@ -2304,7 +2644,8 @@ export function printSeedSummary(
   out.write(
     `Seeded     : ${summary.counts.locationPoints} LocationPings, ${summary.counts.places} Places, ` +
       `${summary.counts.placeEvents} PlaceEvents, ${summary.counts.messages} Messages, ` +
-      `${summary.counts.attachments} Attachments, ${summary.counts.videoSnippets} VideoSnippets (${mb} KB media)\n`,
+      `${summary.counts.attachments} Attachments, ${summary.counts.videoSnippets} VideoSnippets, ` +
+      `${summary.counts.trips} Trips (${mb} KB media)\n`,
   );
   out.write(`Redis      : ${summary.redisSeeded ? 'seeded resource defaults & presence' : 'skipped'}\n\n`);
   out.write('Demo Accounts:\n');

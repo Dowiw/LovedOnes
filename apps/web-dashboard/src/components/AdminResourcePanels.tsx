@@ -160,6 +160,8 @@ export function ResourceAllocationPanels({
   const [maxAttachmentMb, setMaxAttachmentMb] = useState('25');
   const [maxVideoSnippetMb, setMaxVideoSnippetMb] = useState('35');
   const [maxMediaStorageMb, setMaxMediaStorageMb] = useState('0');
+  const [perTripMaxStorageMb, setPerTripMaxStorageMb] = useState('0');
+  const [maxTripArchiveStorageMb, setMaxTripArchiveStorageMb] = useState('0');
   const [autoTrim, setAutoTrim] = useState(true);
   const [savingLimits, setSavingLimits] = useState(false);
   const [pruningDb, setPruningDb] = useState<'prune' | 'vacuum' | null>(null);
@@ -178,6 +180,8 @@ export function ResourceAllocationPanels({
     setMaxAttachmentMb(String(s.maxAttachmentMb ?? 25));
     setMaxVideoSnippetMb(String(s.maxVideoSnippetMb ?? 35));
     setMaxMediaStorageMb(String(s.maxMediaStorageMb ?? 0));
+    setPerTripMaxStorageMb(String(s.perTripMaxStorageMb ?? 0));
+    setMaxTripArchiveStorageMb(String(s.maxTripArchiveStorageMb ?? 0));
     setAutoTrim(s.autoTrimOnQuota);
   };
 
@@ -211,6 +215,8 @@ export function ResourceAllocationPanels({
         maxAttachmentMb: Math.min(500, Math.max(1, Number(maxAttachmentMb) || 25)),
         maxVideoSnippetMb: Math.min(500, Math.max(1, Number(maxVideoSnippetMb) || 35)),
         maxMediaStorageMb: Math.max(0, Number(maxMediaStorageMb) || 0),
+        perTripMaxStorageMb: Math.max(0, Number(perTripMaxStorageMb) || 0),
+        maxTripArchiveStorageMb: Math.max(0, Number(maxTripArchiveStorageMb) || 0),
         autoTrimOnQuota: autoTrim,
       };
       const res = await apiUpdateResourceLimits(accessToken, payload);
@@ -273,6 +279,19 @@ export function ResourceAllocationPanels({
                     ? ` / ${formatBytes(telemetry.mediaStorage.maxMediaStorageBytes!)} cap`
                     : ''}{' '}
                   ({telemetry.mediaStorage.attachmentCount} files · {telemetry.mediaStorage.snippetCount} videos)
+                </span>
+              )}
+              {telemetry?.tripStorage && (
+                <span title="Unique bytes pinned across group trip archives (deduplicated)">
+                  Trips: {formatBytes(telemetry.tripStorage.totalArchiveBytes)}
+                  {telemetry.tripStorage.maxTripArchiveStorageBytes > 0
+                    ? ` / ${formatBytes(telemetry.tripStorage.maxTripArchiveStorageBytes)} cap`
+                    : ''}{' '}
+                  ({telemetry.tripStorage.tripCount} trips · {telemetry.tripStorage.assetCount} items
+                  {telemetry.tripStorage.deletedPlaceholderCount > 0
+                    ? ` · ${telemetry.tripStorage.deletedPlaceholderCount} deleted`
+                    : ''}
+                  )
                 </span>
               )}
               {telemetry?.mapStorage && (
@@ -687,6 +706,28 @@ export function ResourceAllocationPanels({
                   step="any"
                   value={maxMediaStorageMb}
                   onChange={(e) => setMaxMediaStorageMb(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">Per-Trip Archive Limit (MB)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={perTripMaxStorageMb}
+                  onChange={(e) => setPerTripMaxStorageMb(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">Total Trip Archive Limit (MB)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={maxTripArchiveStorageMb}
+                  onChange={(e) => setMaxTripArchiveStorageMb(e.target.value)}
                   className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
               </label>

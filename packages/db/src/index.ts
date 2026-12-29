@@ -95,21 +95,31 @@ export function createDb(pool: pg.Pool): Database {
 
 const MIGRATIONS_ADVISORY_LOCK_KEY = 784512901;
 
+export * from './trips.js';
 export async function runMigrations(pool: pg.Pool): Promise<void> {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(currentDir, '../migrations/0001_init.sql'),
-    path.resolve(currentDir, '../../migrations/0001_init.sql'),
+  const candidateDirs = [
+    path.resolve(currentDir, '../migrations'),
+    path.resolve(currentDir, '../../migrations'),
   ];
-  const migrationFile = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!migrationFile) {
-    throw new Error(`Migration SQL file not found. Checked: ${candidates.join(', ')}`);
+  const migrationsDir = candidateDirs.find((dir) => fs.existsSync(dir));
+  if (!migrationsDir) {
+    throw new Error(`Migrations directory not found. Checked: ${candidateDirs.join(', ')}`);
   }
-  const sql = fs.readFileSync(migrationFile, 'utf8');
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort((a, b) => a.localeCompare(b));
+  if (files.length === 0) {
+    throw new Error(`No migration SQL files found in ${migrationsDir}`);
+  }
   const client = await pool.connect();
   try {
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
-    await client.query(sql);
+    for (const file of files) {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+      await client.query(sql);
+    }
   } finally {
     await client
       .query('SELECT pg_advisory_unlock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY])
@@ -2136,16 +2146,32 @@ export async function pruneResourceTables(
   let deletedAttachmentStorageKeys: string[] = [];
   if ((options.messageRetentionDays ?? 0) > 0) {
     const msgDays = Math.floor(options.messageRetentionDays!);
+    // Preserve messages whose attachments are pinned in an active/archived Trip Storage Pool.
     const attKeysRes = await pool.query<{ storage_key: string }>(
       `SELECT ma.storage_key
        FROM message_attachments ma
        JOIN messages m ON m.id = ma.message_id
-       WHERE m.created_at < NOW() - make_interval(days => $1)`,
+       WHERE m.created_at < NOW() - make_interval(days => $1)
+         AND NOT EXISTS (
+           SELECT 1
+           FROM trip_assets ta
+           JOIN message_attachments ma2 ON ma2.id = ta.chat_attachment_id
+           WHERE ma2.message_id = m.id
+             AND ta.is_deleted = FALSE
+         )`,
       [msgDays],
     );
     deletedAttachmentStorageKeys = attKeysRes.rows.map((r) => r.storage_key);
     const res = await pool.query(
-      `DELETE FROM messages WHERE created_at < NOW() - make_interval(days => $1)`,
+      `DELETE FROM messages m
+       WHERE m.created_at < NOW() - make_interval(days => $1)
+         AND NOT EXISTS (
+           SELECT 1
+           FROM trip_assets ta
+           JOIN message_attachments ma ON ma.id = ta.chat_attachment_id
+           WHERE ma.message_id = m.id
+             AND ta.is_deleted = FALSE
+         )`,
       [msgDays],
     );
     deletedMessages = res.rowCount ?? 0;
