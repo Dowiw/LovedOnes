@@ -9,21 +9,34 @@ import { Redis } from 'ioredis';
 import pg from 'pg';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import {
+  autoLinkMediaToActiveTrips,
   createPool,
+  createTrip,
+  deleteTrip,
   enforceLocationQuotas,
   getAttachmentByIdRecord,
   getFeaturePolicies,
   getLocationVideoSnippetById,
   getMediaDatabaseSummary,
+  getTripDetail,
   insertMessageAttachmentRecord,
   listAndDeleteOrphanAttachments,
+  listGroupTrips,
+  pinTripAssetWithQuota,
   resolveAuditContext,
   runMigrations,
+  snapshotTripTrailWithQuota,
   stripAttachmentStorageKey,
+  tombstoneTripAssetsForLocationVideo,
+  TripQuotaExceededError,
+  unpinTripAsset,
+  updateTrip,
+  upsertTripRsvp,
 } from '@loved-ones/db';
 import {
   AccountRemovedEventSchema,
   consumeOverlandPendingSet,
+  CreateTripSchema,
   DEFAULT_MAX_ATTACHMENT_BYTES,
   DEFAULT_MAX_VIDEO_SNIPPET_BYTES,
   evaluateOverlandAutoBatterySaver,
@@ -34,9 +47,13 @@ import {
   MemberProfileUpdatedSchema,
   type OverlandRemoteSetPayload,
   parseHttpByteRange,
+  PinTripAssetSchema,
   ResourceLimitsSettings,
   saveOverlandUserState,
   stripImageExifMetadata,
+  TRIP_QUOTA_EXCEEDED_MESSAGE,
+  UpdateTripSchema,
+  UpsertTripRsvpSchema,
   validateMediaUpload,
 } from '@loved-ones/shared';
 import {
@@ -1408,6 +1425,30 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           : `${user.username} shared a ${Math.max(1, Math.round(snippet.durationMs / 1000))}s location video snippet to ${snippet.groupIds.length} group(s)`,
       );
 
+      void loadResourceLimitsSettings(redis, { maxMediaStorageMb: defaultMaxMediaStorageMb })
+        .then((limits) =>
+          autoLinkMediaToActiveTrips(pool, {
+            groupIds: snippet.groupIds,
+            uploaderId: user.id,
+            recordedAtIso: snippet.recordedAt,
+            assetType: 'location_video',
+            assetIds: [snippet.id],
+            limits: {
+              perTripMaxStorageMb: limits.perTripMaxStorageMb,
+              maxTripArchiveStorageMb: limits.maxTripArchiveStorageMb,
+            },
+          }),
+        )
+        .then((res) => {
+          if (res.skippedForQuota > 0) {
+            loggerHandle.logger.warn(
+              { action: 'trip.auto_link_quota_skipped', userId: user.id, snippetId: snippet.id, skipped: res.skippedForQuota },
+              `${user.username}'s moment was not auto-linked to ${res.skippedForQuota} trip(s) due to trip storage quota`,
+            );
+          }
+        })
+        .catch(() => {});
+
       return reply.code(201).send({ snippet });
     },
   );
@@ -1477,6 +1518,7 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       if (!existing) {
         throw new DomainError(404, 'Video snippet not found');
       }
+      await tombstoneTripAssetsForLocationVideo(pool, snippetId).catch(() => {});
       const deleted = await realtime.deleteLocationVideoSnippet(user, snippetId, existing.userId);
       await mediaStorage.delete(deleted.storageKey).catch(() => {});
       loggerHandle.logger.info(
@@ -1544,6 +1586,23 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
       const preview = truncatePreview(message.content);
       const attachmentCount = message.attachments?.length ?? 0;
       void pushNotifications.notifyChatMessage(message, groupName).catch(() => {});
+      if (attachmentCount > 0 && message.attachments) {
+        void loadResourceLimitsSettings(redis, { maxMediaStorageMb: defaultMaxMediaStorageMb })
+          .then((limits) =>
+            autoLinkMediaToActiveTrips(pool, {
+              groupIds: [groupId],
+              uploaderId: user.id,
+              recordedAtIso: message.createdAt,
+              assetType: 'chat_attachment',
+              assetIds: message.attachments!.map((a) => a.id),
+              limits: {
+                perTripMaxStorageMb: limits.perTripMaxStorageMb,
+                maxTripArchiveStorageMb: limits.maxTripArchiveStorageMb,
+              },
+            }),
+          )
+          .catch(() => {});
+      }
       loggerHandle.logger.info(
         {
           action: 'chat.message_sent',
@@ -1705,6 +1764,361 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
         `${actorName} deleted place "${placeName}" from group "${groupName}"`,
       );
       return { ok: true };
+    },
+  );
+
+  const requireGroupAccess = async (
+    user: JwtUserPayload,
+    groupId: string,
+    opts?: { allowSpectator?: boolean },
+  ): Promise<{ role: 'ADMIN' | 'MEMBER' | 'SPECTATOR' }> => {
+    assertUuid(groupId, 'groupId');
+    const res = await pool.query<{ role: 'ADMIN' | 'MEMBER' | 'SPECTATOR' }>(
+      `SELECT role FROM group_memberships WHERE group_id = $1 AND user_id = $2`,
+      [groupId, user.id],
+    );
+    const membership = res.rows[0];
+    if (!membership) {
+      if (user.role === 'HOST_ADMIN') return { role: 'ADMIN' };
+      throw new DomainError(403, 'Not a member of this group.');
+    }
+    if (opts?.allowSpectator === false && membership.role === 'SPECTATOR') {
+      throw new DomainError(403, 'Spectators can view and RSVP to trips, but cannot edit them.');
+    }
+    return membership;
+  };
+
+  const getTripQuotaLimits = async () => {
+    const limits = await loadResourceLimitsSettings(redis, {
+      maxMediaStorageMb: defaultMaxMediaStorageMb,
+    });
+    return {
+      perTripMaxStorageMb: limits.perTripMaxStorageMb,
+      maxTripArchiveStorageMb: limits.maxTripArchiveStorageMb,
+    };
+  };
+
+  app.get(
+    '/api/realtime/groups/:groupId/attachments-list',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { groupId } = request.params as { groupId: string };
+      await requireGroupAccess(user, groupId, { allowSpectator: true });
+      const res = await pool.query<{
+        id: string;
+        kind: string;
+        original_filename: string;
+        mime_type: string;
+        byte_size: string | number;
+        duration_ms: number | null;
+        created_at: Date | string;
+      }>(
+        `SELECT id, kind, original_filename, mime_type, byte_size, duration_ms, created_at
+         FROM message_attachments
+         WHERE group_id = $1 AND message_id IS NOT NULL
+         ORDER BY created_at DESC
+         LIMIT 100`,
+        [groupId],
+      );
+      return {
+        attachments: res.rows.map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          originalFilename: r.original_filename,
+          mimeType: r.mime_type,
+          byteSize: Number(r.byte_size ?? 0),
+          durationMs: r.duration_ms !== null ? Number(r.duration_ms) : null,
+          createdAt: new Date(r.created_at).toISOString(),
+        })),
+      };
+    },
+  );
+
+  app.get(
+    '/api/realtime/trips',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { groupId } = (request.query ?? {}) as { groupId?: string };
+      if (!groupId) throw new DomainError(400, 'groupId query parameter is required.');
+      await requireGroupAccess(user, groupId, { allowSpectator: true });
+      const trips = await listGroupTrips(pool, groupId, user.id);
+      return { trips };
+    },
+  );
+
+  app.post(
+    '/api/realtime/trips',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      const parsed = CreateTripSchema.safeParse(request.body);
+      if (!parsed.success) {
+        throw new DomainError(400, parsed.error.issues[0]?.message ?? 'Invalid trip payload.');
+      }
+      await requireGroupAccess(user, parsed.data.groupId, { allowSpectator: false });
+      const trip = await createTrip(pool, user.id, parsed.data);
+      const groupName = await resolveGroupName(parsed.data.groupId);
+      loggerHandle.logger.info(
+        {
+          action: 'trip.created',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          groupId: parsed.data.groupId,
+          groupName,
+          tripId: trip.id,
+          title: trip.title,
+          stopCount: trip.stopCount,
+        },
+        `${user.username} created trip "${trip.title}" in group "${groupName}"`,
+      );
+      return reply.code(201).send({ trip });
+    },
+  );
+
+  app.get(
+    '/api/realtime/trips/:tripId',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { tripId } = request.params as { tripId: string };
+      const { groupId } = (request.query ?? {}) as { groupId?: string };
+      assertUuid(tripId, 'tripId');
+      if (!groupId) throw new DomainError(400, 'groupId query parameter is required.');
+      await requireGroupAccess(user, groupId, { allowSpectator: true });
+      const trip = await getTripDetail(pool, tripId, groupId, user.id);
+      if (!trip) throw new DomainError(404, 'Trip not found.');
+      return { trip };
+    },
+  );
+
+  app.patch(
+    '/api/realtime/trips/:tripId',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { tripId } = request.params as { tripId: string };
+      assertUuid(tripId, 'tripId');
+      const parsed = UpdateTripSchema.safeParse(request.body);
+      if (!parsed.success) {
+        throw new DomainError(400, parsed.error.issues[0]?.message ?? 'Invalid trip update.');
+      }
+      await requireGroupAccess(user, parsed.data.groupId, { allowSpectator: false });
+      const trip = await updateTrip(pool, tripId, parsed.data.groupId, user.id, parsed.data);
+      if (!trip) throw new DomainError(404, 'Trip not found.');
+      loggerHandle.logger.info(
+        {
+          action: 'trip.updated',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          groupId: parsed.data.groupId,
+          tripId: trip.id,
+          title: trip.title,
+          status: trip.status,
+        },
+        `${user.username} updated trip "${trip.title}"`,
+      );
+      return { trip };
+    },
+  );
+
+  app.delete(
+    '/api/realtime/trips/:tripId',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { tripId } = request.params as { tripId: string };
+      const { groupId } = (request.query ?? {}) as { groupId?: string };
+      assertUuid(tripId, 'tripId');
+      if (!groupId) throw new DomainError(400, 'groupId query parameter is required.');
+      const membership = await requireGroupAccess(user, groupId, { allowSpectator: false });
+      const existing = await getTripDetail(pool, tripId, groupId, user.id);
+      if (!existing) throw new DomainError(404, 'Trip not found.');
+      if (
+        existing.createdBy !== user.id &&
+        membership.role !== 'ADMIN' &&
+        user.role !== 'HOST_ADMIN'
+      ) {
+        throw new DomainError(403, 'Only the trip creator or a group admin can delete this trip.');
+      }
+      await deleteTrip(pool, tripId, groupId);
+      loggerHandle.logger.info(
+        {
+          action: 'trip.deleted',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          groupId,
+          tripId,
+          title: existing.title,
+        },
+        `${user.username} deleted trip "${existing.title}" (underlying chat/moments preserved)`,
+      );
+      return { ok: true, tripId };
+    },
+  );
+
+  app.put(
+    '/api/realtime/trips/:tripId/rsvp',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { tripId } = request.params as { tripId: string };
+      assertUuid(tripId, 'tripId');
+      const parsed = UpsertTripRsvpSchema.safeParse(request.body);
+      if (!parsed.success) {
+        throw new DomainError(400, parsed.error.issues[0]?.message ?? 'Invalid RSVP payload.');
+      }
+      await requireGroupAccess(user, parsed.data.groupId, { allowSpectator: true });
+      const trip = await upsertTripRsvp(
+        pool,
+        tripId,
+        parsed.data.groupId,
+        user.id,
+        parsed.data.rsvpStatus,
+        parsed.data.autoSaveEnabled,
+      );
+      if (!trip) throw new DomainError(404, 'Trip not found.');
+      loggerHandle.logger.info(
+        {
+          action: 'trip.rsvp_updated',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          groupId: parsed.data.groupId,
+          tripId,
+          rsvpStatus: parsed.data.rsvpStatus,
+          autoSaveEnabled: trip.myAutoSaveEnabled,
+        },
+        `${user.username} set RSVP to ${parsed.data.rsvpStatus} for trip "${trip.title}"`,
+      );
+      return { trip };
+    },
+  );
+
+  app.post(
+    '/api/realtime/trips/:tripId/assets',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      const { tripId } = request.params as { tripId: string };
+      assertUuid(tripId, 'tripId');
+      const parsed = PinTripAssetSchema.safeParse(request.body);
+      if (!parsed.success) {
+        throw new DomainError(400, parsed.error.issues[0]?.message ?? 'Invalid trip asset payload.');
+      }
+      await requireGroupAccess(user, parsed.data.groupId, { allowSpectator: false });
+      const limits = await getTripQuotaLimits();
+      try {
+        const res = await pinTripAssetWithQuota(pool, {
+          tripId,
+          groupId: parsed.data.groupId,
+          addedBy: user.id,
+          assetType: parsed.data.assetType,
+          chatAttachmentId: parsed.data.chatAttachmentId,
+          locationVideoId: parsed.data.locationVideoId,
+          limits,
+        });
+        if (!res) throw new DomainError(404, 'Trip not found.');
+        const trip = await getTripDetail(pool, tripId, parsed.data.groupId, user.id);
+        loggerHandle.logger.info(
+          {
+            action: 'trip.asset_pinned',
+            userId: user.id,
+            username: user.username,
+            email: user.email,
+            groupId: parsed.data.groupId,
+            tripId,
+            assetId: res.assetId,
+            assetType: parsed.data.assetType,
+            alreadyPinned: res.alreadyPinned,
+          },
+          `${user.username} pinned a ${parsed.data.assetType} to trip "${trip?.title ?? tripId}"`,
+        );
+        return reply.code(res.alreadyPinned ? 200 : 201).send({ assetId: res.assetId, trip });
+      } catch (err) {
+        if (err instanceof TripQuotaExceededError) {
+          return reply.code(413).send({
+            error: TRIP_QUOTA_EXCEEDED_MESSAGE,
+            code: err.code,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete(
+    '/api/realtime/trips/:tripId/assets/:assetId',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest) => {
+      const user = request.authUser!;
+      const { tripId, assetId } = request.params as { tripId: string; assetId: string };
+      const { groupId } = (request.query ?? {}) as { groupId?: string };
+      assertUuid(tripId, 'tripId');
+      assertUuid(assetId, 'assetId');
+      if (!groupId) throw new DomainError(400, 'groupId query parameter is required.');
+      await requireGroupAccess(user, groupId, { allowSpectator: false });
+      const removed = await unpinTripAsset(pool, tripId, groupId, assetId);
+      if (!removed) throw new DomainError(404, 'Trip asset not found.');
+      const trip = await getTripDetail(pool, tripId, groupId, user.id);
+      loggerHandle.logger.info(
+        {
+          action: 'trip.asset_unpinned',
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          groupId,
+          tripId,
+          assetId,
+        },
+        `${user.username} removed an item from trip "${trip?.title ?? tripId}"`,
+      );
+      return { ok: true, trip };
+    },
+  );
+
+  app.post(
+    '/api/realtime/trips/:tripId/snapshot',
+    { preHandler: [requireAuth] },
+    async (request: AuthenticatedRequest, reply) => {
+      const user = request.authUser!;
+      const { tripId } = request.params as { tripId: string };
+      const body = (request.body ?? {}) as { groupId?: string };
+      assertUuid(tripId, 'tripId');
+      if (!body.groupId) throw new DomainError(400, 'groupId is required.');
+      await requireGroupAccess(user, body.groupId, { allowSpectator: false });
+      const limits = await getTripQuotaLimits();
+      try {
+        const snap = await snapshotTripTrailWithQuota(pool, tripId, body.groupId, limits);
+        if (!snap) throw new DomainError(404, 'Trip not found.');
+        const trip = await getTripDetail(pool, tripId, body.groupId, user.id);
+        loggerHandle.logger.info(
+          {
+            action: 'trip.trail_snapshot_saved',
+            userId: user.id,
+            username: user.username,
+            email: user.email,
+            groupId: body.groupId,
+            tripId,
+            pointCount: snap.pointCount,
+            snapshotBytes: snap.snapshotBytes,
+          },
+          `${user.username} saved a ${snap.pointCount}-point trail snapshot for trip "${trip?.title ?? tripId}"`,
+        );
+        return { ...snap, trip };
+      } catch (err) {
+        if (err instanceof TripQuotaExceededError) {
+          return reply.code(413).send({
+            error: TRIP_QUOTA_EXCEEDED_MESSAGE,
+            code: err.code,
+          });
+        }
+        throw err;
+      }
     },
   );
 
@@ -1943,6 +2357,23 @@ export async function createRealtimeServer(options: RealtimeServiceOptions = {})
           const preview = truncatePreview(message.content);
           const attachmentCount = message.attachments?.length ?? 0;
           void pushNotifications.notifyChatMessage(message, groupName).catch(() => {});
+          if (attachmentCount > 0 && message.attachments) {
+            void loadResourceLimitsSettings(redis, { maxMediaStorageMb: defaultMaxMediaStorageMb })
+              .then((limits) =>
+                autoLinkMediaToActiveTrips(pool, {
+                  groupIds: [message.groupId],
+                  uploaderId: user.id,
+                  recordedAtIso: message.createdAt,
+                  assetType: 'chat_attachment',
+                  assetIds: message.attachments!.map((a) => a.id),
+                  limits: {
+                    perTripMaxStorageMb: limits.perTripMaxStorageMb,
+                    maxTripArchiveStorageMb: limits.maxTripArchiveStorageMb,
+                  },
+                }),
+              )
+              .catch(() => {});
+          }
           loggerHandle.logger.info(
             {
               action: 'chat.message_sent',

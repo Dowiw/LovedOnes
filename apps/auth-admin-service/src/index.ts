@@ -15,6 +15,7 @@ import {
   getMediaDatabaseSummary,
   getScheduledSystemUpdate,
   getServerSetting,
+  getTripStorageSummary,
   getUserMapDownloadRequests,
   listMapDownloadRequests,
   listMediaStorageKeysForUser,
@@ -264,6 +265,7 @@ export async function createAuthAdminServer(options: AuthAdminOptions = {}): Pro
     getMapStorageSummary: () => mapRegions.getMapStorageSummary(),
     getMediaStorageSummary: () =>
       getMediaDatabaseSummary(pool, process.env.ATTACHMENTS_DIR ?? null),
+    getTripStorageSummary: (limits) => getTripStorageSummary(pool, limits),
   });
 
   // Periodic automatic cleanup of expired log files, Redis buffers, expired share links, and retention policies

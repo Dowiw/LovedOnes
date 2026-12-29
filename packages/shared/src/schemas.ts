@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TripStorageSummarySchema } from './trips.js';
 
 export const SystemRoleSchema = z.enum(['HOST_ADMIN', 'USER']);
 export type SystemRole = z.infer<typeof SystemRoleSchema>;
@@ -914,6 +915,8 @@ export const ResourceLimitsSettingsSchema = z.object({
   maxAttachmentMb: z.number().min(1).max(500).default(25),
   maxVideoSnippetMb: z.number().min(1).max(500).default(35),
   maxMediaStorageMb: z.number().min(0).max(1_000_000).default(0),
+  perTripMaxStorageMb: z.number().min(0).max(1_000_000).default(0),
+  maxTripArchiveStorageMb: z.number().min(0).max(1_000_000).default(0),
   autoTrimOnQuota: z.boolean().default(true),
   updatedAt: z.string().nullable().optional(),
 });
@@ -931,6 +934,8 @@ export const UpdateResourceLimitsSchema = z.object({
   maxAttachmentMb: z.number().min(1).max(500).optional(),
   maxVideoSnippetMb: z.number().min(1).max(500).optional(),
   maxMediaStorageMb: z.number().min(0).max(1_000_000).optional(),
+  perTripMaxStorageMb: z.number().min(0).max(1_000_000).optional(),
+  maxTripArchiveStorageMb: z.number().min(0).max(1_000_000).optional(),
   autoTrimOnQuota: z.boolean().optional(),
 });
 export type UpdateResourceLimitsInput = z.infer<typeof UpdateResourceLimitsSchema>;
@@ -985,6 +990,7 @@ export const SystemTelemetrySchema = z.object({
   databaseBreakdown: DatabaseBreakdownSchema.optional(),
   mapStorage: MapStorageSummarySchema.optional(),
   mediaStorage: MediaStorageSummarySchema.optional(),
+  tripStorage: TripStorageSummarySchema.optional(),
   redis: RedisTelemetrySchema.optional(),
   nodes: z.array(ServiceNodeTelemetrySchema).optional(),
   resourceLimits: ResourceLimitsSettingsSchema.optional(),
