@@ -4,10 +4,10 @@ Thanks for helping improve LovedOnes! Whether it's a bug fix, doc tweak, or new 
 
 ## Get Oriented
 
-- **[README.md](README.md)** — Setup and what each piece does.
-- **[GLOSSARY.md](GLOSSARY.md)** — Shared names for core concepts (`Account`, `Group`, `Membership`, `PrivacyMode`, etc.).
-- **[SPEC.md](SPEC.md)** — System architecture and SQL schema.
-- **[TESTING.md](TESTING.md)** — How to run unit, integration, Docker, and UI checks.
+- **[README.md](../README.md)** — Setup and what each piece does.
+- **[docs/GLOSSARY.md](../docs/GLOSSARY.md)** — Shared names for core concepts (`Account`, `Group`, `Membership`, `PrivacyMode`, `GroupTrip`, etc.).
+- **[docs/SPEC.md](../docs/SPEC.md)** — System architecture and SQL schema.
+- **[docs/TESTING.md](../docs/TESTING.md)** — How to run unit, integration, Docker, and UI checks.
 
 ## Local Setup
 
@@ -31,11 +31,11 @@ NEXT_PUBLIC_GATEWAY_URL=http://localhost:8080 pnpm --filter @loved-ones/web-dash
 
 ## Before You Open a PR
 
-1. Run the checks (with dev Postgres & Redis up for integration tests — see [TESTING.md](TESTING.md)):
+1. Run the checks (with dev Postgres & Redis up for integration tests — see [docs/TESTING.md](../docs/TESTING.md)):
    ```bash
    pnpm build
    pnpm typecheck
    pnpm test
    ```
 2. Write clear commit messages describing *why* the change matters.
-3. By contributing, you agree your changes are licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE).
+3. By contributing, you agree your changes are licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](../LICENSE).

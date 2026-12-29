@@ -5,7 +5,7 @@
 #   DOCKER_DATABASE_URL=postgresql://user:pass@db.example.com:5432/lovedones \
 #   DATABASE_SSL=require \
 #   DOCKER_REDIS_URL=rediss://redis.example.com:6379 \
-#   docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d --build
+#   docker compose -f docker-compose.yml -f infra/docker/docker-compose.cloud.yml up -d --build
 services:
   postgres:
     profiles: ["disabled"]

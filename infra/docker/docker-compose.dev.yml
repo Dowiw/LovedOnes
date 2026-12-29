@@ -1,3 +1,5 @@
+name: lovedones
+
 services:
   postgres:
     image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4-alpine}
@@ -10,7 +12,8 @@ services:
       - "5432:5432"
     volumes:
       - pgdata_dev:/var/lib/postgresql/data
-      - ./packages/db/migrations/0001_init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ../../packages/db/migrations/0001_init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ../../packages/db/migrations/0002_trips.sql:/docker-entrypoint-initdb.d/02-trips.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-lovedones}"]
       interval: 5s
@@ -38,8 +41,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./infra/caddy/Caddyfile.dev:/etc/caddy/Caddyfile:ro
-      - ./infra/tiles:/srv/tiles:ro
+      - ../caddy/Caddyfile.dev:/etc/caddy/Caddyfile:ro
+      - ../tiles:/srv/tiles:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -38,14 +38,15 @@ Runs on any container host or server — cloud VMs, bare-metal Linux servers, ho
 
 ## What It Does
 
-- **Private location sharing & group chat:** See where your groups are on a live map (including 3D globe + day/night terminator), check in, set geofenced places, and message each other in real time.
+- **Private location sharing & group chat:** See where your groups are on a live map (including 3D globe + day/night terminator), check in, set geofenced places, and message each other in real time with media attachments and read receipts.
 - **Privacy per group:** Choose whether each group sees your **Exact** location, an **Approximate (~1 km)** area, or **Ghost** mode (hidden).
-- **Road-snapped Trails & Timelapse:** Replay recent movement segmented by Walking, Running, Cycling, Transit, or Driving alongside trip summaries.
-- **Per-user personalization:** Customize interface hues, activity palette groups, map accents, and light/dark/system map themes per user.
+- **Road-snapped Trails, Timelapse & Moments:** Replay multi-day movement segmented by Walking, Running, Cycling, Transit, or Driving alongside geo-tagged photo/video **Moments** that queue automatically when offline and upload on reconnect.
+- **Group Trips & Archived Timelapses:** Plan multi-stop shared itineraries with map stop picking, participant RSVPs (including `SPECTATOR`), auto-linked Moments/media backed by host-configured **Trip Storage Pools**, and archived timelapse replay.
+- **Per-user personalization & Sound Library:** Customize Material 3 interface hues, activity palette groups, map accents, light/dark/system map themes, and curated UI sound-effect packs per user.
 - **Easy QR code invites:** Generate an invite link or QR code from `/admin/invites` — family members scan it to connect automatically without typing server URLs or settings.
-- **Self-hosted maps:** Map tiles live on your own server ([`infra/tiles/`](infra/tiles/)) instead of relying on commercial map APIs, with on-demand city region downloads.
-- **Works in browsers & on mobile:** Use the web dashboard from any desktop or mobile browser, or run the native Expo mobile app with background tracking and offline SQLite caching when signal drops.
-- **Host Admin console:** Monitor server telemetry, disk/database quotas, live server logs, feature policies, and scheduled remote updates right in your browser at `/admin`.
+- **Self-hosted maps & offline caching:** Map tiles live on your own server ([`infra/tiles/`](infra/tiles/)) instead of relying on commercial map APIs, with on-demand city region downloads and mobile offline map caching with a daily Auto-update toggle.
+- **Works in browsers & on mobile:** Use the web dashboard from any desktop or mobile browser, or run the native Expo mobile app (`v0.2.0` UI parity) with background tracking and SQLite offline queues for locations and Moments.
+- **Host Admin console:** Monitor server telemetry, disk/database and Trip Storage Pool quotas, live server logs, Sound Library packs, feature policies, and scheduled remote updates right in your browser at `/admin`.
 
 ---
 
@@ -59,9 +60,10 @@ Runs on any container host or server — cloud VMs, bare-metal Linux servers, ho
 | Area | Highlights | Preview |
 |---|---|---|
 | **Live Map & Privacy** | Group switcher, `EXACT` / `FUZZED` / `GHOST` pins, 3D globe & terminator, geofenced places, chat | _Preview capture pending_ |
-| **Trails & Timelapse** | Road/rail-snapped segments, synchronized playback scrub, trip cards | _Preview capture pending_ |
-| **Personalization** | Custom interface hue, surface wash, activity palette groups, pin halo/fuzz colors | _Preview capture pending_ |
-| **Host Admin (`/admin`)** | Feature access policies, manual tile request queue, live log terminal, remote updates | _Preview capture pending_ |
+| **Trails & Timelapse** | Road/rail-snapped segments, synchronized playback scrub, trail trip cards | _Preview capture pending_ |
+| **Group Trips & Moments** | Multi-stop itineraries, map stop picking, RSVPs, geo-tagged Moments, archived timelapse replay | _Preview capture pending_ |
+| **Personalization & Audio** | Custom interface hue, surface wash, activity palette groups, pin halo/fuzz colors, Sound Library | _Preview capture pending_ |
+| **Host Admin (`/admin`)** | Feature access policies, Trip Storage Pool quotas, Sound Library, tile request queue, live log terminal, remote updates | _Preview capture pending_ |
 
 </details>
 
@@ -178,13 +180,13 @@ pnpm test
 
 Traffic enters through a single reverse proxy gateway (`gateway`), so only one port is exposed:
 
-- **Web App (`apps/web-dashboard`):** User map UI, `/join` invite page, `/admin` telemetry & logs console.
-- **Auth & Admin (`apps/auth-admin-service`):** Accounts, password hashing, JWT sessions, group permissions, QR invites, and system telemetry.
-- **Live Tracking & Chat (`apps/realtime-service`):** WebSocket + REST location ingestion, privacy filtering, check-in requests, geofenced places, and group chat.
+- **Web App (`apps/web-dashboard`):** User map UI, Trails/Trips/Moments, `/join` invite page, `/share/:token` guest views, and `/admin` telemetry & logs console.
+- **Auth & Admin (`apps/auth-admin-service`):** Accounts, password hashing, JWT sessions, group permissions, QR invites, Sound Library, feature policies, and system telemetry.
+- **Live Tracking, Trips & Chat (`apps/realtime-service`):** WebSocket + REST location ingestion, privacy filtering, check-in requests, geofenced places, Moments, Group Trips, and group chat with attachments & read receipts.
 - **Map Tiles (`gateway` / optional `apps/map-service`):** Static HTTP byte-range server for `.pmtiles` archives and map styles (`apps/map-service` remains available via the `standalone-maps` profile or standalone Node).
-- **Database (`packages/db`):** Spatial SQL database and pub/sub message broker.
+- **Database (`packages/db`):** Spatial SQL database (`PostGIS`), seeders, Trip Storage Pool helpers, and Redis pub/sub message broker.
 
-For deeper technical details, see [SPEC.md](SPEC.md), [GLOSSARY.md](GLOSSARY.md), and [AGENTS.md](AGENTS.md).
+For deeper technical details, see [docs/SPEC.md](docs/SPEC.md), [docs/GLOSSARY.md](docs/GLOSSARY.md), [docs/TESTING.md](docs/TESTING.md), [AGENTS.md](AGENTS.md), and [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ---
 
@@ -202,3 +204,4 @@ This program is free software: you can redistribute it and/or modify it under th
 - **Map POI Icons:** [Mapbox Maki](https://github.com/mapbox/maki) (`CC0 1.0`, bundled into self-hosted sprites under [`infra/tiles/sprites/`](infra/tiles/sprites/CREDITS.md)) packed with [`spreet`](https://github.com/flother/spreet) (`MIT`).
 - **Map Typography:** [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) (`SIL Open Font License 1.1`, self-hosted SDF glyphs under [`infra/tiles/fonts/`](infra/tiles/fonts/OFL.txt)).
 - **Basemap & Vector Data:** Built for [Protomaps](https://protomaps.com) PMTiles extracts derived from [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (`ODbL`).
+- **Additional Attributions:** See [`docs/THIRD_PARTY_NOTICES`](docs/THIRD_PARTY_NOTICES).
