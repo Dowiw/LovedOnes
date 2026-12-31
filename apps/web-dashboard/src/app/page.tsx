@@ -3416,26 +3416,23 @@ export default function HomePage() {
         ) : (
           <div className="grid min-h-dvh w-full grid-cols-1 lg:grid-cols-2">
             {/* Editorial Left Brand Panel (Desktop) */}
-            <div className="hidden flex-col justify-between border-r border-zinc-200 bg-[#fafafa] p-12 dark:border-zinc-800 dark:bg-[#09090b] lg:flex xl:p-16">
-              <div className="text-base font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-                LovedOnes
-              </div>
-
-              <div className="my-auto flex flex-col items-start gap-6">
-                <BrandMark className="-ml-2 h-32 w-44 xl:h-36 xl:w-52" textured />
+            <div className="hidden flex-col items-center justify-center border-r border-zinc-200 bg-[#fafafa] p-12 text-center dark:border-zinc-800 dark:bg-[#09090b] lg:flex xl:p-16">
+              <div className="flex flex-col items-center gap-6">
+                <div className="text-5xl font-bold leading-none tracking-tight text-zinc-950 dark:text-zinc-50 xl:text-6xl">
+                  LovedOnes
+                </div>
+                <BrandMark className="h-36 w-52 xl:h-40 xl:w-56" textured />
                 <div className="space-y-3">
                   <h1 className="text-4xl font-bold leading-[1.05] tracking-tight text-zinc-950 dark:text-zinc-50 xl:text-5xl">
                     Closer, without
                     <br />
                     the noise.
                   </h1>
-                  <p className="max-w-xs text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  <p className="mx-auto max-w-sm text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
                     A quiet private map for the people who matter most.
                   </p>
                 </div>
               </div>
-
-              <div aria-hidden="true" />
             </div>
 
             {/* Right Form Panel (Desktop) / Full Minimal Screen (Mobile) */}
