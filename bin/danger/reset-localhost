@@ -27,7 +27,7 @@ token) and rebuilds a clean LovedOnes stack on localhost.
 Options:
   --confirm-reset  Skip interactive "RESET" confirmation prompt (required for
                    non-interactive/CI runs).
-  --dev            Target docker-compose.dev.yml instead of full docker-compose.yml.
+  --dev            Target infra/docker/docker-compose.dev.yml instead of full docker-compose.yml.
   --fresh-env      Back up existing .env (if present) and initialize clean localhost
                    defaults from .env.example with fresh JWT secrets.
   --wipe-logs      Remove log files inside ./logs/ (preserving .gitkeep).
@@ -125,8 +125,8 @@ case "$ARCH" in
 esac
 
 if [ "$DEV_MODE" -eq 1 ]; then
-  COMPOSE_FILE="docker-compose.dev.yml"
-  STACK_LABEL="dev backing stack (docker-compose.dev.yml)"
+  COMPOSE_FILE="infra/docker/docker-compose.dev.yml"
+  STACK_LABEL="dev backing stack (infra/docker/docker-compose.dev.yml)"
 else
   COMPOSE_FILE="docker-compose.yml"
   STACK_LABEL="full localhost stack (docker-compose.yml)"

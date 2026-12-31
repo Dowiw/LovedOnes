@@ -13,7 +13,7 @@ print_usage() {
   cat <<'EOF'
 Usage: ./bin/dev [--web-port <port>] [--seed [seed options...]]
 
-Starts backing Postgres/Redis/Caddy containers via docker-compose.dev.yml,
+Starts backing Postgres/Redis/Caddy containers via infra/docker/docker-compose.dev.yml,
 enables Developer Mode & the Prod User-Perspective Switcher (dev-only),
 prompts for the web-dashboard port when interactive (especially if 3000 is occupied),
 and runs `pnpm dev`.
@@ -234,7 +234,7 @@ export NEXT_PUBLIC_DEV_TOOLS="true"
 export ATTACHMENTS_DIR="${ATTACHMENTS_DIR:-${ROOT_DIR}/infra/attachments}"
 export TILES_DIR="${TILES_DIR:-${ROOT_DIR}/infra/tiles}"
 
-docker compose -f docker-compose.dev.yml up -d --wait --remove-orphans
+docker compose -f infra/docker/docker-compose.dev.yml up -d --wait --remove-orphans
 
 if [ "$RUN_SEED" -eq 1 ]; then
   eval "set -- ${SEED_ARGS}"

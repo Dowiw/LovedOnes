@@ -8,14 +8,16 @@ Exact steps to verify the **container stack**, the **web frontend**, the **autom
 
 ### Step 1 — Validate & Start the Stack
 
-Stop `docker-compose.dev.yml` first if it is running so ports don't collide, then launch the stack with a single command:
+Stop `infra/docker/docker-compose.dev.yml` first if it is running so ports don't collide, then launch the stack with a single command:
 
 ```bash
 # Validate Compose files
-docker compose config -q && docker compose -f docker-compose.dev.yml config -q
+docker compose config -q \
+  && docker compose -f docker-compose.yml -f infra/docker/docker-compose.cloud.yml config -q \
+  && docker compose -f infra/docker/docker-compose.dev.yml config -q
 
 # Ensure dev stack is down, then initialize .env (if absent), build, and start
-docker compose -f docker-compose.dev.yml down
+docker compose -f infra/docker/docker-compose.dev.yml down
 ./bin/start
 ```
 
@@ -49,7 +51,7 @@ Expected lines:
 
 ### Step 3 — Verify Every Gateway Route (`http://localhost:8080`)
 
-Run these checks against the reverse proxy gateway ([infra/caddy/Caddyfile](infra/caddy/Caddyfile)):
+Run these checks against the reverse proxy gateway ([infra/caddy/Caddyfile](../infra/caddy/Caddyfile)):
 
 ```bash
 # 1. Next.js HTML pages return 200 OK
@@ -147,48 +149,62 @@ With DevTools → **Network** open on `/` and `/admin`:
 ### Fast In-Process Unit & Domain Tests (No External Services Needed)
 
 ```bash
-pnpm --filter @loved-ones/shared test                                                                  # 10 tests
-pnpm --filter @loved-ones/auth-admin-service exec vitest run src/__tests__/auth-group-module.test.ts   # 7 tests
-pnpm --filter @loved-ones/realtime-service exec vitest run src/__tests__/realtime-module.test.ts       # 7 tests
-pnpm --filter @loved-ones/map-service test                                                             # 1 test
-pnpm --filter @loved-ones/web-dashboard test                                                           # 2 tests
-pnpm --filter @loved-ones/mobile-app test                                                              # 5 tests
+pnpm --filter @loved-ones/shared test                                                              # 5 files, 58 tests
+pnpm --filter @loved-ones/map-service test                                                         # 1 file, 1 test
+pnpm --filter @loved-ones/web-dashboard test                                                       # 12 files, 47 tests
+pnpm --filter @loved-ones/mobile-app test                                                          # 4 files, 41 tests
+pnpm --filter @loved-ones/auth-admin-service exec vitest run \
+  src/__tests__/auth-group-module.test.ts \
+  src/__tests__/admin-policies-and-schedule.test.ts \
+  src/__tests__/dev-impersonation.test.ts \
+  src/__tests__/forgot-password.test.ts \
+  src/__tests__/map-regions.test.ts \
+  src/__tests__/sound-library.test.ts                                                              # 6 files, 21 tests
+pnpm --filter @loved-ones/realtime-service exec vitest run \
+  src/__tests__/realtime-module.test.ts \
+  src/__tests__/media-video.test.ts \
+  src/__tests__/push-notifications.test.ts \
+  src/__tests__/road-trail-matcher.test.ts \
+  src/__tests__/share-links.test.ts                                                                # 5 files, 29 tests
 ```
 
 ### Full Build, Typecheck & Postgres/Redis Integration Tests
 
-Integration tests in `@loved-ones/db`, `auth-admin.test.ts`, and `realtime.test.ts` connect to `localhost:5432` and `localhost:6379` (which are exposed by `docker-compose.dev.yml`):
+Integration tests in `@loved-ones/db`, `auth-admin.test.ts`, and `realtime.test.ts` connect to `localhost:5432` and `localhost:6379` (exposed by `infra/docker/docker-compose.dev.yml`):
 
 ```bash
 # 1. Stop default stack cleanly (keep pgdata) and start dev backing stores
 docker compose down
-docker compose -f docker-compose.dev.yml up -d --wait postgres redis
+docker compose -f infra/docker/docker-compose.dev.yml up -d --wait postgres redis
 
-# 2. Build, typecheck, and run all 9 test files (38 tests)
+# 2. Build, typecheck, and run all 38 test files (214 tests)
 pnpm build
 pnpm typecheck
 pnpm test
 
 # 3. Restore the default stack on :8080
-docker compose -f docker-compose.dev.yml down
+docker compose -f infra/docker/docker-compose.dev.yml down
 ./bin/start
 ```
 
-> **Database isolation note:** `auth-admin.test.ts` drops and recreates `lovedones_test_auth` (Redis DB `/1`) and `realtime.test.ts` drops and recreates `lovedones_test_realtime` (Redis DB `/2`). `db.test.ts` uses `DATABASE_URL` (default `lovedones`) and deletes its synthetic test rows after running.
+> **Database isolation & parallelism note:**
+> - `auth-admin.test.ts` drops and recreates `lovedones_test_auth` (Redis DB `/1`) and `realtime.test.ts` drops and recreates `lovedones_test_realtime` (Redis DB `/2`).
+> - `@loved-ones/db` integration tests (`db.test.ts`, `seed.test.ts`, `trips.test.ts`) share `DATABASE_URL` (default `lovedones`) and clean up their synthetic rows after running. When invoking Vitest directly on `@loved-ones/db`, pass `--no-file-parallelism` so concurrent `runMigrations()` DDL statements do not deadlock:
+>   ```bash
+>   pnpm --filter @loved-ones/db exec vitest run --no-file-parallelism
+>   ```
 
-### Test Inventory
+### Test Inventory (38 files · 214 tests)
 
-| Package | Test File | Tests | Dependencies | Coverage |
-| :--- | :--- | :---: | :--- | :--- |
-| `@loved-ones/shared` | [`shared.test.ts`](packages/shared/src/__tests__/shared.test.ts) | 10 | In-process | Zod schemas, privacy fuzzing, `pino-roll`, JWT `access`/`refresh`/`tracker` tokens, OwnTracks/Overland & bbox/trail queries |
-| `@loved-ones/db` | [`db.test.ts`](packages/db/src/__tests__/db.test.ts) | 4 | Postgres (`:5432`) | PostGIS migrations, idempotent batch inserts, snapshots, spatial trails, check-in overrides & `ST_DWithin` geofences |
-| `@loved-ones/map-service` | [`map-service.test.ts`](apps/map-service/src/__tests__/map-service.test.ts) | 1 | Local `infra/tiles` | `style.json` and `HTTP 206` byte ranges on `region.pmtiles` |
-| `@loved-ones/auth-admin-service` | [`auth-group-module.test.ts`](apps/auth-admin-service/src/__tests__/auth-group-module.test.ts) | 7 | In-process | First-user `HOST_ADMIN`, atomic invites, token isolation, RBAC `403`, tracker token JTI lifecycle, telemetry thresholds |
-| `@loved-ones/auth-admin-service` | [`auth-admin.test.ts`](apps/auth-admin-service/src/__tests__/auth-admin.test.ts) | 1 | Postgres + Redis | End-to-end Argon2id registration, refresh, QR invites, `/api/admin/telemetry`, `/api/admin/logs/stream` WS |
-| `@loved-ones/realtime-service` | [`realtime-module.test.ts`](apps/realtime-service/src/__tests__/realtime-module.test.ts) | 7 | In-process | Privacy modes, Null Island/accuracy/velocity filtering, OwnTracks/Overland, `ETag`/`?since=`, trails, check-ins & places |
-| `@loved-ones/realtime-service` | [`realtime.test.ts`](apps/realtime-service/src/__tests__/realtime.test.ts) | 1 | Postgres + Redis | Live Socket.io + REST GPS ingestion, `304` snapshots, `/trails`, check-ins, `ST_DWithin` place alerts & telemetry |
-| `@loved-ones/web-dashboard` | [`api-helpers.test.ts`](apps/web-dashboard/src/__tests__/api-helpers.test.ts) | 2 | In-process | Byte formatting, relative gateway URL resolution, log WebSocket URL builder |
-| `@loved-ones/mobile-app` | [`mobile.test.ts`](apps/mobile-app/src/__tests__/mobile.test.ts) | 5 | In-process | QR JSON & `/join?token=...` parsing, offline queue flush, `pmtiles://` styles, launch permission fallback |
+| Package | Files | Tests | Dependencies | Key Coverage |
+| :--- | :---: | :---: | :--- | :--- |
+| [`@loved-ones/shared`](../packages/shared/src/__tests__/) | 5 | 58 | In-process | Zod schemas (`shared.test.ts`), privacy fuzzing, `pino-roll`, JWT tokens, OwnTracks/Overland, media/Moment schemas (`media.test.ts`), map clustering (`map-clustering.test.ts`), Material 3 customization (`m3-customization.test.ts`), Group Trip schemas & storage pool validation (`trips.test.ts`) |
+| [`@loved-ones/db`](../packages/db/src/__tests__/) | 3 | 15 | Postgres (`:5432`) | PostGIS migrations (`0001_init.sql`, `0002_trips.sql`), idempotent GPS inserts, spatial trails, check-ins & `ST_DWithin` geofences (`db.test.ts`), idempotent demo seeding (`seed.test.ts`), Group Trip CRUD, RSVPs, unique-byte quota accounting, atomic rollback, retention guards & tombstoning (`trips.test.ts`) |
+| [`@loved-ones/map-service`](../apps/map-service/src/__tests__/) | 1 | 1 | Local `infra/tiles` | `style.json` and `HTTP 206` byte ranges on `region.pmtiles` (`map-service.test.ts`) |
+| [`@loved-ones/auth-admin-service`](../apps/auth-admin-service/src/__tests__/) | 7 | 22 | 6 in-process, 1 Postgres + Redis | First-user `HOST_ADMIN`, atomic invites, RBAC `403`, tracker tokens (`auth-group-module.test.ts`), feature policies & update schedule (`admin-policies-and-schedule.test.ts`), Sound Library packs & uploads (`sound-library.test.ts`), map regions (`map-regions.test.ts`), recovery codes (`forgot-password.test.ts`), dev impersonation (`dev-impersonation.test.ts`), E2E auth + `/api/admin/telemetry` + live log WS (`auth-admin.test.ts`) |
+| [`@loved-ones/realtime-service`](../apps/realtime-service/src/__tests__/) | 6 | 30 | 5 in-process, 1 Postgres + Redis | Privacy filtering, Null Island/accuracy/velocity guards, OwnTracks/Overland, `ETag`/`?since=`, trails, check-ins, places, Group Trips (`realtime-module.test.ts`), Moments & chat media (`media-video.test.ts`), Web Push (`push-notifications.test.ts`), road-matched trails & 5-minute dwell splits (`road-trail-matcher.test.ts`), guest `ShareLink`s (`share-links.test.ts`), live Socket.io + REST E2E (`realtime.test.ts`) |
+| [`@loved-ones/web-dashboard`](../apps/web-dashboard/src/__tests__/) | 12 | 47 | In-process | Gateway/WS helpers (`api-helpers.test.ts`), admin telemetry & quota panels (`admin-resource-panels.test.ts`), M3 customization (`customization.test.ts`), group chat attachments & read cursors (`group-chat.test.ts`), cluster pills (`map-clustering-ui.test.ts`), map style/theme/viewport (`map-style-url.test.ts`, `map-theme.test.ts`, `map-viewport.test.ts`, `mobile-viewport.test.ts`), IndexedDB offline Moment queue (`offline-moment-queue.test.ts`), PWA Web Push (`pwa-push.test.ts`), Sound Library UI (`sound-settings.test.ts`) |
+| [`@loved-ones/mobile-app`](../apps/mobile-app/src/__tests__/) | 4 | 41 | In-process | QR & `/join?token=...` onboarding, offline location queue, `pmtiles://` styles (`mobile.test.ts`), M3 mobile UI parity & controls (`mobile-ui-rehaul.test.ts`), SQLite offline Moment queue (`offline-moment-queue.test.ts`), Group Trips API client & stop/RSVP helpers (`trips-api.test.ts`) |
 
 ---
 
@@ -203,8 +219,8 @@ Because the mobile client bundles native map rendering (`@maplibre/maplibre-reac
    ```
 3. **Test end-to-end on device:**
    - Scan the QR code from `/admin/invites` on `QrOnboardingScreen` and verify `serverUrl` binds automatically.
-   - Verify map tiles load from `/tiles/region.pmtiles` (swap [`infra/tiles/region.pmtiles`](infra/tiles/region.pmtiles) with a regional vector extract for street-level detail).
-   - Enable background tracking, toggle offline/airplane mode for 1–2 minutes to buffer points locally, then reconnect and confirm queued points flush to `POST /api/realtime/locations`.
+   - Verify map tiles load from `/tiles/region.pmtiles` (swap [`infra/tiles/region.pmtiles`](../infra/tiles/region.pmtiles) with a regional vector extract for street-level detail).
+   - Enable background tracking, toggle offline/airplane mode for 1–2 minutes to buffer points and Moments locally, then reconnect and confirm queued points flush to `POST /api/realtime/locations` and queued Moments upload automatically.
 
 ---
 
@@ -212,7 +228,7 @@ Because the mobile client bundles native map rendering (`@maplibre/maplibre-reac
 
 ### Seeding Demo Data & Bundled Offline Assets
 
-Populate Postgres/PostGIS, Redis telemetry defaults, and `./infra/attachments` with multi-role Accounts, Groups, multi-modal `Trail`s + `Timelapse` video snippets, saved `Place`s, Group chat media (photo, voice memo, PDF), `CheckInRequest`s, active `Invite` + `ShareLink`, and `/admin` moderation queues:
+Populate Postgres/PostGIS, Redis telemetry defaults, and `./infra/attachments` with multi-role Accounts, Groups, multi-modal `Trail`s + `Moment`s (photo/video), seeded `GroupTrip`s (`City Day Out`, `Ridge Lookout Ride`, and `Spring Lookout Archive` with stops, RSVPs, linked Moments, and trail snapshots), saved `Place`s, Group chat media (photo, voice memo, PDF) + read cursors, `CheckInRequest`s, active `Invite` + `ShareLink`, and `/admin` moderation queues:
 
 ```bash
 # Option A: Start dev stack and seed in one command

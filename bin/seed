@@ -13,7 +13,7 @@ Usage: ./bin/seed [--compose | --dev] [seed options...]
 
 Modes:
   --compose, --prod   Run seeding against the docker-compose.yml stack (Postgres/Redis on internal_net)
-  --dev               Run seeding against the local bin/dev stack (docker-compose.dev.yml + pnpm)
+  --dev               Run seeding against the local bin/dev stack (infra/docker/docker-compose.dev.yml + pnpm)
 
 Seed options (forwarded to packages/db/src/seed.ts):
   --reset             Clear previously seeded demo rows/assets while preserving any existing HOST_ADMIN
@@ -106,7 +106,7 @@ fi
 if [ "$MODE" = "auto" ]; then
   if command -v docker >/dev/null 2>&1 && [ -n "$(docker compose ps -q postgres 2>/dev/null || true)" ]; then
     MODE="compose"
-  elif command -v docker >/dev/null 2>&1 && [ -n "$(docker compose -f docker-compose.dev.yml ps -q postgres 2>/dev/null || true)" ]; then
+  elif command -v docker >/dev/null 2>&1 && [ -n "$(docker compose -f infra/docker/docker-compose.dev.yml ps -q postgres 2>/dev/null || true)" ]; then
     MODE="dev"
   elif command -v pnpm >/dev/null 2>&1; then
     MODE="dev"
@@ -116,8 +116,8 @@ if [ "$MODE" = "auto" ]; then
 fi
 
 if [ "$MODE" = "dev" ]; then
-  if command -v docker >/dev/null 2>&1 && [ -f docker-compose.dev.yml ]; then
-    docker compose -f docker-compose.dev.yml up -d --wait postgres redis
+  if command -v docker >/dev/null 2>&1 && [ -f infra/docker/docker-compose.dev.yml ]; then
+    docker compose -f infra/docker/docker-compose.dev.yml up -d --wait postgres redis
   fi
   eval "set -- ${PASS_ARGS}"
   exec pnpm --filter @loved-ones/db seed "$@"
