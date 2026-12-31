@@ -77,6 +77,8 @@ import {
   type MapRegion,
   type MatchedUserTrail,
   type MemberPresenceUpdate,
+  type OverlandPresetId,
+  type OverlandStatusView,
   type PlaceTransitionEvent,
   type PrivacyMode,
   type PublicLoginConfig,
@@ -130,6 +132,7 @@ import {
   TrailsTimelapseOverlay,
   type TrailsTimeRangeState,
 } from '@/components/TrailsTimelapseOverlay';
+import { OverlandSetupControls } from '@/components/OverlandSetupControls';
 import { TripsPanel } from '@/components/TripsPanel';
 import {
   ACCOUNT_REMOVED_DEFAULT_MESSAGE,
@@ -170,6 +173,7 @@ import {
   apiRespondLocationRequest,
   apiRevokeShareLink,
   apiRevokeTrackerToken,
+  apiUpdateOverlandSettings,
   apiSendLocationBatch,
   apiTestWebPush,
   apiUpdatePrivacy,
@@ -401,6 +405,8 @@ export default function HomePage() {
   const [trackerActive, setTrackerActive] = useState(false);
   const [trackerTtlSeconds, setTrackerTtlSeconds] = useState(0);
   const [trackerIssued, setTrackerIssued] = useState<TrackerTokenResponse | null>(null);
+  const [overlandStatus, setOverlandStatus] = useState<OverlandStatusView | null>(null);
+  const [overlandBusy, setOverlandBusy] = useState(false);
   const [trackerLoading, setTrackerLoading] = useState(false);
   const [trackerFeedback, setTrackerFeedback] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -1560,6 +1566,7 @@ export default function HomePage() {
       .then((st) => {
         setTrackerActive(st.active);
         setTrackerTtlSeconds(st.ttlSeconds);
+        setOverlandStatus(st.overland ?? null);
       })
       .catch(() => { });
   }, [session?.accessToken, refreshGroups]);
@@ -1582,7 +1589,8 @@ export default function HomePage() {
       setTrackerIssued(created);
       setTrackerActive(true);
       setTrackerTtlSeconds(created.expiresInDays * 86400);
-      setTrackerFeedback('Tracker token ready');
+      if (created.overland) setOverlandStatus(created.overland);
+      setTrackerFeedback('Tracker token ready (Balanced preset armed)');
     } catch (err) {
       setGeoStatus(err instanceof Error ? err.message : 'Failed to generate tracker token');
     } finally {
@@ -1599,11 +1607,52 @@ export default function HomePage() {
       setTrackerIssued(null);
       setTrackerActive(false);
       setTrackerTtlSeconds(0);
+      setOverlandStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              pendingPreset: null,
+              pendingReason: null,
+              pendingQueuedAt: null,
+              batterySaverActive: false,
+            }
+          : null,
+      );
       setTrackerFeedback('Tracker token revoked');
     } catch {
       // ignore
     } finally {
       setTrackerLoading(false);
+    }
+  }
+
+  async function handleSelectOverlandPreset(preset: OverlandPresetId) {
+    if (!session) return;
+    setOverlandBusy(true);
+    setTrackerFeedback(null);
+    try {
+      const res = await apiUpdateOverlandSettings(session.accessToken, { preset });
+      setOverlandStatus(res.overland);
+      setTrackerFeedback('Overland preset queued for next check-in');
+    } catch (err) {
+      setGeoStatus(err instanceof Error ? err.message : 'Failed to update Overland preset');
+    } finally {
+      setOverlandBusy(false);
+    }
+  }
+
+  async function handleToggleOverlandAutoBatterySaver(enabled: boolean) {
+    if (!session) return;
+    setOverlandBusy(true);
+    try {
+      const res = await apiUpdateOverlandSettings(session.accessToken, {
+        autoBatterySaver: enabled,
+      });
+      setOverlandStatus(res.overland);
+    } catch (err) {
+      setGeoStatus(err instanceof Error ? err.message : 'Failed to update Auto Battery Saver');
+    } finally {
+      setOverlandBusy(false);
     }
   }
 
@@ -3367,26 +3416,23 @@ export default function HomePage() {
         ) : (
           <div className="grid min-h-dvh w-full grid-cols-1 lg:grid-cols-2">
             {/* Editorial Left Brand Panel (Desktop) */}
-            <div className="hidden flex-col justify-between border-r border-zinc-200 bg-[#fafafa] p-12 dark:border-zinc-800 dark:bg-[#09090b] lg:flex xl:p-16">
-              <div className="text-base font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-                LovedOnes
-              </div>
-
-              <div className="my-auto flex flex-col items-start gap-6">
-                <BrandMark className="-ml-2 h-32 w-44 xl:h-36 xl:w-52" textured />
+            <div className="hidden flex-col items-center justify-center border-r border-zinc-200 bg-[#fafafa] p-12 text-center dark:border-zinc-800 dark:bg-[#09090b] lg:flex xl:p-16">
+              <div className="flex flex-col items-center gap-6">
+                <div className="text-5xl font-bold leading-none tracking-tight text-zinc-950 dark:text-zinc-50 xl:text-6xl">
+                  LovedOnes
+                </div>
+                <BrandMark className="h-36 w-52 xl:h-40 xl:w-56" textured />
                 <div className="space-y-3">
                   <h1 className="text-4xl font-bold leading-[1.05] tracking-tight text-zinc-950 dark:text-zinc-50 xl:text-5xl">
                     Closer, without
                     <br />
                     the noise.
                   </h1>
-                  <p className="max-w-xs text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  <p className="mx-auto max-w-sm text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
                     A quiet private map for the people who matter most.
                   </p>
                 </div>
               </div>
-
-              <div aria-hidden="true" />
             </div>
 
             {/* Right Form Panel (Desktop) / Full Minimal Screen (Mobile) */}
@@ -4429,6 +4475,16 @@ export default function HomePage() {
                       {trackerFeedback}
                     </div>
                   )}
+
+                  <OverlandSetupControls
+                    trackerActive={trackerActive}
+                    trackerIssued={trackerIssued}
+                    overlandStatus={overlandStatus}
+                    activeGroupPrivacy={activeGroup?.myPrivacy ?? null}
+                    busy={overlandBusy}
+                    onSelectPreset={handleSelectOverlandPreset}
+                    onToggleAutoBatterySaver={handleToggleOverlandAutoBatterySaver}
+                  />
 
                   {trackerIssued && (
                     <div className="space-y-1.5 rounded-lg border border-zinc-200/70 bg-zinc-50 p-2.5 text-[10px] dark:border-zinc-700 dark:bg-zinc-800/80">

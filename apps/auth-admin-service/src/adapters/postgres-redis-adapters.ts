@@ -14,6 +14,7 @@ import {
   SESSION_USER_PREFIX,
   SOCKETS_USER_PREFIX,
   TELEMETRY_USER_PREFIX,
+  OVERLAND_PENDING_SET_PREFIX,
   TRACKER_JTI_USER_PREFIX,
   USER_ACCOUNT_REMOVED_CHANNEL,
   USER_PRIVACY_UPDATED_CHANNEL,
@@ -625,8 +626,13 @@ export class RedisSessionStore implements SessionStore {
   }
 
   async saveTrackerTokenJti(userId: string, jti: string, expiresInDays: number): Promise<void> {
+    const key = `${TRACKER_JTI_USER_PREFIX}${userId}`;
+    const prevJti = await this.redis.get(key).catch(() => null);
+    if (prevJti && prevJti !== jti) {
+      await this.redis.del(`${OVERLAND_PENDING_SET_PREFIX}${prevJti}`).catch(() => {});
+    }
     await this.redis.set(
-      `${TRACKER_JTI_USER_PREFIX}${userId}`,
+      key,
       jti,
       'EX',
       Math.max(60, Math.round(expiresInDays * 24 * 60 * 60)),
@@ -634,15 +640,24 @@ export class RedisSessionStore implements SessionStore {
   }
 
   async revokeTrackerTokenJti(userId: string): Promise<void> {
-    await this.redis.del(`${TRACKER_JTI_USER_PREFIX}${userId}`);
+    const key = `${TRACKER_JTI_USER_PREFIX}${userId}`;
+    const prevJti = await this.redis.get(key).catch(() => null);
+    await this.redis.del(key);
+    if (prevJti) {
+      await this.redis.del(`${OVERLAND_PENDING_SET_PREFIX}${prevJti}`).catch(() => {});
+    }
   }
 
-  async getTrackerTokenStatus(userId: string): Promise<{ active: boolean; ttlSeconds: number }> {
+  async getTrackerTokenStatus(
+    userId: string,
+  ): Promise<{ active: boolean; ttlSeconds: number; jti?: string }> {
     const key = `${TRACKER_JTI_USER_PREFIX}${userId}`;
     const [val, ttl] = await Promise.all([this.redis.get(key), this.redis.ttl(key)]);
+    const active = Boolean(val) && ttl > 0;
     return {
-      active: Boolean(val) && ttl > 0,
+      active,
       ttlSeconds: ttl > 0 ? ttl : 0,
+      ...(active && val ? { jti: val } : {}),
     };
   }
 

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import argon2 from 'argon2';
 import {
+  buildOverlandSetupUrl,
   ChangePasswordSchema,
   CreateGroupSchema,
   CreateInviteSchema,
@@ -205,7 +206,9 @@ export interface SessionStore {
   }): Promise<void>;
   saveTrackerTokenJti?(userId: string, jti: string, expiresInDays: number): Promise<void>;
   revokeTrackerTokenJti?(userId: string): Promise<void>;
-  getTrackerTokenStatus?(userId: string): Promise<{ active: boolean; ttlSeconds: number }>;
+  getTrackerTokenStatus?(
+    userId: string,
+  ): Promise<{ active: boolean; ttlSeconds: number; jti?: string }>;
   publishProfileUpdated?(event: {
     userId: string;
     username: string;
@@ -299,6 +302,7 @@ export interface CreatedTrackerTokenResult {
   serverUrl: string;
   owntracksUrl: string;
   overlandUrl: string;
+  overlandSetupUrl: string;
 }
 
 /**
@@ -1194,6 +1198,11 @@ export class AuthGroupModule {
       serverUrl,
       owntracksUrl: `${serverUrl}/api/realtime/owntracks?token=${issued.token}`,
       overlandUrl: `${serverUrl}/api/realtime/overland?token=${issued.token}`,
+      overlandSetupUrl: buildOverlandSetupUrl({
+        serverUrl,
+        token: issued.token,
+        deviceId: caller.username,
+      }),
     };
   }
 
@@ -1206,7 +1215,7 @@ export class AuthGroupModule {
 
   async getTrackerTokenStatus(
     userId: string,
-  ): Promise<{ active: boolean; ttlSeconds: number }> {
+  ): Promise<{ active: boolean; ttlSeconds: number; jti?: string }> {
     if (this.sessionStore.getTrackerTokenStatus) {
       return this.sessionStore.getTrackerTokenStatus(userId);
     }

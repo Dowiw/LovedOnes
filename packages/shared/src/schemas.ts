@@ -418,12 +418,17 @@ export function normalizeMotionActivityValue(raw: unknown): MotionActivity | nul
   switch (normalized) {
     case 'stationary':
       return 'stationary';
+    case 'walk':
     case 'walking':
       return 'walking';
+    case 'run':
     case 'running':
       return 'running';
+    case 'bike':
+    case 'bicycle':
     case 'cycling':
       return 'cycling';
+    case 'car':
     case 'automotive':
     case 'driving':
       return 'automotive';
@@ -1252,38 +1257,123 @@ export function normalizeOwnTracksToPoints(
   return points;
 }
 
+function parseFiniteNumberLoose(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
 export const OverlandFeatureSchema = z
   .object({
-    type: z.literal('Feature').optional(),
-    geometry: z.object({
-      type: z.literal('Point'),
-      coordinates: z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]).rest(z.number()),
-    }),
-    properties: z
-      .object({
-        timestamp: z.union([z.string(), z.number()]).optional(),
-        altitude: z.number().nullable().optional(),
-        horizontal_accuracy: z.number().nullable().optional(),
-        speed: z.number().nullable().optional(),
-        course: z.number().nullable().optional(),
-        motion: z.union([z.array(z.string()), z.string()]).nullable().optional(),
-        battery_level: z.number().nullable().optional(),
-      })
-      .passthrough()
-      .optional(),
+    type: z.string().optional(),
+    geometry: z.unknown().optional(),
+    properties: z.record(z.unknown()).nullable().optional(),
   })
   .passthrough();
 
 export const OverlandPayloadSchema = z
   .object({
-    locations: z.array(OverlandFeatureSchema).max(500),
+    locations: z.array(OverlandFeatureSchema).max(2000).default([]),
+    current: OverlandFeatureSchema.nullable().optional(),
+    trip: z.record(z.unknown()).nullable().optional(),
   })
   .passthrough();
 
+function parseOverlandFeatureToPoint(
+  feature: z.infer<typeof OverlandFeatureSchema>,
+  nowMs: number,
+): LocationPoint | null {
+  const props =
+    feature.properties && typeof feature.properties === 'object'
+      ? (feature.properties as Record<string, unknown>)
+      : undefined;
+
+  // Overland 1.4 appends completed trip summary records (`properties.type: "trip"`)
+  // inside `locations[]`. Skip non-point summary records so valid GPS points are ingested
+  // and the client queue is acknowledged cleanly.
+  if (props?.type === 'trip') return null;
+
+  const geom = feature.geometry;
+  if (!geom || typeof geom !== 'object') return null;
+  const geomObj = geom as { type?: unknown; coordinates?: unknown };
+  if (geomObj.type !== 'Point' || !Array.isArray(geomObj.coordinates)) return null;
+
+  const longitude = parseFiniteNumberLoose(geomObj.coordinates[0]);
+  const latitude = parseFiniteNumberLoose(geomObj.coordinates[1]);
+  const coordAlt = parseFiniteNumberLoose(geomObj.coordinates[2]);
+  if (
+    longitude === null ||
+    latitude === null ||
+    longitude < -180 ||
+    longitude > 180 ||
+    latitude < -90 ||
+    latitude > 90
+  ) {
+    return null;
+  }
+
+  let recordedAt = new Date(nowMs).toISOString();
+  const rawTs = props?.timestamp;
+  if (rawTs !== undefined && rawTs !== null) {
+    let tsDate: Date | null = null;
+    if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
+      // Distinguish Unix seconds (< 1e12) from Unix milliseconds (>= 1e12)
+      tsDate = new Date(rawTs >= 1e12 ? rawTs : rawTs * 1000);
+    } else if (typeof rawTs === 'string' && rawTs.trim().length > 0) {
+      tsDate = new Date(rawTs);
+    }
+    if (tsDate && !Number.isNaN(tsDate.getTime())) {
+      recordedAt = tsDate.toISOString();
+    }
+  }
+
+  const rawBatt = parseFiniteNumberLoose(props?.battery_level);
+  let batteryLevel: number | null = null;
+  if (rawBatt !== null && rawBatt >= 0) {
+    const scaled = rawBatt <= 1 ? rawBatt * 100 : rawBatt;
+    batteryLevel = Math.min(100, Math.max(0, Math.round(scaled)));
+  }
+
+  const rawSpeed = parseFiniteNumberLoose(props?.speed);
+  const speed = rawSpeed !== null && rawSpeed >= 0 ? rawSpeed : null;
+
+  const rawAltitude = parseFiniteNumberLoose(props?.altitude);
+  const altitude = rawAltitude !== null ? rawAltitude : coordAlt;
+  const accuracy = parseNonNegativeFinite(parseFiniteNumberLoose(props?.horizontal_accuracy));
+  const heading = normalizeHeadingDegrees(parseFiniteNumberLoose(props?.course));
+
+  const motionActivity = normalizeMotionActivityArray(props?.motion);
+  const tripModeActivity = normalizeMotionActivityValue(props?.trip_mode);
+  const activity =
+    motionActivity && motionActivity !== 'unknown'
+      ? motionActivity
+      : tripModeActivity ?? motionActivity;
+
+  return {
+    latitude,
+    longitude,
+    altitude,
+    accuracy,
+    speed,
+    ...(heading !== null ? { heading } : {}),
+    ...(activity !== null ? { activity } : {}),
+    batteryLevel,
+    recordedAt,
+  };
+}
+
 /**
- * Normalizes Overland GeoJSON batch payloads into LocationPoint[].
- * Overland coordinates use GeoJSON [longitude, latitude] order and report
- * battery_level as a 0.0-1.0 float (or negative when unknown).
+ * Normalizes Overland GeoJSON batch payloads (including iOS v1.3/v1.4 extensions)
+ * into LocationPoint[].
+ * - Coordinates use GeoJSON [longitude, latitude] order.
+ * - Reports battery_level as a 0.0-1.0 float (or negative when unknown).
+ * - Safely skips completed `trip` summary records, null/non-Point geometries, or
+ *   malformed individual features so Overland's offline queue never stalls on HTTP 400.
+ * - Includes top-level `current` Point feature when Overland splits live location
+ *   out of large offline batches.
  */
 export function normalizeOverlandToPoints(
   rawInput: unknown,
@@ -1291,55 +1381,20 @@ export function normalizeOverlandToPoints(
 ): LocationPoint[] {
   const parsed = OverlandPayloadSchema.parse(rawInput);
   const points: LocationPoint[] = [];
+  const seenTimestamps = new Set<string>();
 
   for (const loc of parsed.locations) {
-    const [longitude, latitude, coordAlt] = loc.geometry.coordinates;
-    const props = loc.properties;
+    const pt = parseOverlandFeatureToPoint(loc, nowMs);
+    if (!pt) continue;
+    points.push(pt);
+    seenTimestamps.add(pt.recordedAt);
+  }
 
-    let recordedAt = new Date(nowMs).toISOString();
-    if (props?.timestamp !== undefined) {
-      const tsDate =
-        typeof props.timestamp === 'number'
-          ? new Date(props.timestamp * 1000)
-          : new Date(props.timestamp);
-      if (!Number.isNaN(tsDate.getTime())) {
-        recordedAt = tsDate.toISOString();
-      }
+  if (parsed.current) {
+    const currentPt = parseOverlandFeatureToPoint(parsed.current, nowMs);
+    if (currentPt && !seenTimestamps.has(currentPt.recordedAt)) {
+      points.push(currentPt);
     }
-
-    const rawBatt = props?.battery_level;
-    let batteryLevel: number | null = null;
-    if (typeof rawBatt === 'number' && Number.isFinite(rawBatt) && rawBatt >= 0) {
-      const scaled = rawBatt <= 1 ? rawBatt * 100 : rawBatt;
-      batteryLevel = Math.min(100, Math.max(0, Math.round(scaled)));
-    }
-
-    const speed =
-      typeof props?.speed === 'number' && Number.isFinite(props.speed) && props.speed >= 0
-        ? props.speed
-        : null;
-
-    const altitude =
-      typeof props?.altitude === 'number' && Number.isFinite(props.altitude)
-        ? props.altitude
-        : typeof coordAlt === 'number' && Number.isFinite(coordAlt)
-          ? coordAlt
-          : null;
-    const accuracy = parseNonNegativeFinite(props?.horizontal_accuracy);
-    const heading = normalizeHeadingDegrees(props?.course);
-    const activity = normalizeMotionActivityArray(props?.motion);
-
-    points.push({
-      latitude,
-      longitude,
-      altitude,
-      accuracy,
-      speed,
-      ...(heading !== null ? { heading } : {}),
-      ...(activity !== null ? { activity } : {}),
-      batteryLevel,
-      recordedAt,
-    });
   }
 
   return points;
