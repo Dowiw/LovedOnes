@@ -1,9 +1,5 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web-dashboard/public/icons/icon-dark-192.png" />
-    <source media="(prefers-color-scheme: light)" srcset="apps/web-dashboard/public/icons/icon-192.png" />
-    <img src="apps/web-dashboard/public/icons/icon-192.png" alt="LovedOnes icon" width="96" height="96" />
-  </picture>
+  <img src="apps/web-dashboard/public/icons/icon-192.png" alt="LovedOnes icon" width="96" height="96" />
   <h1>LovedOnes</h1>
   <p>
     <a href="https://github.com/Dowiw/LovedOnes/actions/workflows/ci.yml">

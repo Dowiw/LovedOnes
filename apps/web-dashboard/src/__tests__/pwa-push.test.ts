@@ -25,17 +25,16 @@ describe('PWA & Web Push helpers', () => {
     expect(isIosSafariNeedingInstall(androidUa, false)).toBe(false);
   });
 
-  it('ships favicon.ico, light/dark PNG favicons, and SVG/apple-touch icons', () => {
+  it('ships favicon.ico, transparent PNG/SVG icons, maskable, and apple-touch icons', () => {
     const publicDir = path.resolve(process.cwd(), 'public');
     for (const relPath of [
       'favicon.ico',
       'icons/icon.svg',
       'icons/favicon-16x16.png',
       'icons/favicon-32x32.png',
-      'icons/favicon-dark-16x16.png',
-      'icons/favicon-dark-32x32.png',
       'icons/icon-192.png',
       'icons/icon-512.png',
+      'icons/icon-maskable-512.png',
       'icons/apple-touch-icon.png',
     ]) {
       const fullPath = path.join(publicDir, relPath);
